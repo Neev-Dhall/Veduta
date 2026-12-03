@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PhotoMatch, Plan } from '../api/types'
 import { tidyPlan } from '../lib/tidyPlan'
+import { clearProject, loadProject, saveProject } from './persist'
+import type { SavedProject } from './persist'
 
 export interface Photo {
   id: string
@@ -60,8 +62,80 @@ const Ctx = createContext<ProjectApi | null>(null)
 let counter = 0
 const newId = () => `photo-${Date.now().toString(36)}-${(counter++).toString(36)}`
 
+/** Small edits (typing the address, picking rooms) wait this long, so a burst of them is one write. */
+const SAVE_DELAY_MS = 300
+
+function fromSaved(saved: SavedProject): ProjectState {
+  // blob: links (the mock backend's panoramas) don't survive a refresh, so drop them
+  const panoramas = Object.fromEntries(Object.entries(saved.panoramas ?? {}).filter(([, url]) => !url.startsWith('blob:')))
+  return {
+    floorPlan: saved.floorPlan ? { file: saved.floorPlan, url: URL.createObjectURL(saved.floorPlan) } : null,
+    photos: (saved.photos ?? []).map((p) => ({ id: p.id, file: p.file, url: URL.createObjectURL(p.file) })),
+    projectId: saved.projectId ?? null,
+    plan: saved.plan ?? null,
+    matches: saved.matches ?? [],
+    assignments: saved.assignments ?? {},
+    jobId: saved.jobId ?? null,
+    modelUrl: saved.modelUrl?.startsWith('blob:') ? null : (saved.modelUrl ?? null),
+    panoramas,
+    address: saved.address ?? '',
+  }
+}
+
 export function ProjectProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<ProjectState>(empty)
+  // Screens send you back to Upload when there's no plan, so nothing renders until the saved project is back.
+  const [restored, setRestored] = useState(false)
+  const lastSaved = useRef<ProjectState>(empty)
+
+  useEffect(() => {
+    let cancelled = false
+    loadProject().then((saved) => {
+      if (cancelled) return
+      if (saved) {
+        const restoredState = fromSaved(saved)
+        lastSaved.current = restoredState
+        setState(restoredState)
+      }
+      setRestored(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!restored) return // don't overwrite the saved project before it's been read
+    // Moving to another step (new files, a plan, a build, a model) is saved straight away, so a refresh
+    // right after it lands on the new step; only small edits wait.
+    const prev = lastSaved.current
+    const stepChanged =
+      state.floorPlan !== prev.floorPlan ||
+      state.photos !== prev.photos ||
+      state.plan !== prev.plan ||
+      state.jobId !== prev.jobId ||
+      state.modelUrl !== prev.modelUrl
+    const timer = setTimeout(() => {
+      lastSaved.current = state
+      if (!state.floorPlan && state.photos.length === 0 && !state.plan) {
+        void clearProject()
+        return
+      }
+      void saveProject({
+        floorPlan: state.floorPlan?.file ?? null,
+        photos: state.photos.map((p) => ({ id: p.id, file: p.file })),
+        projectId: state.projectId,
+        plan: state.plan,
+        matches: state.matches,
+        assignments: state.assignments,
+        jobId: state.jobId,
+        modelUrl: state.modelUrl,
+        panoramas: state.panoramas,
+        address: state.address,
+      })
+    }, stepChanged ? 0 : SAVE_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [state, restored])
 
   const setFloorPlan = useCallback((file: File | null) => {
     setState((s) => {
@@ -116,7 +190,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     () => ({ ...state, setFloorPlan, addPhotos, removePhoto, setMatchResult, assign, setJob, setBuildResult, setAddress, reset }),
     [state, setFloorPlan, addPhotos, removePhoto, setMatchResult, assign, setJob, setBuildResult, setAddress, reset],
   )
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={value}>{restored ? children : null}</Ctx.Provider>
 }
 
 export function useProject(): ProjectApi {

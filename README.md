@@ -61,7 +61,7 @@ VITE_API_URL=http://localhost:8000
 
 If every match comes back confident, Upload skips Review and goes straight to `/build`.
 
-State lives in `src/state/ProjectContext.tsx` (in memory only, so refreshing a later screen sends you back to Upload).
+State lives in `src/state/ProjectContext.tsx` and is saved in the browser (IndexedDB, through `src/state/persist.ts`), floor plan and photos included, so refreshing any screen keeps your place. **New property** clears it. If the browser won't store it (some private windows), the app works as before, in memory only.
 
 ## Connecting the real backend
 

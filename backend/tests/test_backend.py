@@ -712,3 +712,76 @@ def test_reimagine_falls_back_when_the_first_model_changes_nothing():
         return render
     out = reimagine_with(broken, render, ["u1"], ["fal-ai/nano-banana/edit", "fal-ai/flux/dev/image-to-image"], prompts)
     assert out["unchanged"] is True and out["model"] == "fal-ai/nano-banana/edit"
+
+
+def test_reimagine_with_cloudflare_sends_the_right_request():
+    """Cloudflare's FLUX.2 [klein] takes multipart form data: prompt, width, height and input_image_0..3 (each
+    under 512 x 512). It answers in JSON with the image in base64 (or, for some models, the image itself)."""
+    import base64
+    import re as _re
+
+    import httpx
+
+    from core.reimagine import CF_DEFAULT_MODEL, make_cloudflare_reimagine
+
+    def jpeg(color, size):
+        out = io.BytesIO()
+        Image.new("RGB", size, color).save(out, "JPEG")
+        return out.getvalue()
+
+    render, photo, redone = jpeg((200, 200, 200), (1200, 800)), jpeg((90, 80, 70), (900, 1200)), jpeg((90, 60, 40), (64, 48))
+    seen = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = request.read()
+        boundary = request.headers["content-type"].split("boundary=")[1].encode()
+        parts = {}
+        for part in body.split(b"--" + boundary)[1:-1]:
+            head, _, value = part.partition(b"\r\n\r\n")
+            name = _re.search(rb'name="([^"]+)"', head).group(1).decode()
+            parts[name] = value[:-2]
+        seen.append((request, parts))
+        if len(seen) == 1:      # the first answer is JSON, as Workers AI documents
+            return httpx.Response(200, json={"result": {"image": base64.b64encode(redone).decode()}, "success": True})
+        return httpx.Response(200, content=redone, headers={"content-type": "image/png"})
+
+    run = make_cloudflare_reimagine("acct", "tok", transport=httpx.MockTransport(answer))
+    out = run(render, photo, "Bedroom", furniture=["a teal sofa, centre left"])
+    assert out["unchanged"] is False and out["model"] == CF_DEFAULT_MODEL
+    request, parts = seen[0]
+    assert str(request.url) == f"https://api.cloudflare.com/client/v4/accounts/acct/ai/run/{CF_DEFAULT_MODEL}"
+    assert request.headers["authorization"] == "Bearer tok"
+    assert request.headers["content-type"].startswith("multipart/form-data")
+    assert set(parts) == {"prompt", "width", "height", "input_image_0", "input_image_1"}
+    assert b"teal sofa" in parts["prompt"]
+    # the result keeps the render's shape (3:2), longest side 1024, multiples of 16
+    assert (int(parts["width"]), int(parts["height"])) == (1024, 688)
+    # reference images: the render first, then the photo, each under 512 x 512
+    first, second = (Image.open(io.BytesIO(parts[k])) for k in ("input_image_0", "input_image_1"))
+    assert max(first.size) < 512 and max(second.size) < 512
+    assert first.size[0] > first.size[1] and second.size[1] > second.size[0]
+    # an image answer works too, and without a photo only the render is sent
+    out = run(render, None, "Bedroom")
+    assert out["unchanged"] is False and "input_image_1" not in seen[-1][1]
+
+    # errors are reported, so the endpoint answers 502 instead of saving nonsense
+    failing = make_cloudflare_reimagine("acct", "tok", transport=httpx.MockTransport(
+        lambda r: httpx.Response(400, json={"errors": [{"message": "bad input"}], "success": False})))
+    with pytest.raises(RuntimeError, match="bad input"):
+        failing(render, photo, "Bedroom")
+
+
+def test_reimagine_provider_is_picked_from_the_keys(monkeypatch):
+    import core.reimagine as r
+
+    for k in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "FAL_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    assert r.make_reimagine() is None
+    monkeypatch.setattr(r, "make_fal_reimagine", lambda: "fal")
+    monkeypatch.setattr(r, "make_cloudflare_reimagine", lambda: "cloudflare")
+    monkeypatch.setenv("FAL_KEY", "x")
+    assert r.make_reimagine() == "fal"
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a")
+    assert r.make_reimagine() == "fal"            # both Cloudflare keys are needed
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "t")
+    assert r.make_reimagine() == "cloudflare"     # Cloudflare comes first when it's set up

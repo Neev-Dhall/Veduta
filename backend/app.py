@@ -18,7 +18,7 @@ app = modal.App("photos-to-3d")
 
 data = modal.Volume.from_name("photos-to-3d-data", create_if_missing=True)
 jobs = modal.Dict.from_name("photos-to-3d-jobs", create_if_missing=True)
-secret = modal.Secret.from_name("photos-to-3d")  # GEMINI_API_KEY or ANTHROPIC_API_KEY, optional FAL_KEY
+secret = modal.Secret.from_name("photos-to-3d")  # GEMINI_API_KEY or ANTHROPIC_API_KEY; optional FAL_KEY, CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN
 
 MAST3R_COMMIT = "main"  # pin a commit hash here if a future change to naver/mast3r breaks things
 WEIGHTS = "naver/MASt3R_ViTLarge_BaseDecoder_512_catmlpdpt_metric"
@@ -102,11 +102,10 @@ def api():
 
     import os
 
-    reimagine = None
-    if os.environ.get("FAL_KEY"):
-        from core.reimagine import make_fal_reimagine
+    from core.reimagine import make_reimagine
 
-        reimagine = make_fal_reimagine()
+    # Reimagine: Cloudflare Workers AI when its keys are set (free daily allowance), else fal with FAL_KEY
+    reimagine = make_reimagine()
     from core.depth_fal import make_depth_fn
 
     # 3D photos: MoGe-2 on fal when FAL_KEY is set, falling back to Depth Anything on this CPU

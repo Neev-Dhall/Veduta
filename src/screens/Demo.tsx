@@ -8,7 +8,7 @@ const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false'
 export function Demo() {
   const frame = useRef<HTMLIFrameElement>(null)
   // The walk-through reads these from the page around it (public/tour/config.js), so the sample flat gets
-  // Street View and Reimagine with Fal just like a real project.
+  // Street View and Reimagine just like a real project.
   ;(window as unknown as { VEDUTA_TOUR_CONFIG?: Record<string, string> }).VEDUTA_TOUR_CONFIG = {
     MAPS_API_KEY: import.meta.env.VITE_GOOGLE_MAPS_KEY ?? '',
     API_URL: USE_MOCK ? '' : (import.meta.env.VITE_API_URL ?? ''),

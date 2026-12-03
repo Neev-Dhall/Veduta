@@ -1,13 +1,21 @@
-"""Reimagine a redesigned room with fal: the walk-through's 3D render of the new design, made photographic in
-the room's real setting.
+"""Reimagine a redesigned room: the walk-through's 3D render of the new design, made photographic in the room's
+real setting.
 
-Two pictures go to an image-editing model that takes several images (default fal-ai/nano-banana/edit, about
-$0.04 an image): the room's original photo, for the real room (walls, windows, the view outside, floor,
-light), and a render of the visitor's design from the 3D walk, for what's in it and where (furniture,
-layout, colours, wall finish). The result is an AI impression, and the walk-through labels it so.
+Two pictures go to an image-editing model that takes several images: a render of the visitor's design from the
+3D walk, for what's in it and where (furniture, layout, colours, wall finish), and the room's original photo, for
+the real room (walls, windows, the view outside, floor, light). The result is an AI impression, and the
+walk-through labels it so.
 
-Check it works with your key:  FAL_KEY=... python -m core.reimagine design.jpg photo.jpg "Bedroom"
-Use another fal model with FAL_REIMAGINE_MODEL (it must accept image_urls and a prompt).
+Two providers, picked by make_reimagine() from the keys that are set:
+
+- Cloudflare Workers AI (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN), used first: FLUX.2 [klein] 4B, which
+  takes up to four reference images. It fits in Workers AI's free daily allowance (10,000 neurons a day, roughly
+  125 an image, so about 80 images a day) and is Apache-2.0. Use another model with CF_REIMAGINE_MODEL
+  (it must take the same multipart input: prompt, input_image_0..3, width, height).
+- fal (FAL_KEY): fal-ai/nano-banana/edit, about $0.04 an image, falling back to FLUX image-to-image. Use another
+  fal model with FAL_REIMAGINE_MODEL (it must accept image_urls and a prompt).
+
+Check it works with your keys:  python -m core.reimagine design.jpg photo.jpg "Bedroom"
 """
 
 from __future__ import annotations
@@ -136,11 +144,12 @@ def arguments_for(model: str, urls: list[str], prompt: str, short_prompt: str) -
     return {"prompt": prompt, "image_urls": urls, "num_images": 1, "output_format": "jpeg"}   # Nano Banana and the like
 
 
-def reimagine_with(call: Callable[[str, dict], bytes], render: bytes, urls: list[str], models: list[str],
-                   prompts: dict) -> dict:
+def reimagine_with(call: Callable[[str, dict], bytes], render: bytes, urls: list, models: list[str],
+                   prompts: dict, args_for: Callable[[str, list, str, str], dict] = arguments_for) -> dict:
     """Try the models in turn until one actually re-renders the mock-up.
 
-    call(model, arguments) -> image bytes. prompts: {"full", "stronger", "short"}. The first model gets a second,
+    call(model, arguments) -> image bytes, with arguments from args_for(model, urls, prompt, short_prompt) (fal's
+    by default; urls are whatever that provider needs for the images). prompts: {"full", "stronger", "short"}. The first model gets a second,
     firmer try if it sends the mock-up back unchanged; after that the next model is tried. Returns the image,
     whether it's still unchanged, and which model made it.
     """
@@ -149,7 +158,7 @@ def reimagine_with(call: Callable[[str, dict], bytes], render: bytes, urls: list
         tries = [prompts["full"], prompts["stronger"]] if i == 0 else [prompts["full"]]
         for prompt in tries:
             try:
-                image = call(model, arguments_for(model, urls, prompt, prompts["short"]))
+                image = call(model, args_for(model, urls, prompt, prompts["short"]))
             except Exception as e:   # a model that fails or isn't available: try the next
                 log.warning("Reimagine: %s failed: %s", model, e)
                 last_error = e
@@ -201,16 +210,116 @@ def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callab
     return run
 
 
+# ---- Cloudflare Workers AI ----
+
+CF_DEFAULT_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"
+CF_INPUT_SIDE = 504      # reference images must be under 512 x 512 (and a multiple of 8 is kindest to the model)
+CF_OUTPUT_SIDE = 1024    # the longer side of the result; about 1 MP keeps an image near 125 neurons
+
+
+def fit_under(data: bytes, max_side: int) -> bytes:
+    """A JPEG whose longer side is at most max_side (Cloudflare's reference images must be under 512 x 512)."""
+    from PIL import Image
+
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    im.thumbnail((max_side, max_side))
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+def output_size(render: bytes, longest: int = CF_OUTPUT_SIDE) -> tuple[int, int]:
+    """The result's width and height: the render's shape, longest side `longest`, both multiples of 16."""
+    from PIL import Image
+
+    w, h = Image.open(io.BytesIO(render)).size
+    scale = longest / max(w, h, 1)
+    return max(256, round(w * scale / 16) * 16), max(256, round(h * scale / 16) * 16)
+
+
+def cloudflare_image(response) -> bytes:
+    """The picture in a Workers AI answer: raw image bytes, or JSON with it in base64 under result.image."""
+    import base64
+
+    kind = response.headers.get("content-type", "")
+    if kind.startswith("image/"):
+        return response.content
+    body = response.json()
+    result = body.get("result", body) if isinstance(body, dict) else {}
+    image = result.get("image") if isinstance(result, dict) else None
+    if not image:
+        errors = body.get("errors") if isinstance(body, dict) else None
+        raise RuntimeError(f"Cloudflare returned no image: {str(errors or body)[:300]}")
+    return base64.b64decode(image.split(",", 1)[-1])
+
+
+def make_cloudflare_reimagine(account_id: str | None = None, token: str | None = None, model: str | None = None,
+                              timeout: float = 240, transport=None) -> Callable[..., dict]:
+    """Returns run(render, photo, room_name, notes, photo_is_this_room, furniture) -> {"image", "unchanged", "model"}.
+
+    transport is for tests (an httpx transport that answers without the network).
+    """
+    import httpx
+
+    account_id = account_id or os.environ["CLOUDFLARE_ACCOUNT_ID"]
+    token = token or os.environ["CLOUDFLARE_API_TOKEN"]
+    first = model or os.environ.get("CF_REIMAGINE_MODEL", CF_DEFAULT_MODEL)
+    fallback = os.environ.get("CF_REIMAGINE_FALLBACK", "")
+    models = [first] + ([fallback] if fallback and fallback != first else [])
+    client = httpx.Client(timeout=timeout, transport=transport, headers={"Authorization": f"Bearer {token}"})
+
+    def run(render: bytes, photo: bytes | None, room_name: str, notes: str = "", photo_is_this_room: bool = True,
+            furniture: list[str] | None = None) -> dict:
+        # the mock-up first (the picture to re-render), the real photo second (the look to match), as in fal's prompt
+        images = [fit_under(render, CF_INPUT_SIDE)] + ([fit_under(photo, CF_INPUT_SIDE)] if photo else [])
+        width, height = output_size(render)
+
+        def args_for(_model: str, imgs: list, prompt: str, _short: str) -> dict:
+            return {"prompt": prompt, "images": imgs, "width": width, "height": height}
+
+        def call(m: str, arguments: dict) -> bytes:
+            fields = {"prompt": (None, arguments["prompt"]), "width": (None, str(arguments["width"])),
+                      "height": (None, str(arguments["height"]))}
+            for i, img in enumerate(arguments["images"][:4]):
+                fields[f"input_image_{i}"] = (f"image{i}.jpg", img, "image/jpeg")
+            r = client.post(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{m}", files=fields)
+            if r.status_code >= 400:
+                raise RuntimeError(f"Cloudflare {m} answered {r.status_code}: {r.text[:300]}")
+            return to_jpeg(cloudflare_image(r))
+
+        prompts = {
+            "full": prompt_for(room_name, bool(photo), notes, photo_is_this_room, furniture=furniture),
+            "stronger": prompt_for(room_name, bool(photo), notes, photo_is_this_room, stronger=True, furniture=furniture),
+            "short": photo_prompt(room_name, furniture, notes),
+        }
+        return reimagine_with(call, render, images, models, prompts, args_for)
+
+    return run
+
+
+def make_reimagine() -> Callable[..., dict] | None:
+    """Reimagine with whichever provider has keys: Cloudflare first (free allowance), then fal; None if neither."""
+    if os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN"):
+        log.info("Reimagine uses Cloudflare Workers AI (%s).", os.environ.get("CF_REIMAGINE_MODEL", CF_DEFAULT_MODEL))
+        return make_cloudflare_reimagine()
+    if os.environ.get("FAL_KEY"):
+        log.info("Reimagine uses fal (%s).", os.environ.get("FAL_REIMAGINE_MODEL", DEFAULT_MODEL))
+        return make_fal_reimagine()
+    return None
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or not os.environ.get("FAL_KEY"):
-        sys.exit('Usage: FAL_KEY=... python -m core.reimagine design.jpg [photo.jpg] ["Room name"]')
+    run = make_reimagine()
+    if len(sys.argv) < 2 or run is None:
+        sys.exit("Usage: CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... (or FAL_KEY=...) "
+                 'python -m core.reimagine design.jpg [photo.jpg] ["Room name"]')
     from pathlib import Path
 
     design = Path(sys.argv[1])
     photo = Path(sys.argv[2]) if len(sys.argv) > 2 and Path(sys.argv[2]).exists() else None
     name = sys.argv[3] if len(sys.argv) > 3 else (sys.argv[2] if len(sys.argv) > 2 and not photo else "room")
-    print(f"Asking {os.environ.get('FAL_REIMAGINE_MODEL', DEFAULT_MODEL)} to reimagine {design}{' in ' + str(photo) if photo else ''} …")
-    res = make_fal_reimagine()(to_jpeg(design.read_bytes()), to_jpeg(photo.read_bytes()) if photo else None, name)
+    print(f"Reimagining {design}{' in ' + str(photo) if photo else ''} …")
+    res = run(to_jpeg(design.read_bytes()), to_jpeg(photo.read_bytes()) if photo else None, name)
     out = design.with_name(f"{design.stem}-reimagined.jpg")
     out.write_bytes(res["image"])
-    print(f"Wrote {out}, made by {res['model']}" + (" (but it's almost the same as the design: try another model with FAL_REIMAGINE_MODEL)" if res["unchanged"] else ""))
+    print(f"Wrote {out}, made by {res['model']}" + (" (but it's almost the same as the design: try another model with CF_REIMAGINE_MODEL or FAL_REIMAGINE_MODEL)" if res["unchanged"] else ""))

@@ -10,7 +10,7 @@ GET  /model/:id.glb
 POST /furnish     a room's photos → furniture, floor, wall colour and pictures, for the walk-through   (Gemini or Claude vision)
 GET  /depth/:project/:photo.png   a photo's depth map, for the walk-through's 3D photos     (MoGe-2 on fal, or Depth Anything on CPU)
 GET  /panorama/:job/:room.jpg     a room's 360° view, saved with the build                  (fal, when FAL_KEY is set)
-POST /reimagine   a redesign rendered in the walk-through + the room's photo → a photographic version   (fal)
+POST /reimagine   a redesign rendered in the walk-through + the room's photo → a photographic version   (Cloudflare Workers AI, or fal)
 ```
 
 ## How a build works
@@ -41,11 +41,14 @@ pip install modal
 modal setup                                   # opens a browser to log in / sign up
 modal secret create photos-to-3d GEMINI_API_KEY=...   # or ANTHROPIC_API_KEY=sk-ant-...
 #   add FAL_KEY=... to that command for 360° views
+#   add CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... for Reimagine (see below)
 ```
 
 The AI key is for reading the floor plan and matching photos (`core/matching.py`). With `GEMINI_API_KEY` it uses Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`); with `ANTHROPIC_API_KEY` it uses Claude (`ANTHROPIC_MODEL`, default `claude-sonnet-5-5`). If both are set, Gemini wins unless `MATCH_PROVIDER=claude`. Get a Gemini key at aistudio.google.com/apikey.
 
-To change the key later: `modal secret create photos-to-3d GEMINI_API_KEY=... --force` (include every key you want to keep, e.g. `FAL_KEY`).
+To change the key later: `modal secret create photos-to-3d GEMINI_API_KEY=... --force` (include every key you want to keep, e.g. `FAL_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`).
+
+**Reimagine on Cloudflare (free daily allowance):** in the Cloudflare dashboard, copy your **Account ID** (Workers & Pages → Overview, right-hand side), then create an API token under My Profile → API Tokens → Create Token, using the **Workers AI** template (permission: Account → Workers AI → Read). Put both in the secret as `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. When both are set, Reimagine uses Cloudflare instead of fal.
 
 ## Running it
 
@@ -70,7 +73,8 @@ Without `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`, `local.py` returns a fixed demo
 
 - **Modal:** the Starter plan includes monthly free credits. A build uses an L4 GPU for a few minutes, so a few pence per property, plus the first image build.
 - **Gemini / Claude:** one request per upload (the plan plus small thumbnails of each photo), plus one per room the first time someone uses Furnish from photos. Gemini's free tier costs nothing but has a per-minute limit: if several people upload at once, some get "The AI is busy, try again in a minute".
-- **fal (optional):** about $0.15 per room's 360° view.
+- **Cloudflare Workers AI (optional):** Reimagine, roughly 125 neurons an image with FLUX.2 [klein] 4B. 10,000 neurons a day are free (about 80 images); beyond that it's $0.011 per 1,000 neurons on the Workers Paid plan, and on the free plan requests fail until the next day.
+- **fal (optional):** about $0.15 per room's 360° view, and about $0.04 a Reimagine image if Cloudflare isn't set up.
 
 ## Limits worth knowing
 

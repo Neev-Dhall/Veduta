@@ -74,7 +74,7 @@ export function depthUrlBase(projectId: string): string | null {
   return new URL(`${API_URL}/depth/${encodeURIComponent(projectId)}`, window.location.href).toString()
 }
 
-/** For the walk-through's interior designer: fal's photographic version of a redesigned room (POST /reimagine). */
+/** For the walk-through's interior designer: a photographic version of a redesigned room (Cloudflare Workers AI or fal) (POST /reimagine). */
 export async function reimagineRoom(req: ReimagineRequest): Promise<ReimagineResponse> {
   if (USE_MOCK) return { imageUrl: req.render, mock: true }
   return json(

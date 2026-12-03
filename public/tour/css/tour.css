@@ -404,7 +404,7 @@ body.plan-large .rv-bar { max-width: calc(100% - 2 * var(--gap) - min(62vw, 760p
 .is-arranging .w3-outlook, .is-decorating .w3-outlook { display: none; }
 @media (max-width: 760px) { .w3-outlook span { display: none; } }
 
-/* interior designer and Reimagine with Fal */
+/* interior designer and Reimagine */
 .w3-redesign[aria-pressed="true"] { background: var(--brass); color: var(--brass-ink); border-color: var(--brass); }
 .w3-reimagine { background: linear-gradient(135deg, #c9a46a, #e3c48f); color: var(--brass-ink); border-color: #c9a46a; font-weight: 600; }
 .w3-reimagine:hover { filter: brightness(1.06); }
@@ -438,7 +438,7 @@ body.plan-large .rv-bar { max-width: calc(100% - 2 * var(--gap) - min(62vw, 760p
 
 /* build stamp: tells you at a glance which version is live */
 .app-build { position: fixed; left: 8px; bottom: 4px; z-index: 50; font: 10px/1 var(--sans); letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.38); pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
-/* Reimagine with Fal draws the eye once something has been redesigned */
+/* Reimagine draws the eye once something has been redesigned */
 .w3-reimagine.is-ready { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55), 0 6px 22px rgba(201, 164, 106, 0.55); }
 @media (prefers-reduced-motion: no-preference) { .w3-reimagine.is-ready { animation: rm-ready 2.4s ease-in-out 2; } }
 @keyframes rm-ready { 50% { transform: scale(1.04); } }

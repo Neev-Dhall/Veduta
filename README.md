@@ -6,7 +6,7 @@ Live at **[veduta.uk](https://veduta.uk)**. Try the sample flat on the [Demo pag
 
 - **Frontend** (this folder): React + Vite + TypeScript, with three.js through react-three-fiber and drei for the viewer. Hosted on **Vercel**.
 - **Walk-through** (`public/tour/`): the first-person house tour, with Track C's Street View (`public/tour/exterior/`). Plain JavaScript in a frame, opened from the View screen. See [tools/tour/README.md](tools/tour/README.md).
-- **Backend** (`backend/`): Python on **Modal** GPUs. Gemini (or Claude) reads the floor plan and matches photos to rooms; **MASt3R** reconstructs each room in 3D; the rooms are placed on the plan and exported as one .glb. fal runs the 360° views, the 3D photos (MoGe-2) and Reimagine. See [backend/README.md](backend/README.md).
+- **Backend** (`backend/`): Python on **Modal** GPUs. Gemini (or Claude) reads the floor plan and matches photos to rooms; **MASt3R** reconstructs each room in 3D; the rooms are placed on the plan and exported as one .glb. fal runs the 360° views and the 3D photos (MoGe-2); Cloudflare Workers AI (FLUX.2 [klein], free daily allowance) runs Reimagine, with fal as the alternative. See [backend/README.md](backend/README.md).
 
 ## Any property, same walk-through
 
@@ -21,7 +21,7 @@ Upload any floor plan and room photos (and the address) and the walk-through is 
 
 - **Viewpoints** ("From the doorway", "From the window", "Looking outside", "From the far corner") are worked out for each room from its walls, doorways and windows.
 - **3D photos**: each photo opens as a 3D surface from a depth map the backend makes on first request (`GET /depth/...`): MoGe-2 on fal, or Depth Anything on CPU when fal isn't available. With the mock backend, photos stay flat.
-- **Redesign and Reimagine with Fal**: redesign a room in the walk-through (furniture, colours, wallpaper), then have fal turn the 3D view into a realistic photo of the real room redesigned. Labelled as an AI impression.
+- **Redesign and Reimagine**: redesign a room in the walk-through (furniture, colours, wallpaper), then have an image model (FLUX.2 [klein] on Cloudflare Workers AI, or fal) turn the 3D view into a realistic photo of the real room redesigned. Labelled as an AI impression.
 - **The raw 3D scans** from MASt3R are rough, so the View screen shows the clean room model and keeps the scan behind **Show 3D scan**.
 - **Artwork**: framed pictures seen in the photos are cut out and hung on the walls of their room.
 
@@ -169,15 +169,19 @@ Response (types are the ones the walk-through can draw, listed in `backend/core/
 
 The answer is saved per room, so asking again with the same photos doesn't call the AI again. A server without it answers 501 and the walk-through keeps its starter furniture.
 
-### `POST /reimagine` (optional, needs `FAL_KEY`)
+### `POST /reimagine` (optional, needs Cloudflare keys or `FAL_KEY`)
 
-Used by the walk-through's **Reimagine with Fal**, after someone redesigns a room with the interior designer.
+Used by the walk-through's **Reimagine**, after someone redesigns a room with the interior designer.
 
 ```json
 { "render": "data:image/jpeg;base64,…", "photo": "data:image/jpeg;base64,…", "roomName": "Bedroom 2", "notes": "evening light" }
 ```
 
-`render` is the walk-through's view of the redesign; `photo` is the room's original photo (or null; `"photoIsThisRoom": false` when it's a photo of another room, sent as a style guide); `furniture` lists every piece in view with its colour and where it is ("a teal sofa, centre left, in the middle distance"), written by the walk-through, so the model keeps every piece, in place and in its own colour. Both go to `fal-ai/nano-banana/edit` (about $0.04 an image; change it with `FAL_REIMAGINE_MODEL`). If it sends the render back unchanged (editing models sometimes do), it's asked again more firmly, and then `fal-ai/flux/dev/image-to-image` re-renders the picture instead, keeping its layout and colours (change it with `FAL_REIMAGINE_FALLBACK`). The response says which model made the picture (`model`) and whether it's still unchanged (`unchanged`). The request is sent, asked to keep the real room from the photo (walls, windows, view, light) and take the furniture, layout and colours from the render. Response: `{ "imageUrl": "https://…/reimagined/<id>.jpg" }`, kept on the backend. Without `FAL_KEY` it answers 501; the mock backend sends the render back so the flow can be tried. Check your key with `FAL_KEY=... python -m core.reimagine design.jpg photo.jpg "Bedroom"` from `backend/`.
+`render` is the walk-through's view of the redesign; `photo` is the room's original photo (or null; `"photoIsThisRoom": false` when it's a photo of another room, sent as a style guide); `furniture` lists every piece in view with its colour and where it is ("a teal sofa, centre left, in the middle distance"), written by the walk-through, so the model keeps every piece, in place and in its own colour.
+
+With `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` set, both go to **Cloudflare Workers AI**, `@cf/black-forest-labs/flux-2-klein-4b` (change it with `CF_REIMAGINE_MODEL`; an optional second model with `CF_REIMAGINE_FALLBACK`). It takes the pictures as reference images (`input_image_0` the render, `input_image_1` the photo, each shrunk to under 512 px) and makes a result about 1024 px on its longer side, in the render's shape. That costs roughly 125 neurons, and Workers AI includes 10,000 neurons a day free, so about 80 images a day cost nothing. FLUX.2 [klein] 4B is Apache-2.0, so fine on a commercial site.
+
+Otherwise, with `FAL_KEY`, both go to `fal-ai/nano-banana/edit` (about $0.04 an image; change it with `FAL_REIMAGINE_MODEL`). If it sends the render back unchanged (editing models sometimes do), it's asked again more firmly, and then `fal-ai/flux/dev/image-to-image` re-renders the picture instead, keeping its layout and colours (change it with `FAL_REIMAGINE_FALLBACK`). The response says which model made the picture (`model`) and whether it's still unchanged (`unchanged`). The request is sent, asked to keep the real room from the photo (walls, windows, view, light) and take the furniture, layout and colours from the render. Response: `{ "imageUrl": "https://…/reimagined/<id>.jpg" }`, kept on the backend. With neither set it answers 501; the mock backend sends the render back so the flow can be tried. Check your keys with `CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... python -m core.reimagine design.jpg photo.jpg "Bedroom"` (or `FAL_KEY=...`) from `backend/`.
 
 ### 5. `GET /depth/{projectId}/{photoId}.png` (optional)
 
@@ -205,7 +209,7 @@ Pushes to GitHub don't deploy the site by themselves. They can if the repo is co
 export PYTHONUTF8=1 && python -m modal deploy backend/app.py
 ```
 
-Keys live in the Modal secret `photos-to-3d`: `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`) and `FAL_KEY`. Never put them in `.env` or any `VITE_…` variable, which every visitor can see. `backend/deploy-backend.yml` can deploy on every push instead: move it to `.github/workflows/` and add the repo secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` (modal.com → Settings → API tokens).
+Keys live in the Modal secret `photos-to-3d`: `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`), `FAL_KEY`, and `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` for Reimagine. Never put them in `.env` or any `VITE_…` variable, which every visitor can see. `backend/deploy-backend.yml` can deploy on every push instead: move it to `.github/workflows/` and add the repo secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` (modal.com → Settings → API tokens).
 
 **Which build is live:** bump `src/build.ts` and the `?v=` dates in `public/tour/index.html` when you release. The label shows under the 3D view and in the walk-through's corner.
 

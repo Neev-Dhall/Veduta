@@ -24,7 +24,7 @@ FurnishFn = Callable[[list[bytes], str, float, float], dict[str, Any]]
 # photo jpeg -> depth map PNG for the walk-through's 3D photos; see core/depth.py
 DepthFn = Callable[[bytes], bytes]
 # (design render jpeg, room photo jpeg or None, room name, notes, photo is of this room) ->
-# {"image": bytes, "unchanged": bool}; see core/reimagine.py
+# {"image": bytes, "unchanged": bool, "model": str}; see core/reimagine.py (Cloudflare Workers AI or fal)
 ReimagineFn = Callable[..., dict]
 MAX_REIMAGINE_BYTES = 12 * 1024 * 1024
 
@@ -211,7 +211,7 @@ def create_app(
     def reimagine(req: ReimagineRequest, request: Request) -> dict:
         """For the walk-through's interior designer: the redesigned room, made photographic in its real setting."""
         if reimagine_fn is None:
-            raise HTTPException(501, "Reimagining isn't set up on this server (it needs FAL_KEY).")
+            raise HTTPException(501, "Reimagining isn't set up on this server (it needs CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, or FAL_KEY).")
         import base64
         import binascii
 
@@ -243,7 +243,7 @@ def create_app(
             made_by = out.get("model") if isinstance(out, dict) else None
         except Exception:
             log.exception("Reimagine failed")
-            raise HTTPException(502, "Fal couldn't reimagine the room just now. Please try again.")
+            raise HTTPException(502, "The room couldn't be reimagined just now. Please try again.")
         rid = uuid.uuid4().hex[:16]
         path = store.root / "reimagined" / f"{rid}.jpg"
         path.parent.mkdir(parents=True, exist_ok=True)

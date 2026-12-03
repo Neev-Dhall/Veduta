@@ -4,7 +4,7 @@ three.js, and the sample flat's photos, depth maps and floor plan are put inside
     python3 tools/tour/build_standalone.py                 # writes veduta-tour.html in the current folder
     python3 tools/tour/build_standalone.py out/tour.html
 
-Works offline except the web fonts (it falls back to system fonts), Street View and Reimagine with Fal,
+Works offline except the web fonts (it falls back to system fonts), Street View and Reimagine,
 which need the settings at the top of the file (a Google Maps key; the backend's address).
 """
 
@@ -27,7 +27,7 @@ SETTINGS = """<script>
    MAPS_API_KEY: a Google Maps browser key (Maps JavaScript + Street View Static + Geocoding), for the Street view
                  and the real view out of the windows. Google only allows it on a web address, not a file opened
                  from your disk, so for those run a local server in this folder:  python3 -m http.server 8000
-   API_URL:      the Veduta backend (e.g. "http://localhost:8000/api" or your Modal URL), for Reimagine with Fal. */
+   API_URL:      the Veduta backend (e.g. "http://localhost:8000/api" or your Modal URL), for Reimagine. */
 window.TOUR_CONFIG = {
   MAPS_API_KEY: "",
   API_URL: "",

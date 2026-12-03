@@ -22,9 +22,9 @@ http://localhost:5173/tour/index.html), not by double-clicking the file.
 - **3D photos**: each room's photos. Photos are 3D (depth maps): the sample's were made with `build_depth.py`, a project's come from the backend's `/depth` endpoint. With the mock backend, project photos are flat.
 - **Street**: Street View facing the building, falling back to a static map and then the front photo
   (Track C, `public/tour/exterior/`). **Go inside** enters the hall.
-- **Redesign** (the interior designer): shows the design tools below. **Reimagine with Fal** sits under
+- **Redesign** (the interior designer): shows the design tools below. **Reimagine** sits under
   it (it glows once you've changed something): it renders the room as it now looks, from where you're standing, and sends
-  that with the room's original photo to the backend (`POST /api/reimagine`), which asks fal for a photographic
+  that with the room's original photo to the backend (`POST /api/reimagine`), which asks an image model (Cloudflare Workers AI, or fal) for a photographic
   version of the redesign in the real room. The result is labelled as an AI impression. Inside Veduta the
   website passes the request on; opened on its own, set `API_URL` in `public/tour/config.js` to the backend.
 - **Paint and wallpaper**: click a wall, then pick a colour on the wheel and a finish (plain, stripe,
@@ -103,7 +103,7 @@ you change the tour.
     python3 tools/tour/build_standalone.py veduta-tour.html
 
 bundles the whole tour (scripts, styles, three.js, the sample flat's photos and depth maps) into one HTML file
-that opens straight from your disk, offline. Settings (Google Maps key, the backend for Reimagine with Fal) are
+that opens straight from your disk, offline. Settings (Google Maps key, the backend for Reimagine) are
 at the top of the file. Street View only works from a web address, so for that run `python3 -m http.server 8000`
 in the file's folder and open http://localhost:8000/veduta-tour.html.
 

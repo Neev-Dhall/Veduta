@@ -1,0 +1,267 @@
+/* Camera-like rendering for the 3D walk: the scene is drawn in linear HDR, then gets screen-space ambient
+   occlusion, bloom, filmic tone mapping with a light grade, vignette, grain and SMAA. Each room also gets a
+   reflection probe (a cube map taken where you stand), so glossy floors, glass and metal reflect the room
+   they are in, and its light colours the room's fill light.
+
+   Quality: ?quality=high|medium|low in the address. Without it, "high" on WebGL 2 with float render targets,
+   "medium" (no ambient occlusion) on touch devices, "low" (the plain renderer) otherwise. On high, if frames
+   get slow, ambient occlusion is switched off and then the resolution lowered. */
+(function () {
+  const T = window.Tour;
+
+  const QUAD_VS = "varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
+
+  const AO_FS = `
+    #include <packing>
+    uniform sampler2D tDepth; uniform mat4 proj; uniform mat4 projInv; uniform vec2 texel;
+    uniform vec3 kernel[KERNEL]; uniform float radius; uniform float near; uniform float far;
+    varying vec2 vUv;
+    vec3 viewPos(vec2 uv) {
+      float d = texture2D(tDepth, uv).x;
+      vec4 v = projInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+      return v.xyz / v.w;
+    }
+    void main() {
+      float d = texture2D(tDepth, vUv).x;
+      if (d >= 0.9999) { gl_FragColor = vec4(1.0); return; }
+      vec3 p = viewPos(vUv);
+      // normal from the neighbour on whichever side is nearer in depth (keeps edges clean)
+      vec3 pr = viewPos(vUv + vec2(texel.x, 0.0)), pl = viewPos(vUv - vec2(texel.x, 0.0));
+      vec3 pu = viewPos(vUv + vec2(0.0, texel.y)), pd = viewPos(vUv - vec2(0.0, texel.y));
+      vec3 dx = abs(pr.z - p.z) < abs(p.z - pl.z) ? pr - p : p - pl;
+      vec3 dy = abs(pu.z - p.z) < abs(p.z - pd.z) ? pu - p : p - pd;
+      vec3 n = normalize(cross(dx, dy));
+      // 16 rotations tiled over 4x4 pixels; the 4x4 blur that follows averages them all, leaving no pattern
+      vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
+      float a = (dot(cell, vec2(1.0, 4.0)) + 0.5) * 0.39269908;
+      vec3 rnd = vec3(cos(a), sin(a), 0.0);
+      vec3 t = normalize(rnd - n * dot(rnd, n)), b = cross(n, t);
+      mat3 tbn = mat3(t, b, n);
+      float occ = 0.0;
+      for (int i = 0; i < KERNEL; i++) {
+        vec3 s = p + tbn * kernel[i] * radius;
+        vec4 c = proj * vec4(s, 1.0);
+        vec2 suv = c.xy / c.w * 0.5 + 0.5;
+        if (suv.x < 0.0 || suv.y < 0.0 || suv.x > 1.0 || suv.y > 1.0) continue;
+        float sz = viewPos(suv).z;
+        float range = smoothstep(0.0, 1.0, radius / abs(p.z - sz));
+        occ += (sz >= s.z + 0.025 + 0.004 * abs(p.z) ? 1.0 : 0.0) * range;
+      }
+      float ao = 1.0 - occ / float(KERNEL);
+      gl_FragColor = vec4(vec3(ao), 1.0);
+    }`;
+
+  // depth-aware blur, so occlusion doesn't bleed across edges
+  const BLUR_FS = `
+    #include <packing>
+    uniform sampler2D tAO; uniform sampler2D tDepth; uniform vec2 texel; uniform float near; uniform float far;
+    varying vec2 vUv;
+    float lin(vec2 uv) { return -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, near, far); }
+    void main() {
+      float z0 = lin(vUv), sum = 0.0, wsum = 0.0;
+      for (int x = -2; x <= 1; x++) for (int y = -2; y <= 1; y++) {
+        vec2 uv = vUv + vec2(float(x), float(y)) * texel;
+        float w = 1.0 / (1e-3 + abs(lin(uv) - z0) * 12.0 / z0);
+        sum += texture2D(tAO, uv).r * w; wsum += w;
+      }
+      gl_FragColor = vec4(vec3(sum / wsum), 1.0);
+    }`;
+
+  const COMPOSE_FS = `
+    uniform sampler2D tColor; uniform sampler2D tAO; uniform float strength; varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tColor, vUv);
+      float ao = texture2D(tAO, vUv).r;
+      gl_FragColor = vec4(c.rgb * mix(1.0, ao, strength), 1.0);
+    }`;
+
+  const GRADE_FS = `
+    uniform sampler2D tDiffuse; uniform float exposure; uniform float time; uniform vec2 resolution;
+    uniform float vignette; uniform float grain; uniform float aberration; uniform float saturation;
+    varying vec2 vUv;
+    vec3 RRTAndODTFit(vec3 v) { vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
+    vec3 aces(vec3 color) {
+      const mat3 inM = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+      const mat3 outM = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+      color *= exposure / 0.6;
+      color = outM * RRTAndODTFit(inM * color);
+      return clamp(color, 0.0, 1.0);
+    }
+    vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
+    float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+    void main() {
+      vec2 dir = vUv - 0.5;
+      float r2 = dot(dir, dir);
+      vec3 col;
+      // a touch of lateral chromatic aberration towards the corners, as in a real lens
+      col.r = texture2D(tDiffuse, vUv - dir * aberration * r2).r;
+      col.g = texture2D(tDiffuse, vUv).g;
+      col.b = texture2D(tDiffuse, vUv + dir * aberration * r2).b;
+      col = aces(col);
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l), col, saturation);
+      // split toning: slightly warm highlights, slightly cool shadows
+      col *= mix(vec3(0.985, 0.995, 1.02), vec3(1.02, 1.0, 0.97), smoothstep(0.1, 0.8, l));
+      col = toSRGB(clamp(col, 0.0, 1.0));
+      // gentle S-curve
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.18);
+      float asp = resolution.x / resolution.y;
+      float v = smoothstep(0.95, 0.2, length(dir * vec2(asp, 1.0)) * 0.9);
+      col *= mix(1.0, v, vignette);
+      float g = hash(vUv * resolution + fract(time * 7.13) * 491.0) - 0.5;
+      col += g * grain * (1.0 - 0.6 * l);
+      gl_FragColor = vec4(col, 1.0);
+    }`;
+
+  function kernel(n) {
+    const out = [];
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < n; i++) {
+      let x, y, z, l;
+      do { x = rnd() * 2 - 1; y = rnd() * 2 - 1; z = rnd(); l = Math.hypot(x, y, z); } while (l > 1 || l < 0.1 || z < 0.15);
+      let s = i / n; s = 0.1 + 0.9 * s * s;
+      out.push(x / l * s, y / l * s, z / l * s);
+    }
+    return out;
+  }
+
+  T.Realism = {
+    create({ THREE, renderer, scene, camera }) {
+      const gl = renderer.getContext();
+      const params = new URLSearchParams(location.search);
+      const coarse = window.matchMedia("(pointer: coarse)").matches;
+      const floatOK = renderer.capabilities.isWebGL2 && !!gl.getExtension("EXT_color_buffer_float");
+      const libsOK = !!(THREE.UnrealBloomPass && THREE.SMAAPass && THREE.FullScreenQuad);
+      let tier = params.get("quality");
+      if (!/^(high|medium|low)$/.test(tier || "")) tier = !floatOK || !libsOK ? "low" : coarse ? "medium" : "high";
+      if (tier !== "low" && (!floatOK || !libsOK)) tier = "low";
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      const api = {
+        tier, reduceMotion, hdr: tier !== "low",
+        render() { renderer.render(scene, camera); },
+        setSize() {},
+        probe() {},
+        update() {},
+      };
+      if (tier === "low") return api;
+
+      renderer.toneMapping = THREE.NoToneMapping;   // tone mapping happens in the grade pass, after bloom
+      const exposure = renderer.toneMappingExposure * 1.2;   // ambient occlusion takes light out; give it back
+
+      const hf = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+      const sceneRT = new THREE.WebGLRenderTarget(1, 1, Object.assign({ depthBuffer: true }, hf));
+      sceneRT.depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);
+      sceneRT.depthTexture.format = THREE.DepthFormat;
+      const hdrRT = new THREE.WebGLRenderTarget(1, 1, Object.assign({ depthBuffer: false }, hf));
+      const ldrRT = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+      const aoRT = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+      const aoBlurRT = aoRT.clone();
+
+      const N = 14;
+      const aoMat = new THREE.ShaderMaterial({
+        defines: { KERNEL: N },
+        uniforms: {
+          tDepth: { value: sceneRT.depthTexture }, proj: { value: new THREE.Matrix4() }, projInv: { value: new THREE.Matrix4() },
+          texel: { value: new THREE.Vector2() }, radius: { value: 0.32 }, near: { value: camera.near }, far: { value: camera.far },
+          kernel: { value: (() => { const k = kernel(N), v = []; for (let i = 0; i < N; i++) v.push(new THREE.Vector3(k[i * 3], k[i * 3 + 1], k[i * 3 + 2])); return v; })() },
+        },
+        vertexShader: QUAD_VS, fragmentShader: AO_FS, depthWrite: false, depthTest: false,
+      });
+      const blurMat = new THREE.ShaderMaterial({
+        uniforms: { tAO: { value: aoRT.texture }, tDepth: { value: sceneRT.depthTexture }, texel: { value: new THREE.Vector2() }, near: { value: camera.near }, far: { value: camera.far } },
+        vertexShader: QUAD_VS, fragmentShader: BLUR_FS, depthWrite: false, depthTest: false,
+      });
+      const composeMat = new THREE.ShaderMaterial({
+        uniforms: { tColor: { value: sceneRT.texture }, tAO: { value: aoBlurRT.texture }, strength: { value: 0.8 } },
+        vertexShader: QUAD_VS, fragmentShader: COMPOSE_FS, depthWrite: false, depthTest: false,
+      });
+      const gradeMat = new THREE.ShaderMaterial({
+        uniforms: {
+          tDiffuse: { value: hdrRT.texture }, exposure: { value: exposure }, time: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) },
+          vignette: { value: 0.22 }, grain: { value: 0.022 }, aberration: { value: 0.006 }, saturation: { value: 1.04 },
+        },
+        vertexShader: QUAD_VS, fragmentShader: GRADE_FS, depthWrite: false, depthTest: false,
+      });
+      const quad = new THREE.FullScreenQuad(aoMat);
+      const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.4, 0.55, 1.6);
+      const smaa = new THREE.SMAAPass(1, 1);
+      smaa.renderToScreen = true;
+
+      let ao = tier === "high", w = 1, h = 1;
+      const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); quad.render(renderer); };
+
+      api.setAO = (on) => { ao = on; };
+      api.grade = gradeMat.uniforms; api.bloom = bloom; api.aoUniforms = composeMat.uniforms;
+      api.setSize = (cw, ch) => {
+        const pr = renderer.getPixelRatio();
+        w = Math.max(1, Math.round(cw * pr)); h = Math.max(1, Math.round(ch * pr));
+        sceneRT.setSize(w, h); hdrRT.setSize(w, h); ldrRT.setSize(w, h);
+        aoRT.setSize(w, h); aoBlurRT.setSize(w, h);
+        aoMat.uniforms.texel.value.set(1 / w, 1 / h);
+        blurMat.uniforms.texel.value.set(1 / w, 1 / h);
+        gradeMat.uniforms.resolution.value.set(w, h);
+        bloom.setSize(w, h); smaa.setSize(w, h);
+      };
+      api.render = (time = performance.now() / 1000) => {
+        renderer.setRenderTarget(sceneRT);
+        renderer.render(scene, camera);
+        let hdr = sceneRT;
+        if (ao) {
+          aoMat.uniforms.proj.value.copy(camera.projectionMatrix);
+          aoMat.uniforms.projInv.value.copy(camera.projectionMatrixInverse);
+          pass(aoMat, aoRT);
+          pass(blurMat, aoBlurRT);
+          pass(composeMat, hdrRT);
+          hdr = hdrRT;
+        }
+        bloom.render(renderer, null, hdr, 0, false);
+        gradeMat.uniforms.tDiffuse.value = hdr.texture;
+        gradeMat.uniforms.time.value = reduceMotion ? 0 : time;
+        pass(gradeMat, ldrRT);
+        smaa.render(renderer, null, ldrRT);
+        renderer.setRenderTarget(null);
+      };
+
+      // ---- Reflection probe: the room as seen from where you stand, for reflections and fill light ----
+      const cubeRT = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, generateMipmaps: false });
+      const cubeCam = new THREE.CubeCamera(0.05, 400, cubeRT);
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      let probeTex = null;
+      // the probe sees the room's real (bright, window-lit) light, which a studio map underplays, so it is
+      // weighted down to keep floors and lacquer from looking milky
+      const ENV_K = 0.45;
+      api.probe = (pos, passes = 1) => {
+        scene.traverse((o) => [].concat(o.material || []).forEach((m) => {
+          if (m.envMapIntensity === undefined) return;
+          if (m.userData.envBase === undefined) m.userData.envBase = m.envMapIntensity;
+          m.envMapIntensity = m.userData.envBase * ENV_K;
+        }));
+        cubeCam.position.copy(pos);
+        for (let i = 0; i < passes; i++) {
+          cubeCam.update(renderer, scene);
+          const next = pmrem.fromCubemap(cubeRT.texture).texture;
+          scene.environment = next;
+          if (probeTex) probeTex.dispose();
+          probeTex = next;
+        }
+      };
+
+      // ---- Adaptive quality: drop ambient occlusion, then resolution, if frames are slow ----
+      let acc = 0, frames = 0, step = 0;
+      api.update = (dt, onResize) => {
+        if (params.get("quality")) return;
+        acc += dt; frames++;
+        if (acc < 2.5) return;
+        const ms = (acc / frames) * 1000;
+        acc = 0; frames = 0;
+        if (ms < 26 || step > 1) return;
+        if (step === 0 && ao) { ao = false; console.info("3D walk: frames are slow, ambient occlusion off"); }
+        else if (renderer.getPixelRatio() > 1) { renderer.setPixelRatio(1); if (onResize) onResize(); console.info("3D walk: frames are slow, resolution lowered"); step = 2; return; }
+        step++;
+      };
+      return api;
+    },
+  };
+})();

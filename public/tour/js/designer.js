@@ -254,7 +254,7 @@
         closePanels();
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         if (!alive()) return;
-        renderer.render(scene, camera);           // draw and read back in the same task
+        if (T.__w3 && T.__w3.render) T.__w3.render(); else renderer.render(scene, camera);   // draw and read back in the same task
         const render = toJpeg(renderer.domElement);
         // the room's own photo; failing that, one from elsewhere in the home, as a guide to its style
         let photo = await firstPhoto(room), photoIsThisRoom = true, photoRoom = room;

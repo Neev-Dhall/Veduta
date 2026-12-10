@@ -189,7 +189,7 @@
 
       let last = null, busy = false;   // last = { render, photo, roomName }
       const send = async (req) => {
-        if (T.isEmbed && T.embedRequest) return T.embedRequest("veduta:reimagine", req);
+        if (T.isEmbed && T.embedRequest) return T.embedRequest("veduta:reimagine", req, 210000);   // the backend gives up at 170 s
         const api = ((window.TOUR_CONFIG || {}).API_URL || "").replace(/\/+$/, "");
         if (!api) throw new Error("Reimagine with Fal needs the Veduta backend. Open this flat from Veduta, or set API_URL in config.js to the backend’s address.");
         const res = await fetch(api + "/reimagine", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
@@ -227,16 +227,21 @@
       $(".rm-again").addEventListener("click", generate);
       $(".rm-notes").addEventListener("keydown", (e) => { if (e.key === "Enter") generate(); });
 
-      // the room you're looking at (the middle of the view), which isn't always the one you're standing in:
-      // from a hall, looking through a doorway into the living room, it's the living room
+      // the room you're looking at, which isn't always the one you're standing in: from a hall, looking through a
+      // doorway into the living room, it's the living room. Rays across the view vote, so one through a doorway
+      // in the middle doesn't decide it, and the room you're in wins a tie
       const roomInView = () => {
         if (!THREE || !P.model) return null;
-        const ray = new THREE.Raycaster();
-        ray.setFromCamera(new THREE.Vector2(0, -0.15), camera);
-        const hit = ray.intersectObjects(scene.children, true).find((h) => h.object.visible && h.distance > 0.3 && h.object.type !== "Sprite");
-        if (!hit) return null;
-        const s = P.model.metresPerPx;
-        return T.roomAtPoint(P, hit.point.x / s, hit.point.z / s);
+        const ray = new THREE.Raycaster(), s = P.model.metresPerPx, here = roomAt(), votes = new Map();
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+          ray.setFromCamera(new THREE.Vector2(-0.75 + i * 0.5, -0.7 + j * 0.4), camera);
+          const hit = ray.intersectObjects(scene.children, true).find((h) => h.object.visible && h.distance > 0.3 && h.object.type !== "Sprite");
+          const r = hit && T.roomAtPoint(P, hit.point.x / s, hit.point.z / s);
+          if (r) votes.set(r, (votes.get(r) || 0) + (r === here ? 1.25 : 1));
+        }
+        let best = null, most = 0;
+        for (const [r, v] of votes) if (v > most) { best = r; most = v; }
+        return best;
       };
       const firstPhoto = async (room) => {
         for (let i = 0; room && i < room.media.length; i++) {

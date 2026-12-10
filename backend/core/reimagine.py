@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import os
 import sys
+import time
 from typing import Callable
 
 import logging
@@ -29,6 +30,10 @@ DEFAULT_MODEL = "fal-ai/nano-banana/edit"
 DEFAULT_FALLBACK = "fal-ai/flux/dev/image-to-image"
 I2I_STRENGTH = 0.6   # 0 = the mock-up as it is, 1 = ignore it; around 0.6 keeps layout and colours, renews the look
 MAX_SIDE = 1536
+# All the tries together stay inside this, so the browser (which waits 210 s) and the server (300 s on Modal)
+# get an answer: the best image so far, or a clear "took too long", rather than a dropped request.
+BUDGET_S = 170
+MIN_TRY_S = 25       # not worth starting another try with less time than this left
 
 
 MAX_FURNITURE = 40
@@ -44,8 +49,8 @@ def prompt_for(room_name: str, with_photo: bool, notes: str = "", photo_is_this_
     """
     room = (room_name or "room").lower()
     p = (
-        f"The first image is a 3D simulation of a {room} from an interior design tool: flat shading, simple "
-        "textures, computer lighting. Turn it into a real photograph of the same room.\n\n"
+        f"The first image is a computer-generated 3D render of a {room} from an interior design tool. However "
+        "realistic it looks, it is computer graphics. Turn it into a real photograph of the same room.\n\n"
         "Keep everything exactly as it is:\n"
         "- Use every piece of furniture and every object in the image, and nothing else. Don't add, remove, "
         "duplicate or swap anything: no extra plants, lamps, cushions, art, rugs, decor or people.\n"
@@ -137,17 +142,22 @@ def arguments_for(model: str, urls: list[str], prompt: str, short_prompt: str) -
 
 
 def reimagine_with(call: Callable[[str, dict], bytes], render: bytes, urls: list[str], models: list[str],
-                   prompts: dict) -> dict:
+                   prompts: dict, deadline: float | None = None, clock: Callable[[], float] = time.monotonic) -> dict:
     """Try the models in turn until one actually re-renders the mock-up.
 
     call(model, arguments) -> image bytes. prompts: {"full", "stronger", "short"}. The first model gets a second,
     firmer try if it sends the mock-up back unchanged; after that the next model is tried. Returns the image,
-    whether it's still unchanged, and which model made it.
+    whether it's still unchanged, and which model made it. deadline (on clock): no new try starts with less
+    than MIN_TRY_S left, and with nothing to show by then it raises TimeoutError.
     """
     best, best_model, last_error = None, None, None
     for i, model in enumerate(models):
         tries = [prompts["full"], prompts["stronger"]] if i == 0 else [prompts["full"]]
         for prompt in tries:
+            if deadline is not None and deadline - clock() < MIN_TRY_S:
+                if best is not None:
+                    return {"image": best, "unchanged": True, "model": best_model}
+                raise TimeoutError("Fal took too long to reimagine the room. Please try again.")
             try:
                 image = call(model, arguments_for(model, urls, prompt, prompts["short"]))
             except Exception as e:   # a model that fails or isn't available: try the next
@@ -163,7 +173,7 @@ def reimagine_with(call: Callable[[str, dict], bytes], render: bytes, urls: list
     return {"image": best, "unchanged": True, "model": best_model}
 
 
-def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callable[..., dict]:
+def make_fal_reimagine(model: str | None = None, budget: float | None = None) -> Callable[..., dict]:
     """Returns run(render, photo, room_name, notes, photo_is_this_room, furniture) -> {"image", "unchanged", "model"}."""
     import fal_client  # reads FAL_KEY
     import httpx
@@ -171,9 +181,12 @@ def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callab
     first = model or os.environ.get("FAL_REIMAGINE_MODEL", DEFAULT_MODEL)
     fallback = os.environ.get("FAL_REIMAGINE_FALLBACK", DEFAULT_FALLBACK)
     models = [first] + ([fallback] if fallback and fallback != first else [])
+    budget = budget or float(os.environ.get("FAL_REIMAGINE_BUDGET", BUDGET_S))
+    deadline = 0.0
 
     def call(m: str, arguments: dict) -> bytes:
-        result = fal_client.subscribe(m, arguments=arguments, client_timeout=timeout)
+        left = max(MIN_TRY_S, deadline - time.monotonic())
+        result = fal_client.subscribe(m, arguments=arguments, client_timeout=left)
         url = first_image_url(result)
         if not url:
             keys = list(result) if isinstance(result, dict) else type(result).__name__
@@ -181,12 +194,14 @@ def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callab
             raise RuntimeError(f"{m} returned no image (got {keys}) {str(text)[:200]}")
         if isinstance(result, dict) and result.get("description"):
             log.info("Reimagine: %s said: %s", m, str(result["description"])[:300])
-        r = httpx.get(url, timeout=120, follow_redirects=True)
+        r = httpx.get(url, timeout=min(60.0, left), follow_redirects=True)
         r.raise_for_status()
         return r.content
 
     def run(render: bytes, photo: bytes | None, room_name: str, notes: str = "", photo_is_this_room: bool = True,
             furniture: list[str] | None = None) -> dict:
+        nonlocal deadline
+        deadline = time.monotonic() + budget
         # the mock-up first (the picture to re-render), the real photo second (the look to match)
         urls = [fal_client.upload(render, "image/jpeg")]
         if photo:
@@ -196,7 +211,7 @@ def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callab
             "stronger": prompt_for(room_name, bool(photo), notes, photo_is_this_room, stronger=True, furniture=furniture),
             "short": photo_prompt(room_name, furniture, notes),
         }
-        return reimagine_with(call, render, urls, models, prompts)
+        return reimagine_with(call, render, urls, models, prompts, deadline=deadline)
 
     return run
 

@@ -26,11 +26,11 @@
       if (m.error) p.reject(m.error); else p.resolve(m.result);
     }
   });
-  T.embedRequest = (type, data) => new Promise((resolve, reject) => {
+  T.embedRequest = (type, data, ms = 180000) => new Promise((resolve, reject) => {
     const id = ++seq;
     pending.set(id, { resolve, reject });
     post(Object.assign({ type, id }, data));
-    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject({ message: "The website didn’t answer." }); } }, 180000);
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject({ message: "The website didn’t answer." }); } }, ms);
   });
   T.waitForVeduta = () => new Promise((resolve) => { gotProject = resolve; post({ type: "veduta:hello" }); });
 

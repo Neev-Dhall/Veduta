@@ -241,6 +241,9 @@ def create_app(
             out = reimagine_fn(render, photo, req.roomName[:80], req.notes[:300], req.photoIsThisRoom, furniture)
             result, unchanged = (out["image"], bool(out.get("unchanged"))) if isinstance(out, dict) else (out, False)
             made_by = out.get("model") if isinstance(out, dict) else None
+        except TimeoutError as e:
+            log.warning("Reimagine: %s", e)
+            raise HTTPException(504, str(e) or "Fal took too long to reimagine the room. Please try again.")
         except Exception:
             log.exception("Reimagine failed")
             raise HTTPException(502, "Fal couldn't reimagine the room just now. Please try again.")

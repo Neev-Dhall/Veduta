@@ -28,10 +28,16 @@ window.addEventListener("message", async (e) => {
   // like the mock backend: the design comes back as rendered; what was sent is kept for qa/reimagine.mjs
   if (m.type === "veduta:reimagine") {
     (window.__reimagine ||= []).push({ roomName: m.roomName, photo: !!m.photo, photoIsThisRoom: m.photoIsThisRoom, render: (m.render || "").length, furniture: m.furniture || [] });
-    reply({ imageUrl: m.render, mock: true });
+    // ?api=http://localhost:8000 sends it to a real backend (Fal when it has FAL_KEY), as TourDialog does
+    if (!q.get("api")) return reply({ imageUrl: m.render, mock: true });
+    try {
+      const r = await fetch(q.get("api") + "/reimagine", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ render: m.render, photo: m.photo ?? null, roomName: m.roomName ?? "room", notes: m.notes, photoIsThisRoom: m.photoIsThisRoom !== false, furniture: (m.furniture || []).slice(0, 40) }) });
+      const body = await r.json().catch(() => ({}));
+      r.ok ? reply(body) : reply(null, { message: body.detail || `HTTP ${r.status}` });
+    } catch (err) { reply(null, { message: String(err) }); }
   }
 });
 // everything but the case id is passed on to the tour (quality=, ae=0, detail=0 ...)
-const pass = new URLSearchParams(q); pass.delete("case"); pass.set("embed", "1");
+const pass = new URLSearchParams(q); pass.delete("case"); pass.delete("api"); pass.set("embed", "1");
 f.src = "/tour/index.html?" + pass.toString();
 </script>

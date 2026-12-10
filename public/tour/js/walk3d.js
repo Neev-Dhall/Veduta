@@ -875,7 +875,7 @@
         camera.rotation.set(viewPitch + (still ? 0 : Math.sin(t * 0.83) * 0.0016), viewYaw, roll);
         if (outlook) outlook.update(camera.position);
         // clouds passing the sun
-        fxTime.value = t;
+        if (!still) fxTime.value = t;
         if (!still) {
           const cloud = 0.86 + 0.14 * Math.sin(t * 0.07) * Math.sin(t * 0.031 + 1.3);
           sun.intensity = 3.0 * cloud;

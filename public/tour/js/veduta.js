@@ -783,13 +783,18 @@
     // is there wall right behind this piece (its back is the side away from its front)?
     let behindWindow = 0;
     const backed = (r, rot, underSill) => {
-      const b = m(0.12), [x0, y0, x1, y1] = r, n = 6;
+      const [x0, y0, x1, y1] = r, n = 6;
       let hits = 0;
       behindWindow = 0;
       for (let k = 1; k < n; k++) {
         const t = k / n;
-        const [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
-        const v = grid.at(x, y);
+        // walk out from the piece's back: the first thing that isn't floor is the wall, or the glass of a window
+        // (walls can be thinner than the 12 cm probed, so outside beyond a solid wall isn't a window)
+        let v = 2;
+        for (let d = 0.02; d <= 0.14 && v >= 2; d += 0.03) {
+          const b = m(d), [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
+          v = grid.at(x, y);
+        }
         if (v === 1 || (underSill && v === 0)) hits++;   // solid wall (or, for worktops, a window above): not a doorway
         if (underSill && v === 0) behindWindow++;
       }

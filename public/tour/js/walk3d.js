@@ -241,7 +241,9 @@
         ctx.putImageData(img, 0, 0);
         const tex = new THREE.CanvasTexture(c);
         tex.flipY = false; tex.encoding = THREE.sRGBEncoding;
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5 }));
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), FX && FX.hdr
+          ? new THREE.MeshStandardMaterial({ map: tex, color: lin("#f3f6fb"), alphaTest: 0.5, roughness: 0.95, envMapIntensity: 1.4 })   // lit by the room's bounce light
+          : new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5 }));
         mesh.rotation.x = Math.PI / 2;
         mesh.position.set(W / 2, H, D / 2);
         mesh.castShadow = true;
@@ -547,7 +549,7 @@
       // Surroundings: park below and a loose skyline, so windows look out onto something
       const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, fog: false,
-        uniforms: { top: { value: lin("#6f98c6") }, mid: { value: lin("#bcd2e4") }, hor: { value: lin("#efe3cf") }, uTime: fxTime, gain: { value: FX && FX.hdr ? 1.6 : 1 } },
+        uniforms: { top: { value: lin("#6f98c6") }, mid: { value: lin("#bcd2e4") }, hor: { value: lin("#efe3cf") }, uTime: fxTime, gain: { value: FX && FX.hdr ? 2.3 : 1 } },
         vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
         // drifting clouds (value-noise fbm projected onto a sky dome)
         fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 hor; uniform float uTime; uniform float gain; varying vec3 vP;
@@ -571,7 +573,8 @@
       sky.position.set(W / 2, 0, D / 2); sky.renderOrder = -1;
       scene.add(sky);
       scene.background = null;
-      scene.fog = new THREE.Fog(lin("#e6ddd0"), 60, 330);
+      // outside is several stops brighter than the room, so (as in a photo) the view out is bright and hazy
+      scene.fog = FX && FX.hdr ? new THREE.Fog(lin("#e4e9ee").multiplyScalar(2.1), 25, 300) : new THREE.Fog(lin("#e6ddd0"), 60, 330);
       const grass = (() => {
         const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d"), img = g.createImageData(256, 256);
         for (let i = 0; i < 256 * 256; i++) { const n = 0.85 + hash(i, 9) * 0.3; img.data[i * 4] = 98 * n; img.data[i * 4 + 1] = 128 * n; img.data[i * 4 + 2] = 74 * n; img.data[i * 4 + 3] = 255; }

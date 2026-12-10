@@ -126,6 +126,59 @@
     return out;
   }
 
+
+  // Surface detail for materials that have none: world-space noise that varies colour, sheen and relief a
+  // little, so painted walls, fabric and timber stop reading as perfectly flat CG surfaces.
+  const DETAIL_VS = [
+    "#include <project_vertex>",
+    `#include <project_vertex>
+    vec4 dW = vec4(transformed, 1.0);
+    #ifdef USE_INSTANCING
+      dW = instanceMatrix * dW;
+    #endif
+    vDetailW = (modelMatrix * dW).xyz;`,
+  ];
+  const DETAIL_NOISE = `
+    varying vec3 vDetailW; uniform float uDetail;
+    float dHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+    float dNoise(vec3 x) {
+      vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(mix(dHash(i), dHash(i + vec3(1, 0, 0)), f.x), mix(dHash(i + vec3(0, 1, 0)), dHash(i + vec3(1, 1, 0)), f.x), f.y),
+                 mix(mix(dHash(i + vec3(0, 0, 1)), dHash(i + vec3(1, 0, 1)), f.x), mix(dHash(i + vec3(0, 1, 1)), dHash(i + 1.0), f.x), f.y), f.z);
+    }`;
+  function addDetail(m) {
+    if (m.userData.detail !== undefined) return;
+    const ok = m.isMeshStandardMaterial && !m.bumpMap && !m.normalMap && !m.transparent && !m.isMeshPhysicalMaterial
+      && m.metalness < 0.5 && m.roughness > 0.3 && !(m.emissiveIntensity > 0.2 && m.emissive && m.emissive.getHex());
+    m.userData.detail = ok;
+    if (!ok) return;
+    const amt = Math.min(1, (m.roughness - 0.3) / 0.6);
+    const prev = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      if (prev) prev(sh, r);
+      sh.uniforms.uDetail = { value: amt };
+      sh.vertexShader = "varying vec3 vDetailW;\n" + sh.vertexShader.replace(DETAIL_VS[0], DETAIL_VS[1]);
+      sh.fragmentShader = DETAIL_NOISE + "\n" + sh.fragmentShader
+        .replace("#include <map_fragment>", `#include <map_fragment>
+          float dBroad = dNoise(vDetailW * 1.7) * 0.6 + dNoise(vDetailW * 4.3) * 0.4;
+          float dPx = length(fwidth(vDetailW));   // metres per pixel: fade detail the screen can't resolve
+          float dFine = mix(0.5, dNoise(vDetailW * 60.0), 1.0 - smoothstep(0.004, 0.012, dPx));
+          diffuseColor.rgb *= 1.0 + ((dBroad - 0.5) * 0.09 + (dFine - 0.5) * 0.05) * uDetail;`)
+        .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+          roughnessFactor = clamp(roughnessFactor * (1.0 + (dBroad - 0.5) * 0.25 * uDetail), 0.04, 1.0);`)
+        .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          {
+            float dHgt = (dNoise(vDetailW * 140.0) + dNoise(vDetailW * 330.0) * 0.5) * 0.0007 * uDetail * (1.0 - smoothstep(0.0015, 0.005, dPx));
+            vec3 dSx = dFdx(-vViewPosition), dSy = dFdy(-vViewPosition);
+            vec3 dR1 = cross(dSy, normal), dR2 = cross(normal, dSx);
+            float dDet = dot(dSx, dR1);
+            vec3 dGrad = sign(dDet) * (dFdx(dHgt) * dR1 + dFdy(dHgt) * dR2);
+            normal = normalize(abs(dDet) * normal - dGrad);
+          }`);
+    };
+    m.needsUpdate = true;
+  }
+
   T.Realism = {
     create({ THREE, renderer, scene, camera }) {
       const gl = renderer.getContext();
@@ -145,6 +198,7 @@
         probe() {},
         update() {},
         dispose() {},
+        detail() {},
       };
       if (tier === "low") return api;
 
@@ -234,6 +288,7 @@
       // weighted down to keep floors and lacquer from looking milky
       const ENV_K = 0.45;
       api.probe = (pos, passes = 1) => {
+        api.detail(scene);
         scene.traverse((o) => [].concat(o.material || []).forEach((m) => {
           if (m.envMapIntensity === undefined) return;
           if (m.userData.envBase === undefined) m.userData.envBase = m.envMapIntensity;
@@ -248,6 +303,8 @@
           probeTex = next;
         }
       };
+
+      api.detail = params.get("detail") === "0" ? () => {} : (root) => root.traverse((o) => { if (o.isMesh) [].concat(o.material || []).forEach(addDetail); });
 
       api.dispose = () => {
         [sceneRT, hdrRT, ldrRT, aoRT, aoBlurRT, cubeRT].forEach((rt) => rt.dispose());

@@ -182,9 +182,8 @@ def make_fal_reimagine(model: str | None = None, budget: float | None = None) ->
     fallback = os.environ.get("FAL_REIMAGINE_FALLBACK", DEFAULT_FALLBACK)
     models = [first] + ([fallback] if fallback and fallback != first else [])
     budget = budget or float(os.environ.get("FAL_REIMAGINE_BUDGET", BUDGET_S))
-    deadline = 0.0
 
-    def call(m: str, arguments: dict) -> bytes:
+    def call(m: str, arguments: dict, deadline: float) -> bytes:
         left = max(MIN_TRY_S, deadline - time.monotonic())
         result = fal_client.subscribe(m, arguments=arguments, client_timeout=left)
         url = first_image_url(result)
@@ -200,8 +199,7 @@ def make_fal_reimagine(model: str | None = None, budget: float | None = None) ->
 
     def run(render: bytes, photo: bytes | None, room_name: str, notes: str = "", photo_is_this_room: bool = True,
             furniture: list[str] | None = None) -> dict:
-        nonlocal deadline
-        deadline = time.monotonic() + budget
+        deadline = time.monotonic() + budget   # this request's own: the server answers several at once
         # the mock-up first (the picture to re-render), the real photo second (the look to match)
         urls = [fal_client.upload(render, "image/jpeg")]
         if photo:
@@ -211,7 +209,7 @@ def make_fal_reimagine(model: str | None = None, budget: float | None = None) ->
             "stronger": prompt_for(room_name, bool(photo), notes, photo_is_this_room, stronger=True, furniture=furniture),
             "short": photo_prompt(room_name, furniture, notes),
         }
-        return reimagine_with(call, render, urls, models, prompts, deadline=deadline)
+        return reimagine_with(lambda m, a: call(m, a, deadline), render, urls, models, prompts, deadline=deadline)
 
     return run
 

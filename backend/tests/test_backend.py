@@ -523,7 +523,7 @@ def test_reimagine_endpoint(tmp_path):
     assert TestClient(create_app(store, lambda j, p: None, demo_match)).post("/reimagine", json={"render": url(_jpeg((1, 2, 3)))}).status_code == 501
     # the prompt keeps the real room from the photo and the design from the mock-up
     p = prompt_for("Bedroom 2", True, furniture=["a teal velvet sofa, centre left, in the middle distance", "a magenta rug, centre, near"])
-    assert p.startswith("The first image is a 3D simulation of a bedroom 2") and "The second image is a real photograph of this bedroom 2" in p
+    assert p.startswith("The first image is a computer-generated 3D render of a bedroom 2") and "The second image is a real photograph of this bedroom 2" in p
     assert "- a teal velvet sofa, centre left, in the middle distance\n" in p and "Use every piece of furniture" in p
     assert "Keep each piece exactly where it is" in p and "Keep every colour exactly" in p
     assert "another room in the same home" in prompt_for("Hall", True, photo_is_this_room=False)
@@ -712,3 +712,58 @@ def test_reimagine_falls_back_when_the_first_model_changes_nothing():
         return render
     out = reimagine_with(broken, render, ["u1"], ["fal-ai/nano-banana/edit", "fal-ai/flux/dev/image-to-image"], prompts)
     assert out["unchanged"] is True and out["model"] == "fal-ai/nano-banana/edit"
+
+
+def test_reimagine_stays_inside_its_time_budget():
+    from core.reimagine import reimagine_with
+
+    render, now = _jpeg((200, 200, 200)), [0.0]
+    prompts = {"full": "full", "stronger": "stronger", "short": "short"}
+
+    def slow(model, args):   # each try takes 80 s and sends the mock-up back unchanged
+        now[0] += 80
+        return render
+    out = reimagine_with(slow, render, ["u1"], ["a/edit", "b/image-to-image"], prompts, deadline=170, clock=lambda: now[0])
+    assert out["unchanged"] is True and now[0] == 160        # two tries, then no time to start a third
+    now[0] = 0.0
+
+    def stuck(model, args):
+        now[0] += 160
+        raise RuntimeError("timed out")
+    with pytest.raises(TimeoutError):
+        reimagine_with(stuck, render, ["u1"], ["a/edit", "b/image-to-image"], prompts, deadline=170, clock=lambda: now[0])
+
+
+def test_reimagine_endpoint_says_when_fal_takes_too_long(tmp_path):
+    import base64
+
+    from fastapi.testclient import TestClient
+    from core.api import create_app
+    from core.storage import Store
+
+    def too_long(*a):
+        raise TimeoutError("Fal took too long to reimagine the room. Please try again.")
+    client = TestClient(create_app(Store(tmp_path, {}), lambda j, p: None, demo_match, reimagine_fn=too_long))
+    data = "data:image/jpeg;base64," + base64.b64encode(_jpeg((1, 2, 3))).decode()
+    r = client.post("/reimagine", json={"render": data})
+    assert r.status_code == 504 and "too long" in r.json()["detail"]
+
+
+def test_fal_reimagine_through_fake_fal(monkeypatch):
+    import types
+
+    import httpx
+    from core import reimagine
+
+    render, redone, seen = _jpeg((200, 200, 200)), _jpeg((90, 60, 40)), []
+    fake = types.SimpleNamespace(
+        upload=lambda data, content_type: f"https://fal.test/{len(seen)}.jpg",
+        subscribe=lambda model, arguments, client_timeout: seen.append((model, arguments, client_timeout)) or {"images": [{"url": "https://fal.test/out.jpg"}]},
+    )
+    monkeypatch.setitem(sys.modules, "fal_client", fake)
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: types.SimpleNamespace(content=redone, raise_for_status=lambda: None))
+    monkeypatch.delenv("FAL_REIMAGINE_MODEL", raising=False)
+    out = reimagine.make_fal_reimagine(budget=100)(render, render, "Kitchen", furniture=["a white island, in the centre, in the foreground"])
+    assert out == {"image": redone, "unchanged": False, "model": reimagine.DEFAULT_MODEL}
+    model, args, timeout = seen[0]
+    assert len(args["image_urls"]) == 2 and "a white island" in args["prompt"] and 0 < timeout <= 100

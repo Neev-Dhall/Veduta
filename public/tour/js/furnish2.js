@@ -387,10 +387,10 @@
         RB(g, L, 0.82, D, 0.006, lac, 0, 0.06, 0);
         RB(g, L, 0.06, D - 0.06, 0.005, matte("#2a2724", 0.6), 0, 0, -0.03);
         RB(g, L + 0.02, 0.035, D + 0.02, 0.006, stone(marble, 0.2), 0, 0.88, 0);
-        RB(g, L, 0.62, 0.01, 0.002, stone(marble, 0.25), 0, 0.915, -D / 2 + 0.005);
-        RB(g, L, 0.72, 0.36, 0.006, lac, 0, 1.55, -D / 2 + 0.18);
+        const upper = o.upper !== false;   // false under a window: no splashback or wall cupboards over the glass
+        if (upper) { RB(g, L, 0.62, 0.01, 0.002, stone(marble, 0.25), 0, 0.915, -D / 2 + 0.005); RB(g, L, 0.72, 0.36, 0.006, lac, 0, 1.55, -D / 2 + 0.18); }
         const n = Math.round(L / 0.6);
-        for (let i = 1; i < n; i++) { RB(g, 0.004, 0.78, 0.005, 0.001, matte("#cfc8bd"), -L / 2 + (i * L) / n, 0.08, D / 2 + 0.002); RB(g, 0.004, 0.7, 0.005, 0.001, matte("#cfc8bd"), -L / 2 + (i * L) / n, 1.56, -D / 2 + 0.362); }
+        for (let i = 1; i < n; i++) { RB(g, 0.004, 0.78, 0.005, 0.001, matte("#cfc8bd"), -L / 2 + (i * L) / n, 0.08, D / 2 + 0.002); if (upper) RB(g, 0.004, 0.7, 0.005, 0.001, matte("#cfc8bd"), -L / 2 + (i * L) / n, 1.56, -D / 2 + 0.362); }
         if (o.hob) RB(g, 0.62, 0.006, 0.5, 0.01, gloss("#090909"), 0, 0.915, 0.02);
         if (o.sink !== false) { RB(g, 0.55, 0.004, 0.4, 0.02, metal("#bdbdbd", 0.25), o.hob ? L / 3 : 0, 0.917, 0.04); CY(g, 0.015, 0.015, 0.3, metal("#d8d8d8", 0.15), o.hob ? L / 3 : 0, 0.915, -0.22, 10); }
       },

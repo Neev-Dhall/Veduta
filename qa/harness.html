@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" href="/favicon.png">
+<title>Veduta walk-through QA</title>
+<style>html,body{margin:0;height:100%;background:#111}iframe{border:0;width:100%;height:100%;display:block}</style>
+<iframe id="f" allow="fullscreen"></iframe>
+<script type="module">
+// Hosts the walk-through the way src/viewer/TourDialog.tsx does, with a test floor plan and photos.
+import { CASES, photosFor, planImageFor, FURNISH } from "./cases.js";
+const q = new URLSearchParams(location.search), c = CASES.find((x) => x.id === q.get("case")) || CASES[0];
+const f = document.getElementById("f");
+const typeOf = (n) => [[/bed|nursery|guest/i, "bedroom"], [/bath|shower|wc|toilet|cloak|en.?suite|powder/i, "bathroom"], [/kitchen/i, "kitchen"], [/living|reception|lounge|sitting|family|drawing|snug|tv|media/i, "living"], [/terrace|balcony|garden|patio|deck|roof/i, "terrace"]].find(([re]) => re.test(n))?.[1] || "other";
+window.__case = c;
+window.addEventListener("message", async (e) => {
+  if (e.source !== f.contentWindow) return;
+  const m = e.data, reply = (result, error) => f.contentWindow.postMessage({ type: "veduta:reply", id: m.id, result, error }, location.origin);
+  if (m.type === "veduta:hello") {
+    const planImage = c.planImage ? await planImageFor(c) : null;
+    f.contentWindow.postMessage({ type: "veduta:project", project: {
+      projectId: "qa-" + c.id, title: c.title, address: "", planImage, planIsImage: !!planImage, plan: c.plan,
+      photos: photosFor(c, c.plan.rooms, typeOf), panoramas: {}, modelUrl: null, mapsKey: "", depthBase: null, startRoom: null,
+    } }, location.origin);
+  }
+  if (m.type === "veduta:furnish") {
+    if (c.furnish === "mock") { const room = c.plan.rooms.find((r) => r.id === m.roomId); reply(FURNISH[typeOf(room.name)] || { floor: null, items: [] }); }
+    else reply(null, { message: "furnish unavailable in QA" });
+  }
+  // like the mock backend: the design comes back as rendered; what was sent is kept for qa/reimagine.mjs
+  if (m.type === "veduta:reimagine") {
+    (window.__reimagine ||= []).push({ roomName: m.roomName, photo: !!m.photo, photoIsThisRoom: m.photoIsThisRoom, render: (m.render || "").length, furniture: m.furniture || [] });
+    reply({ imageUrl: m.render, mock: true });
+  }
+});
+// everything but the case id is passed on to the tour (quality=, ae=0, detail=0 ...)
+const pass = new URLSearchParams(q); pass.delete("case"); pass.set("embed", "1");
+f.src = "/tour/index.html?" + pass.toString();
+</script>

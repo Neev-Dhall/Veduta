@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useImperativeHandle, useMemo, useRef } from 'react'
 import type { Ref, RefObject } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
-import { Html, OrbitControls, useGLTF } from '@react-three/drei'
+import { ContactShadows, Environment, Html, Lightformer, OrbitControls, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import type { Plan, Room } from '../api/types'
@@ -35,7 +35,88 @@ const WALL_H = 2.4
 const INNER_H = 1.0
 const FRONT_H = 0.25
 
-const isWet = (r: Room) => /kitchen|bath|shower|wc|toilet|utility/i.test(r.name)
+// an open-plan "Living / kitchen" keeps a wood floor; terraces, patios and balconies are paved and open to the sky
+const isWet = (r: Room) =>
+  /bath|shower|wc|toilet|utility|cloak|en.?suite/i.test(r.name) ||
+  (/kitchen/i.test(r.name) && !/living|dining|reception|lounge|family|open.?plan|studio/i.test(r.name))
+const isOutdoor = (r: Room) => /terrace|balcony|patio|deck|garden(?! ?room)/i.test(r.name)
+
+/** A canvas texture drawn once and shared: oak planks for living rooms, stone tiles for wet rooms. */
+function canvasTexture(draw: (g: CanvasRenderingContext2D, n: number) => void, n = 512) {
+  const c = document.createElement('canvas')
+  c.width = c.height = n
+  draw(c.getContext('2d')!, n)
+  const t = new THREE.CanvasTexture(c)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 8
+  return t
+}
+
+let seed = 11
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+
+// 1 texture repeat = 1.6 m of floor
+const FLOOR_TILE = 1.6
+let textures: { wood: THREE.CanvasTexture; stone: THREE.CanvasTexture } | null = null
+function floorTextures() {
+  if (textures) return textures
+  const wood = canvasTexture((g, n) => {
+    const rows = 8, h = n / rows
+    for (let r = 0; r < rows; r++) {
+      let x = -rnd() * n
+      while (x < n) {
+        const w = n * (0.35 + rnd() * 0.5), l = 52 + rnd() * 10
+        g.fillStyle = `hsl(${30 + rnd() * 6}, ${38 + rnd() * 10}%, ${l}%)`
+        g.fillRect(x, r * h, w, h)
+        for (let k = 0; k < 14; k++) {
+          g.strokeStyle = `rgba(90, 55, 25, ${0.04 + rnd() * 0.06})`
+          g.lineWidth = 0.6 + rnd() * 1.2
+          const y = r * h + rnd() * h
+          g.beginPath()
+          g.moveTo(x, y)
+          g.bezierCurveTo(x + w / 3, y + (rnd() - 0.5) * 6, x + (2 * w) / 3, y + (rnd() - 0.5) * 6, x + w, y)
+          g.stroke()
+        }
+        g.fillStyle = 'rgba(60, 38, 20, 0.35)'
+        g.fillRect(x, r * h, 1.5, h)
+        x += w
+      }
+      g.fillStyle = 'rgba(60, 38, 20, 0.35)'
+      g.fillRect(0, r * h, n, 1.5)
+    }
+  })
+  const stone = canvasTexture((g, n) => {
+    const k = 4, s = n / k
+    for (let i = 0; i < k; i++)
+      for (let j = 0; j < k; j++) {
+        g.fillStyle = `hsl(${210 + rnd() * 20}, 8%, ${84 + rnd() * 6}%)`
+        g.fillRect(i * s, j * s, s, s)
+        for (let v = 0; v < 40; v++) {
+          g.fillStyle = `rgba(120, 125, 135, ${rnd() * 0.08})`
+          g.fillRect(i * s + rnd() * s, j * s + rnd() * s, 2 + rnd() * 10, 1 + rnd() * 3)
+        }
+      }
+    g.strokeStyle = 'rgba(150, 150, 150, 0.8)'
+    g.lineWidth = 3
+    for (let i = 0; i <= k; i++) {
+      g.beginPath(); g.moveTo(i * s, 0); g.lineTo(i * s, n); g.stroke()
+      g.beginPath(); g.moveTo(0, i * s); g.lineTo(n, i * s); g.stroke()
+    }
+  })
+  return (textures = { wood, stone })
+}
+
+/** The room's floor texture, repeated to the room's size so planks and tiles keep their real scale. */
+function useFloorMap(room: Room) {
+  const wet = isWet(room) || isOutdoor(room)
+  return useMemo(() => {
+    const t = (wet ? floorTextures().stone : floorTextures().wood).clone()
+    t.needsUpdate = true
+    t.repeat.set(room.width / FLOOR_TILE, room.depth / FLOOR_TILE)
+    return t
+  }, [wet, room.width, room.depth])
+}
 
 /** Wall pieces for one room: each edge inset by half a wall thickness, so neighbours sit side by side. */
 function wallsFor(r: Room, plan: Plan) {
@@ -50,12 +131,13 @@ function wallsFor(r: Room, plan: Plan) {
   ]
   // Dollhouse cutaway: outside walls at the back are full height, outside walls facing the camera are cut low,
   // inside walls are half height so you can see into every room.
-  return edges.map((e) => ({ ...e, height: e.ext ? (e.front ? FRONT_H : WALL_H) : INNER_H }))
+  return edges.map((e) => ({ ...e, height: e.ext ? (e.front ? FRONT_H : isOutdoor(r) ? INNER_H : WALL_H) : INNER_H }))
 }
 
 function RoomMesh({ room, plan, selected, onSelect, labelLayer }: { room: Room; plan: Plan; selected: boolean; onSelect: (id: string) => void; labelLayer: RefObject<HTMLDivElement | null> }) {
-  const floorColor = selected ? '#A9BED6' : isWet(room) ? '#D3DAE3' : '#DCCDB8'
+  const floorColor = selected ? '#A9BED6' : isOutdoor(room) ? '#E4DCCD' : '#FFFFFF'
   const walls = useMemo(() => wallsFor(room, plan), [room, plan])
+  const map = useFloorMap(room)
   return (
     <group>
       <mesh
@@ -72,12 +154,12 @@ function RoomMesh({ room, plan, selected, onSelect, labelLayer }: { room: Room; 
         onPointerOut={() => (document.body.style.cursor = '')}
       >
         <boxGeometry args={[room.width - 0.02, 0.05, room.depth - 0.02]} />
-        <meshStandardMaterial color={floorColor} roughness={0.9} />
+        <meshStandardMaterial color={floorColor} map={map} roughness={isOutdoor(room) ? 0.85 : isWet(room) ? 0.35 : 0.55} envMapIntensity={0.6} />
       </mesh>
       {walls.map((w, i) => (
         <mesh key={i} position={[w.x, w.height / 2 + 0.05, w.z]} castShadow receiveShadow>
           <boxGeometry args={w.alongX ? [w.len, w.height, WALL_T] : [WALL_T, w.height, w.len]} />
-          <meshStandardMaterial color="#F4F4F2" roughness={0.95} />
+          <meshStandardMaterial color="#F2EFEA" roughness={0.92} envMapIntensity={0.5} />
         </mesh>
       ))}
       <Html position={[room.x + room.width / 2, 0.3, room.y + room.depth / 2]} center zIndexRange={[10, 0]} portal={labelLayer as RefObject<HTMLElement>}>
@@ -170,7 +252,8 @@ function Controls({ handle, plan, model }: { handle: Ref<SceneHandle>; plan: Pla
   const controls = useRef<OrbitControlsImpl>(null)
   const camera = useThree((s) => s.camera)
   const size = Math.max(plan.width, plan.depth)
-  const home = useMemo(() => new THREE.Vector3(size * 0.75, size * 0.85, size * 1.0), [size])
+  // walls are the same height in any home, so a small plan needs the camera further back to fit them in
+  const home = useMemo(() => new THREE.Vector3((size + WALL_H) * 0.75, (size + WALL_H) * 0.85, size + WALL_H), [size])
 
   useEffect(() => {
     camera.position.copy(home)
@@ -214,11 +297,17 @@ export function ModelScene({ plan: rawPlan, modelUrl, selected, onSelect, handle
   // (rawPlan), so they're shifted by however far the joined plan's origin moved
   const { plan, shift } = useMemo(() => tidyPlanWithShift(rawPlan), [rawPlan])
   return (
-    <Canvas shadows camera={{ fov: 40, near: 0.1, far: 200 }} dpr={[1, 2]} onCreated={({ gl }) => { gl.localClippingEnabled = true }}>
+    <Canvas shadows="soft" camera={{ fov: 40, near: 0.1, far: 200 }} dpr={[1, 2]} onCreated={({ gl }) => { gl.localClippingEnabled = true }}>
       {/* Matches --stage in styles.css. The model itself keeps its natural colours in dark mode. */}
       <color attach="background" args={[dark ? '#161A21' : '#EEF1F5']} />
-      <hemisphereLight args={['#ffffff', '#c9ced6', 0.9]} />
-      <directionalLight position={[8, 14, 10]} intensity={1.2} castShadow shadow-mapSize={[2048, 2048]}>
+      {/* soft studio light: a big window-like softbox overhead and two fills, for real reflections and shading */}
+      <Environment resolution={256} frames={1}>
+        <Lightformer form="rect" intensity={2.2} color="#fff6ea" position={[0, 9, 0]} rotation-x={Math.PI / 2} scale={[14, 10, 1]} />
+        <Lightformer form="rect" intensity={1.1} color="#eaf1ff" position={[-10, 4, 4]} rotation-y={Math.PI / 2} scale={[10, 4, 1]} />
+        <Lightformer form="rect" intensity={0.8} color="#fff1df" position={[10, 3, -6]} rotation-y={-Math.PI / 2} scale={[10, 3, 1]} />
+      </Environment>
+      <hemisphereLight args={['#fff8ef', '#b9b3aa', 0.35]} />
+      <directionalLight position={[8, 14, 10]} intensity={1.6} color="#fff1dc" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.02} shadow-radius={6}>
         <orthographicCamera attach="shadow-camera" args={[-12, 12, 12, -12, 0.5, 50]} />
       </directionalLight>
       {/* Centre the plan on the origin so orbiting feels natural */}
@@ -236,6 +325,8 @@ export function ModelScene({ plan: rawPlan, modelUrl, selected, onSelect, handle
         <planeGeometry args={[80, 80]} />
         <shadowMaterial opacity={dark ? 0.35 : 0.12} />
       </mesh>
+      {/* contact shadow under the model, so it sits on the ground instead of floating */}
+      <ContactShadows position={[0, -0.005, 0]} scale={Math.max(plan.width, plan.depth) * 1.6} resolution={1024} blur={2.4} far={3} opacity={dark ? 0.6 : 0.45} />
       <Controls handle={handle} plan={plan} model={model} />
     </Canvas>
   )

@@ -781,14 +781,17 @@
     const size = (it) => { const d = dimsOf(it); return d ? d[0] * d[1] : 0; };
     loose.sort((a, b) => size(b) - size(a));
     // is there wall right behind this piece (its back is the side away from its front)?
+    let behindWindow = 0;
     const backed = (r, rot, underSill) => {
       const b = m(0.12), [x0, y0, x1, y1] = r, n = 6;
       let hits = 0;
+      behindWindow = 0;
       for (let k = 1; k < n; k++) {
         const t = k / n;
         const [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
         const v = grid.at(x, y);
         if (v === 1 || (underSill && v === 0)) hits++;   // solid wall (or, for worktops, a window above): not a doorway
+        if (underSill && v === 0) behindWindow++;
       }
       return hits >= (n - 1) * 0.6;
     };
@@ -810,7 +813,7 @@
           const n = rad ? Math.max(8, Math.round(rad * 24)) : 1;
           for (const rot of rad ? rots : [rots[0]]) for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2, x = it.x + Math.cos(a) * m(rad), y = it.y + Math.sin(a) * m(rad), r = rectOf(it, x, y, rot);
-            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter"))) { spot = { x, y, rot, r }; break search; }
+            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter"))) { spot = { x, y, rot, r, win: wantWall && behindWindow > 0 }; break search; }
           }
         }
         if (spot) break;
@@ -819,7 +822,7 @@
       }
       if (!spot) continue;   // nowhere it fits: better left out than standing in a wall or a doorway
       placed.push(spot.r);
-      out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }));
+      out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }, spot.win ? { upper: false } : {}));   // no wall cupboards over a window
     }
     return out;
   }

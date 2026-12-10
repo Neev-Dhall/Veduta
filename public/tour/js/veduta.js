@@ -1025,7 +1025,31 @@
           : !across ? (p) => facing(p[0], p[1], p[0] - s.n[0], p[1] - s.n[1])
           : s.ax === "x" ? (p) => facing(p[0], p[1], p[0] - x0 > x1 - p[0] ? x0 : x1, p[1])
           : (p) => facing(p[0], p[1], p[0], p[1] - y0 > y1 - p[1] ? y0 : y1);
-        if (at && sees(at, mid)) { door = d; add("From the doorway", at, look); break; }
+        if (at && sees(at, mid)) { door = d; add("From the doorway", at, look, small ? -10 : undefined); break; }
+      }
+      // a small room's first view is the one that takes in most of what's in it: just inside the door can be too
+      // close to the basin or the bed, or face across the room's narrow side, so its corners are tried too
+      if (Math.min(W, D) < 3) {
+        const items = (P.furnishing || []).filter((f) => f.room === r.id && f.type !== "rug");
+        const score = (v) => {
+          const a = (v.deg * Math.PI) / 180, fx = -Math.sin(a), fy = -Math.cos(a);
+          let n = 0;
+          for (const it of items) {
+            const dx = it.x - v.x, dy = it.y - v.y, dist = Math.hypot(dx, dy) * mpp;
+            if (dist < 0.6 || (dx * fx + dy * fy) * mpp < dist * Math.cos((38 * Math.PI) / 180)) continue;
+            n += dist >= 1 ? 1 : 0.5;   // in frame, and far enough off to be seen whole
+          }
+          return n;
+        };
+        let best = views[0] ? { v: views[0], n: score(views[0]) } : null;
+        for (const [kx, ky] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+          const at = spot(kx + Math.sign(cx - kx) * m(0.45), ky + Math.sign(cy - ky) * m(0.45));
+          if (!at) continue;
+          const far = [x0 + x1 - kx, y0 + y1 - ky], v = { label: "From the corner", x: Math.round(at[0]), y: Math.round(at[1]), deg: facing(at[0], at[1], far[0], far[1]), pitch: -10 };
+          const n = score(v);
+          if (sees(at, mid) && (!best || n > best.n)) best = { v, n };
+        }
+        if (best && best.v !== views[0]) views.unshift(best.v);
       }
 
       // windows: the longest run of glass on this room's edge

@@ -983,8 +983,10 @@
       const [x0, y0, x1, y1] = boxOf(r), W = (x1 - x0) * mpp, D = (y1 - y0) * mpp;
       if (W < 0.9 || D < 0.9) continue;
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, views = [];
-      // a clear place to stand near (x, y): nudged towards the middle of the room until it's off the walls
-      const spot = (x, y) => { for (let k = 0; k <= 10; k++) { const t = k * 0.06, px = x + (cx - x) * t, py = y + (cy - y) * t; if (clear(px, py)) return [px, py]; } return null; };
+      // a clear place to stand near (x, y), in this room: nudged towards its middle until it's off the walls
+      // (in a narrow room, a point a metre in from one wall can be through the other, in the next room)
+      const mine = (x, y) => !r.outline || T.roomAtPoint(P, x, y) === r;
+      const spot = (x, y) => { for (let k = 0; k <= 10; k++) { const t = k * 0.06, px = x + (cx - x) * t, py = y + (cy - y) * t; if (clear(px, py) && mine(px, py)) return [px, py]; } return null; };
       const add = (label, at, look, pitch) => { if (at) views.push({ label, x: Math.round(at[0]), y: Math.round(at[1]), deg: look(at), pitch }); };
       // can you see from a to b without a wall in the way?
       const sees = (a, b) => { const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (C / 2))); for (let k = 0; k <= n; k++) if (!isFloor(a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n)) return false; return true; };

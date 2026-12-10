@@ -46,6 +46,7 @@
   const typeOf = (name) => { for (const [re, t] of TYPES) if (re.test(name)) return t; return "other"; };
   // the other uses an open-plan room's name gives it ("Kitchen / living", "Studio" = living and sleeping)
   const usesOf = (name, type) => {
+    if (!["living", "dining", "kitchen", "bedroom", "study"].includes(type)) return [];   // "Family bathroom" is a bathroom
     const all = TYPES.filter(([re]) => re.test(name)).map(([, t]) => t);
     if (/studio|bedsit/i.test(name)) all.push("bedroom");
     return [...new Set(all)].filter((t) => t !== type && ["living", "dining", "kitchen", "bedroom", "study"].includes(t));

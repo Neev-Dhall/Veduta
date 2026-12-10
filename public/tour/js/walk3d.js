@@ -429,6 +429,7 @@
         });
         const mesh = new THREE.Mesh(g, beamMat);
         mesh.frustumCulled = false; mesh.renderOrder = 2;
+        mesh.raycast = () => {};   // light, not a surface: never blocks picking or Reimagine's furniture list
         scene.add(mesh);
         let dust = null;
         if (mp.length) {
@@ -451,6 +452,7 @@
             transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
           }));
           dust.frustumCulled = false; dust.renderOrder = 3;
+          dust.raycast = () => {};
           scene.add(dust);
         }
         return { uni, mesh, dust, dustMat: dust && dust.material };

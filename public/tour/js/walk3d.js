@@ -559,8 +559,8 @@
         const word = ["ground", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"].findIndex((w) => fl.includes(w + " floor"));
         if (word >= 0) return word * 3.4;
         const names = P.rooms.map((r) => r.name).join(" ");
+        if (/penthouse|roof/i.test([names, P.address, P.subtitle].join(" "))) return 24;   // before "garden": a roof garden is up high
         if (/garden|patio|conservatory|orangery/i.test(names)) return 0;
-        if (/penthouse|roof terrace/i.test(names + " " + (P.address || ""))) return 24;
         return 3.4;
       })();
       const GY = -Math.max(0.15, elev), low = elev < 12;

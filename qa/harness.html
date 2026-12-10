@@ -1,5 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
+<link rel="icon" type="image/png" href="/favicon.png">
 <title>Veduta walk-through QA</title>
 <style>html,body{margin:0;height:100%;background:#111}iframe{border:0;width:100%;height:100%;display:block}</style>
 <iframe id="f" allow="fullscreen"></iframe>
@@ -24,7 +25,11 @@ window.addEventListener("message", async (e) => {
     if (c.furnish === "mock") { const room = c.plan.rooms.find((r) => r.id === m.roomId); reply(FURNISH[typeOf(room.name)] || { floor: null, items: [] }); }
     else reply(null, { message: "furnish unavailable in QA" });
   }
-  if (m.type === "veduta:reimagine") reply(null, { message: "not in QA" });
+  // like the mock backend: the design comes back as rendered; what was sent is kept for qa/reimagine.mjs
+  if (m.type === "veduta:reimagine") {
+    (window.__reimagine ||= []).push({ roomName: m.roomName, photo: !!m.photo, photoIsThisRoom: m.photoIsThisRoom, render: (m.render || "").length, furniture: m.furniture || [] });
+    reply({ imageUrl: m.render, mock: true });
+  }
 });
 // everything but the case id is passed on to the tour (quality=, ae=0, detail=0 ...)
 const pass = new URLSearchParams(q); pass.delete("case"); pass.set("embed", "1");

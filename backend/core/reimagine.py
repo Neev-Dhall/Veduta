@@ -193,7 +193,8 @@ def make_fal_reimagine(model: str | None = None, budget: float | None = None) ->
             raise RuntimeError(f"{m} returned no image (got {keys}) {str(text)[:200]}")
         if isinstance(result, dict) and result.get("description"):
             log.info("Reimagine: %s said: %s", m, str(result["description"])[:300])
-        r = httpx.get(url, timeout=min(60.0, left), follow_redirects=True)
+        # what's left now, after the generating: the browser stops waiting at the deadline, finished image or not
+        r = httpx.get(url, timeout=max(5.0, min(60.0, deadline - time.monotonic())), follow_redirects=True)
         r.raise_for_status()
         return r.content
 

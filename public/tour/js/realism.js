@@ -144,6 +144,7 @@
         setSize() {},
         probe() {},
         update() {},
+        dispose() {},
       };
       if (tier === "low") return api;
 
@@ -246,6 +247,15 @@
           if (probeTex) probeTex.dispose();
           probeTex = next;
         }
+      };
+
+      api.dispose = () => {
+        [sceneRT, hdrRT, ldrRT, aoRT, aoBlurRT, cubeRT].forEach((rt) => rt.dispose());
+        sceneRT.depthTexture.dispose();
+        [aoMat, blurMat, composeMat, gradeMat].forEach((m) => m.dispose());
+        quad.dispose(); bloom.dispose(); pmrem.dispose();
+        [smaa.edgesRT, smaa.weightsRT, smaa.areaTexture, smaa.searchTexture].forEach((x) => x.dispose());
+        if (probeTex) probeTex.dispose();
       };
 
       // ---- Adaptive quality: drop ambient occlusion, then resolution, if frames are slow ----

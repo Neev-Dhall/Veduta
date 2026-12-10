@@ -822,7 +822,7 @@
       window.addEventListener("resize", () => alive() && resize());
       let last = performance.now(), lastTrack = 0, lastPos = "";
       function frame(now) {
-        if (!alive()) { renderer.dispose(); return; }
+        if (!alive()) { if (FX) FX.dispose(); renderer.dispose(); return; }
         requestAnimationFrame(frame);
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;

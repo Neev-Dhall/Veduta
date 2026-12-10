@@ -37,7 +37,7 @@
   // ---- rooms ----
   const TYPES = [
     [/studio|bedsit/i, "living"], [/conservatory|orangery|garden room|sun ?room/i, "living"],
-    [/bed|nursery|guest/i, "bedroom"], [/bath|shower|wc|toilet|cloak|en.?suite|powder/i, "bathroom"],
+    [/bed|nursery|guest|box ?room/i, "bedroom"], [/bath|shower|wc|toilet|cloak|en.?suite|powder/i, "bathroom"],
     [/kitchen/i, "kitchen"], [/dining/i, "dining"], [/living|reception|lounge|sitting|family|drawing|snug|tv|media/i, "living"],
     [/study|office|library/i, "study"], [/hall|landing|corridor|entrance|lobby|foyer|stair/i, "hall"],
     [/wardrobe|dressing|closet/i, "wardrobe"], [/utility|laundry|boot/i, "utility"],
@@ -740,7 +740,7 @@
     const doors = [];
     const probe = (px, py, nx, ny) => {
       for (let d = -0.3; d <= 0.3; d += 0.06) if (grid.at(px + nx * m(d), py + ny * m(d)) === 1) return;
-      if (grid.at(px + nx * m(0.5), py + ny * m(0.5)) >= 2 && grid.at(px - nx * m(0.5), py - ny * m(0.5)) >= 2) doors.push([px, py]);
+      if (grid.at(px + nx * m(0.5), py + ny * m(0.5)) >= 2 && grid.at(px - nx * m(0.5), py - ny * m(0.5)) >= 2) doors.push([px, py, nx, ny]);
     };
     const step = m(0.1);
     for (let x = rx0 + m(0.2); x <= rx1 - m(0.2); x += step) { probe(x, ry0, 0, -1); probe(x, ry1, 0, 1); }
@@ -755,9 +755,11 @@
       if (r[0] < rx0 - m(0.1) || r[1] < ry0 - m(0.1) || r[2] > rx1 + m(0.1) || r[3] > ry1 + m(0.1)) return false;
       for (let y = r[1] + inset; y <= r[3] - inset; y += m(0.08)) for (let x = r[0] + inset; x <= r[2] - inset; x += m(0.08)) if (grid.at(x, y) < 2) return false;
       for (const p of placed) if (p !== own && r[0] < p[2] - m(0.05) && p[0] < r[2] - m(0.05) && r[1] < p[3] - m(0.05) && p[1] < r[3] - m(0.05)) return false;
-      for (const [dx, dy] of doors) {
+      // the way in stays clear: nothing across a doorway or in the 0.5 m inside it, though a unit can stand
+      // beside the frame (small rooms with doors on several walls would have no wall left otherwise)
+      for (const [dx, dy, nx] of doors) {
         const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
-        if (Math.hypot(ex, ey) < m(0.5)) return false;
+        if ((nx ? ey : ex) < m(0.15) && (nx ? ex : ey) < m(0.5)) return false;
       }
       for (const c of keepClear) if (r[0] < c[2] && c[0] < r[2] && r[1] < c[3] && c[1] < r[3]) return false;
       return true;
@@ -979,7 +981,7 @@
     for (const r of P.rooms) {
       if (r.views && r.views.length) continue;
       const [x0, y0, x1, y1] = boxOf(r), W = (x1 - x0) * mpp, D = (y1 - y0) * mpp;
-      if (W < 1.6 || D < 1.6) continue;
+      if (W < 0.9 || D < 0.9) continue;
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, views = [];
       // a clear place to stand near (x, y): nudged towards the middle of the room until it's off the walls
       const spot = (x, y) => { for (let k = 0; k <= 10; k++) { const t = k * 0.06, px = x + (cx - x) * t, py = y + (cy - y) * t; if (clear(px, py)) return [px, py]; } return null; };
@@ -1012,8 +1014,11 @@
       let door = null;
       for (const d of doors) {
         const { s, mid: t } = d;
-        const at = spot(s.ax === "x" ? t : s.e - s.n[0] * m(0.9), s.ax === "x" ? s.e - s.n[1] * m(0.9) : t);
-        if (at && sees(at, mid)) { door = d; add("From the doorway", at, (p) => facing(p[0], p[1], mid[0], mid[1])); break; }
+        // in a small room you stand just inside and look straight in: its middle is too close to aim at
+        const small = Math.min(W, D) < 3, inset = m(Math.min(0.9, (s.ax === "x" ? D : W) / 2));
+        const at = spot(s.ax === "x" ? t : s.e - s.n[0] * inset, s.ax === "x" ? s.e - s.n[1] * inset : t);
+        const look = small ? (p) => facing(p[0], p[1], p[0] - s.n[0], p[1] - s.n[1]) : (p) => facing(p[0], p[1], mid[0], mid[1]);
+        if (at && sees(at, mid)) { door = d; add("From the doorway", at, look); break; }
       }
 
       // windows: the longest run of glass on this room's edge

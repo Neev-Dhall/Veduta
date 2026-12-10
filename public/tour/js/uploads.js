@@ -318,7 +318,7 @@
     const [x0, y0, x1, y1] = room.px, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     const W = (x1 - x0) * mpp, D = (y1 - y0) * mpp, m = (v) => v / mpp, out = [];
     const add = (t, x, y, rot, o = {}) => out.push(Object.assign({ room: room.id, type: t, x, y, rot }, o));
-    if (W < 1.3 || D < 1.3) return out;
+    if (W < 0.8 || D < 0.8) return out;
     if (type === "living") {
       add("rug", cx, cy, 0, { w: Math.min(4, W - 1), d: Math.min(3, D - 1) });
       add("sofa", cx, cy + m(Math.min(1.5, D / 2 - 0.6)), 180, { len: Math.min(2.6, W - 1.2) });
@@ -326,8 +326,8 @@
       if (W > 3.2) { add("armchair", cx - m(0.9), cy - m(1.2), 0); add("armchair", cx + m(0.9), cy - m(1.2), 0); }
       add("floorLamp", x0 + m(0.4), y0 + m(0.4), 0);
     } else if (type === "bedroom") {
-      const bw = W > 3.2 ? 1.8 : 1.4;
-      add("bed", cx, y0 + m(1.12), 0, { w: bw, l: 2.1 });
+      const bw = W > 3.2 ? 1.8 : Math.min(W, D) < 2.6 ? 0.9 : 1.4, bl = bw < 1 ? 1.9 : 2.1;   // a single in a box room
+      add("bed", cx, y0 + m(bl / 2 + 0.07), 0, { w: bw, l: bl });
       add("nightstand", cx - m(bw / 2 + 0.35), y0 + m(0.3), 0); add("nightstand", cx + m(bw / 2 + 0.35), y0 + m(0.3), 0);
       if (D > 3.6) add("bench", cx, y0 + m(2.45), 0, { len: Math.min(1.4, bw) });
     } else if (type === "kitchen" || type === "dining") {
@@ -339,7 +339,7 @@
       // have a shower, but where it is is a guess the plan's own fixtures answer better)
       if (W >= 2.2 && D >= 1.9) add("bath", cx, y0 + m(0.45), 0, { len: Math.min(1.7, W - 0.4), w: 0.75 });
       add("wc", x0 + m(0.4), y1 - m(0.4), 180);
-      add("vanity", x1 - m(0.45), y1 - m(0.3), 180, { len: Math.min(0.8, W / 2 - 0.2), basins: 1 });
+      if (W * D >= 1.6) add("vanity", x1 - m(0.45), y1 - m(0.3), 180, { len: Math.max(0.5, Math.min(0.8, W / 2 - 0.2)), basins: 1 });
     } else if (type === "study") {
       add("desk", cx, cy, 0, { w: 1.4 }); add("bookcase", cx, y0 + m(0.2), 0, { len: Math.min(2.2, W - 0.6) });
     } else if (type === "wardrobe") {

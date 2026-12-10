@@ -35,7 +35,11 @@ const WALL_H = 2.4
 const INNER_H = 1.0
 const FRONT_H = 0.25
 
-const isWet = (r: Room) => /kitchen|bath|shower|wc|toilet|utility/i.test(r.name)
+// an open-plan "Living / kitchen" keeps a wood floor; terraces, patios and balconies are paved and open to the sky
+const isWet = (r: Room) =>
+  /bath|shower|wc|toilet|utility|cloak|en.?suite/i.test(r.name) ||
+  (/kitchen/i.test(r.name) && !/living|dining|reception|lounge|family|open.?plan|studio/i.test(r.name))
+const isOutdoor = (r: Room) => /terrace|balcony|patio|deck|garden(?! ?room)/i.test(r.name)
 
 /** A canvas texture drawn once and shared: oak planks for living rooms, stone tiles for wet rooms. */
 function canvasTexture(draw: (g: CanvasRenderingContext2D, n: number) => void, n = 512) {
@@ -105,7 +109,7 @@ function floorTextures() {
 
 /** The room's floor texture, repeated to the room's size so planks and tiles keep their real scale. */
 function useFloorMap(room: Room) {
-  const wet = isWet(room)
+  const wet = isWet(room) || isOutdoor(room)
   return useMemo(() => {
     const t = (wet ? floorTextures().stone : floorTextures().wood).clone()
     t.needsUpdate = true
@@ -127,11 +131,11 @@ function wallsFor(r: Room, plan: Plan) {
   ]
   // Dollhouse cutaway: outside walls at the back are full height, outside walls facing the camera are cut low,
   // inside walls are half height so you can see into every room.
-  return edges.map((e) => ({ ...e, height: e.ext ? (e.front ? FRONT_H : WALL_H) : INNER_H }))
+  return edges.map((e) => ({ ...e, height: e.ext ? (e.front ? FRONT_H : isOutdoor(r) ? INNER_H : WALL_H) : INNER_H }))
 }
 
 function RoomMesh({ room, plan, selected, onSelect, labelLayer }: { room: Room; plan: Plan; selected: boolean; onSelect: (id: string) => void; labelLayer: RefObject<HTMLDivElement | null> }) {
-  const floorColor = selected ? '#A9BED6' : '#FFFFFF'
+  const floorColor = selected ? '#A9BED6' : isOutdoor(room) ? '#E4DCCD' : '#FFFFFF'
   const walls = useMemo(() => wallsFor(room, plan), [room, plan])
   const map = useFloorMap(room)
   return (
@@ -150,7 +154,7 @@ function RoomMesh({ room, plan, selected, onSelect, labelLayer }: { room: Room; 
         onPointerOut={() => (document.body.style.cursor = '')}
       >
         <boxGeometry args={[room.width - 0.02, 0.05, room.depth - 0.02]} />
-        <meshStandardMaterial color={floorColor} map={map} roughness={isWet(room) ? 0.35 : 0.55} envMapIntensity={0.6} />
+        <meshStandardMaterial color={floorColor} map={map} roughness={isOutdoor(room) ? 0.85 : isWet(room) ? 0.35 : 0.55} envMapIntensity={0.6} />
       </mesh>
       {walls.map((w, i) => (
         <mesh key={i} position={[w.x, w.height / 2 + 0.05, w.z]} castShadow receiveShadow>
@@ -248,7 +252,8 @@ function Controls({ handle, plan, model }: { handle: Ref<SceneHandle>; plan: Pla
   const controls = useRef<OrbitControlsImpl>(null)
   const camera = useThree((s) => s.camera)
   const size = Math.max(plan.width, plan.depth)
-  const home = useMemo(() => new THREE.Vector3(size * 0.75, size * 0.85, size * 1.0), [size])
+  // walls are the same height in any home, so a small plan needs the camera further back to fit them in
+  const home = useMemo(() => new THREE.Vector3((size + WALL_H) * 0.75, (size + WALL_H) * 0.85, size + WALL_H), [size])
 
   useEffect(() => {
     camera.position.copy(home)

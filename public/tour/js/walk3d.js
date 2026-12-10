@@ -714,7 +714,7 @@
       canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
-        fovZoom = Math.max(-35, Math.min(15, fovZoom + e.deltaY * 0.03));
+        fovZoom = Math.max(40 - roomFov, Math.min(90 - roomFov, fovZoom + e.deltaY * 0.03));
       }, { passive: false });
 
       // double-click / double-tap the floor to walk there

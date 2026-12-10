@@ -116,7 +116,7 @@
         scene.environment = pm.fromScene(env, 0.04).texture;
         pm.dispose();
       })();
-      scene.add(new THREE.HemisphereLight(lin("#f6f1ea"), lin("#7a6a58"), 0.42));
+      scene.add(new THREE.HemisphereLight(lin("#f6f1ea"), lin("#b3a797"), 0.42));
       // late-afternoon sun, low enough to come in through the windows: from the south-west (north-west south of
       // the equator), turned to match the plan using property.north (the compass bearing of "up" on the plan)
       const sun = new THREE.DirectionalLight(lin("#ffe2b8"), 3.0);
@@ -279,8 +279,9 @@
         g.putImageData(img, 0, 0);
         const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
       })();
-      const wallMesh = instanced(M.walls, new THREE.MeshStandardMaterial({ map: plaster, roughness: 0.92, envMapIntensity: 0.2 }), H, 0, 0);
+      const wallMesh = instanced(M.walls, new THREE.MeshStandardMaterial({ map: plaster, roughness: 0.92, envMapIntensity: 0.2 }), H, 0, 0.012);   // grown a touch so neighbouring blocks overlap: no light leaks at the seams
       wallMesh.receiveShadow = true; wallMesh.castShadow = true;
+      wallMesh.material.shadowSide = THREE.DoubleSide;   // both faces block the sun, so it can't leak along inside corners
       instanced(M.walls, new THREE.MeshStandardMaterial({ color: lin("#2e231c"), roughness: 0.45, envMapIntensity: 0.5 }), 0.14, 0, 0.02).receiveShadow = true;
       const glassMat = new THREE.MeshPhysicalMaterial({ color: lin("#c9dbe3"), roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, depthWrite: false, envMapIntensity: 1.2 });
       // model.windows "punched": ordinary windows with wall below the sill and above the head (uploaded flats);
@@ -302,7 +303,7 @@
         const tint = new THREE.Color();
         [[SILL, 0], [H - HEAD, HEAD]].forEach(([height, y0]) => {
           const im = instanced(M.glass, infillMat, height, y0, 0);
-          im.castShadow = true; im.receiveShadow = true;
+          im.castShadow = true; im.receiveShadow = true; im.material.shadowSide = THREE.DoubleSide;
           M.glass.forEach((rc, i) => im.setColorAt(i, tint.set(roomColour(rc)).convertSRGBToLinear()));
         });
         instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#2e231c"), roughness: 0.45, envMapIntensity: 0.5 }), 0.14, 0, 0.02).receiveShadow = true;
@@ -546,7 +547,23 @@
         scene.add(F.group);
       }
 
-      // Surroundings: park below and a loose skyline, so windows look out onto something
+      // Surroundings: park below and a loose skyline, so windows look out onto something. How high up the flat is
+      // decides the view: property.elevation (metres), else the floor's name ("Seventh floor", "2nd floor"), else a
+      // garden or conservatory means the ground floor; unknown is taken as a first floor. Near the ground the
+      // outlook is street trees and two- to four-storey buildings rather than a city seen from above.
+      const elev = (() => {
+        if (Number.isFinite(P.elevation)) return P.elevation;
+        const fl = (P.floors || []).map((f) => f.name || "").join(" ").toLowerCase();
+        const num = /(\d+)\s*(?:st|nd|rd|th)?\s*floor/.exec(fl);
+        if (num) return +num[1] * 3.4;
+        const word = ["ground", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"].findIndex((w) => fl.includes(w + " floor"));
+        if (word >= 0) return word * 3.4;
+        const names = P.rooms.map((r) => r.name).join(" ");
+        if (/garden|patio|conservatory|orangery/i.test(names)) return 0;
+        if (/penthouse|roof terrace/i.test(names + " " + (P.address || ""))) return 24;
+        return 3.4;
+      })();
+      const GY = -Math.max(0.15, elev), low = elev < 12;
       const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, fog: false,
         uniforms: { top: { value: lin("#6f98c6") }, mid: { value: lin("#bcd2e4") }, hor: { value: lin("#efe3cf") }, uTime: fxTime, gain: { value: FX && FX.hdr ? 2.3 : 1 } },
@@ -583,19 +600,25 @@
       })();
       const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ map: grass, roughness: 1 }));
       ground.rotation.x = -Math.PI / 2;
-      ground.position.set(W / 2, -24, D / 2);
+      ground.position.set(W / 2, GY, D / 2);
       scene.add(ground);
       // Green Park: tree canopies to the south and west
-      const nTrees = 420, canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), nTrees);
+      const nTrees = low ? 260 : 420, canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), nTrees);
       const tc = new THREE.Color();
+      const trunks = low ? new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.26, 1, 7), new THREE.MeshStandardMaterial({ color: lin("#5b4a3b"), roughness: 1 }), nTrees) : null;
       for (let i = 0; i < nTrees; i++) {
-        const x = W / 2 - 160 + hash(i, 11) * 190, z = D / 2 + 25 + hash(i, 12) * 170;
-        if (x > W / 2 - 15 && z < D / 2 + 40) continue;
-        const r = 4 + hash(i, 13) * 4;
-        m4.makeScale(r, r * (0.8 + hash(i, 14) * 0.4), r); m4.setPosition(x, -24 + r * 1.3, z); canopy.setMatrixAt(i, m4);
+        let x = W / 2 - 160 + hash(i, 11) * 190, z = D / 2 + 25 + hash(i, 12) * 170, r = 4 + hash(i, 13) * 4;
+        if (low) {   // street and garden trees all round, none against the house itself
+          const a = hash(i, 11) * Math.PI * 2, dist = Math.hypot(W, D) / 2 + 9 + Math.pow(hash(i, 12), 1.5) * 130;
+          x = W / 2 + Math.cos(a) * dist; z = D / 2 + Math.sin(a) * dist; r = 2.2 + hash(i, 13) * 2.8;
+        } else if (x > W / 2 - 15 && z < D / 2 + 40) continue;
+        const ty = low ? r * 0.9 + 1.2 : r * 1.3;
+        m4.makeScale(r, r * (0.8 + hash(i, 14) * 0.4), r); m4.setPosition(x, GY + ty, z); canopy.setMatrixAt(i, m4);
+        if (trunks) { m4.makeScale(1, ty, 1); m4.setPosition(x, GY + ty / 2, z); trunks.setMatrixAt(i, m4); }
         tc.setHSL(0.24 + hash(i, 15) * 0.06, 0.38, 0.26 + hash(i, 16) * 0.1).convertSRGBToLinear(); canopy.setColorAt(i, tc);
       }
       scene.add(canopy);
+      if (trunks) scene.add(trunks);
       // skyline: stone, brick and glass blocks with window grids, further out
       const facade = (() => {
         const c = document.createElement("canvas"); c.width = 256; c.height = 512; const g = c.getContext("2d");
@@ -609,15 +632,16 @@
       })();
       const city = [];
       for (let i = 0; i < 140; i++) {
-        const a = hash(i, 1) * Math.PI * 2, dist = 110 + hash(i, 2) * 170;
-        if (Math.cos(a) < -0.2 && Math.sin(a) > 0.1 && dist < 230) continue;   // keep the park open
-        const w = 14 + hash(i, 3) * 26, h = 12 + hash(i, 4) * (hash(i, 6) > 0.93 ? 110 : 34);
+        const a = hash(i, 1) * Math.PI * 2, dist = (low ? 50 : 110) + hash(i, 2) * 170;
+        if (!low && Math.cos(a) < -0.2 && Math.sin(a) > 0.1 && dist < 230) continue;   // keep the park open
+        const w = low ? 9 + hash(i, 3) * 10 : 14 + hash(i, 3) * 26;
+        const h = low ? 6.5 + hash(i, 4) * (hash(i, 6) > 0.9 ? 14 : 6) : 12 + hash(i, 4) * (hash(i, 6) > 0.93 ? 110 : 34);
         city.push([W / 2 + Math.cos(a) * dist, D / 2 + Math.sin(a) * dist, w, h, hash(i, 7)]);
       }
       const cityMesh = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ map: facade, color: 0xffffff, roughness: 0.85 }), city.length);
       const bc = new THREE.Color();
       city.forEach(([x, z, w, h, k], i) => {
-        m4.makeScale(w, h, w * 0.8); m4.setPosition(x, -24 + h / 2, z); cityMesh.setMatrixAt(i, m4);
+        m4.makeScale(w, h, w * 0.8); m4.setPosition(x, GY + h / 2, z); cityMesh.setMatrixAt(i, m4);
         bc.set(k < 0.45 ? "#efe6d6" : k < 0.75 ? "#c99a7d" : k < 0.9 ? "#d6dadc" : "#b8c6cf").convertSRGBToLinear(); cityMesh.setColorAt(i, bc);
       });
       scene.add(cityMesh);
@@ -690,8 +714,7 @@
       canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
-        camera.fov = Math.max(40, Math.min(85, camera.fov + e.deltaY * 0.03));
-        camera.updateProjectionMatrix();
+        fovZoom = Math.max(-35, Math.min(15, fovZoom + e.deltaY * 0.03));
       }, { passive: false });
 
       // double-click / double-tap the floor to walk there
@@ -756,6 +779,13 @@
 
       // ---- Room tracking, HUD, photos ----
       let currentRoom = null, photoList = [], photoIdx = 0, probeDue = 0, probes = 0;
+      // field of view: wider in small rooms (as a property photographer would shoot a box room or WC), plus wheel zoom
+      let roomFov = 70, fovZoom = 0;
+      const fovFor = (room) => {
+        const xs = room.outline.map((p) => p[0]), ys = room.outline.map((p) => p[1]);
+        const d = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * s;
+        return d < 2.4 ? 84 : d < 3.4 ? 78 : d < 4.2 ? 74 : 70;
+      };
       function roomAt() {
         const x = pos.x / s, y = pos.z / s;
         return T.roomAtPoint(P, x, y);
@@ -764,6 +794,7 @@
       async function showRoom(room) {
         const my = ++showToken;
         if (room && FX && FX.hdr) probeDue = performance.now() + 300;   // new room: retake the reflections
+        if (room) roomFov = fovFor(room);
         roomLabel.textContent = room ? room.name : "";
         roomLabel.hidden = !room;
         viewsEl.replaceChildren(...((room && room.views) || []).map((v) => {
@@ -827,7 +858,7 @@
       function frame(now) {
         if (!alive()) { if (FX) FX.dispose(); renderer.dispose(); return; }
         requestAnimationFrame(frame);
-        const dt = Math.min(0.05, (now - last) / 1000);
+        const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first rAF time can be before `last`
         last = now;
         if (!visible()) return;
         if (glide) {
@@ -879,6 +910,8 @@
         camera.position.set(pos.x, 1.6 + bobY, pos.z);
         camera.rotation.set(viewPitch + (still ? 0 : Math.sin(t * 0.83) * 0.0016), viewYaw, roll);
         if (outlook) outlook.update(camera.position);
+        const fovWant = Math.max(40, Math.min(90, roomFov + fovZoom));
+        if (Math.abs(camera.fov - fovWant) > 0.01) { camera.fov += (fovWant - camera.fov) * (still ? 1 : 1 - Math.exp(-dt * 4)); camera.updateProjectionMatrix(); }
         // clouds passing the sun
         if (!still) fxTime.value = t;
         if (!still) {
@@ -917,7 +950,7 @@
         refreshProbe: () => { if (FX && FX.hdr) probeDue = performance.now() + 100; },
       };
       // the real view out of the windows from Google Street View, when there's a key; the drawn scenery otherwise
-      const outlook = T.Outlook ? T.Outlook.attach({ THREE, scene, root, P, alive, drawn: [sky, ground, canopy, cityMesh] }) : null;
+      const outlook = T.Outlook ? T.Outlook.attach({ THREE, scene, root, P, alive, drawn: [sky, ground, canopy, cityMesh].concat(trunks || []) }) : null;
       if (T.Decorate) T.Decorate.attach({ root, THREE, scene, camera, renderer, canvas, wallMesh, M, G, GW, GH, cs, H, s, P, alive });
       if (T.Arrange && F.group) gate = T.Arrange.attach({
         root, THREE, scene, camera, renderer, canvas, wallMesh, F, P, s, cs, GW, GH, aniso: anis, alive, visible: () => visible(),

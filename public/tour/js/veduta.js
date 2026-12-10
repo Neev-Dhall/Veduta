@@ -36,6 +36,7 @@
 
   // ---- rooms ----
   const TYPES = [
+    [/studio|bedsit/i, "living"], [/conservatory|orangery|garden room|sun ?room/i, "living"],
     [/bed|nursery|guest/i, "bedroom"], [/bath|shower|wc|toilet|cloak|en.?suite|powder/i, "bathroom"],
     [/kitchen/i, "kitchen"], [/dining/i, "dining"], [/living|reception|lounge|sitting|family|drawing|snug|tv|media/i, "living"],
     [/study|office|library/i, "study"], [/hall|landing|corridor|entrance|lobby|foyer|stair/i, "hall"],
@@ -43,6 +44,12 @@
     [/terrace|balcony|garden|patio|deck|roof/i, "terrace"],
   ];
   const typeOf = (name) => { for (const [re, t] of TYPES) if (re.test(name)) return t; return "other"; };
+  // the other uses an open-plan room's name gives it ("Kitchen / living", "Studio" = living and sleeping)
+  const usesOf = (name, type) => {
+    const all = TYPES.filter(([re]) => re.test(name)).map(([, t]) => t);
+    if (/studio|bedsit/i.test(name)) all.push("bedroom");
+    return [...new Set(all)].filter((t) => t !== type && ["living", "dining", "kitchen", "bedroom", "study"].includes(t));
+  };
   const FLOOR = { bedroom: 3, bathroom: 4, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
 
   // walls from the room rectangles: shared edges get a doorway, outside edges get windows
@@ -846,6 +853,20 @@
     return items;
   }
 
+  // An open-plan room big enough for more than one use is split along its length into zones (kitchen at one
+  // end, sitting or sleeping at the other), each furnished as a room of that kind; otherwise one stock layout.
+  function openPlanStarter(U, r, tr, mpp) {
+    const [x0, y0, x1, y1] = r.px, W = (x1 - x0) * mpp, D = (y1 - y0) * mpp;
+    const zones = [r.type, ...(r.uses || [])];
+    if (zones.length < 2 || W * D < 18 || Math.max(W, D) < 5) return starterThatFits(U, r, tr, mpp);
+    const n = Math.min(zones.length, 3, Math.max(2, Math.floor(Math.max(W, D) / 3.2)));
+    const along = W >= D, start = along ? x0 : y0, len = along ? x1 - x0 : y1 - y0;
+    return zones.slice(0, n).flatMap((type, i) => {
+      const a = start + (len * i) / n, b = start + (len * (i + 1)) / n;
+      return starterThatFits(U, Object.assign({}, r, { type, px: along ? [a, y0, b, y1] : [x0, a, x1, b] }), tr, mpp);
+    });
+  }
+
   // A room's furniture: the plan's fixtures, plus the given pieces (from the photos, or typical ones) that the
   // fixtures don't already stand for, all settled so they fit and with the seating facing the right way.
   function furnishRoom(room, fixtures, pieces, grid) {
@@ -870,7 +891,7 @@
     const U = T.uploadsInternals;
     T.embedConfig = { mapsKey: project.mapsKey || "", projectId: project.projectId };
     const plan = project.plan;
-    const rooms = plan.rooms.map((src) => ({ id: src.id, name: src.name, type: typeOf(src.name), src }));
+    const rooms = plan.rooms.map((src) => { const type = typeOf(src.name); return { id: src.id, name: src.name, type, uses: usesOf(src.name, type), src }; });
     let built = null;
     if (project.planImage && project.planIsImage) { try { built = await tracedModel(project.planImage, plan, rooms); } catch { built = null; } }
     if (!built) built = syntheticModel(plan, rooms);
@@ -917,9 +938,9 @@
       exteriorPhoto: "",
       startView: "walk",
       entryRoom: entry, startRoom: start,
-      floors: [{ id: "plan", name: "Floor plan", plan: built.image ? project.planImage : null, planSize: { w: built.tr.w, h: built.tr.h } }],
+      floors: [{ id: "plan", name: plan.level || "Floor plan", plan: built.image ? project.planImage : null, planSize: { w: built.tr.w, h: built.tr.h } }],
       rooms: outRooms, model,
-      furnishing: rooms.flatMap((r) => furnishRoom(r, fixtures[r.id], starterThatFits(U, r, built.tr, built.mpp), grid)),
+      furnishing: rooms.flatMap((r) => furnishRoom(r, fixtures[r.id], openPlanStarter(U, r, built.tr, built.mpp), grid)),
     };
     try { autoViews(property); } catch (e) { console.warn("Viewpoints couldn’t be worked out", e); }
     return property;

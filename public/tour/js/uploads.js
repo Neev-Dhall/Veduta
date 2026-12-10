@@ -349,6 +349,14 @@
       add("planter", cx, y0 + m(0.35), 0, { len: Math.min(4, W - 0.6) });
     } else if (type === "hall") {
       if (W > 2.2 && D > 2.2) add("console", cx, y0 + m(0.22), 0, { len: 1.4 });
+    } else if (type === "utility") {
+      add("counter", cx, y0 + m(0.36), 0, { len: Math.min(2.4, W - 0.4) });
+    } else if (type === "other" && W * D > 7) {
+      // a room the name doesn't explain ("Room 4"): furnished as a simple sitting room rather than left bare
+      add("rug", cx, cy, 0, { w: Math.min(2.6, W - 1), d: Math.min(1.8, D - 1) });
+      add("sideboard", cx, y0 + m(0.26), 0, { len: Math.min(1.8, W - 0.8) });
+      add("armchair", cx - m(0.6), cy + m(0.4), 180); if (W > 3) add("armchair", cx + m(0.6), cy + m(0.4), 180);
+      add("plant", x1 - m(0.35), y1 - m(0.35), 0);
     }
     return out;
   }

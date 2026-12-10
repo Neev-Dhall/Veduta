@@ -75,6 +75,16 @@
       gl_FragColor = vec4(c.rgb * mix(1.0, ao, strength), 1.0);
     }`;
 
+  // log luminance of the frame, for metering (encoded into 8 bits: log2 from -10 to +4)
+  const METER_FS = `
+    uniform sampler2D tHDR; uniform vec2 texel; varying vec2 vUv;
+    float lum(vec2 uv) { return max(dot(texture2D(tHDR, uv).rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4); }
+    void main() {
+      float l = 0.0;
+      for (int i = 0; i < 4; i++) l += log2(lum(vUv + texel * (vec2(float(i / 2), float(i - (i / 2) * 2)) - 0.5) * 0.5));
+      gl_FragColor = vec4(clamp((l * 0.25 + 10.0) / 14.0, 0.0, 1.0), 0.0, 0.0, 1.0);
+    }`;
+
   const GRADE_FS = `
     uniform sampler2D tDiffuse; uniform float exposure; uniform float time; uniform vec2 resolution;
     uniform float vignette; uniform float grain; uniform float aberration; uniform float saturation;
@@ -239,12 +249,41 @@
         },
         vertexShader: QUAD_VS, fragmentShader: GRADE_FS, depthWrite: false, depthTest: false,
       });
+      // Auto exposure, like a camera's centre-weighted meter: a dim box room is brightened, a sunlit room or a
+      // view out of the window stopped down, and the change eases in over about a second, as eyes adjust.
+      const MW = 32, MH = 20, meterRT = new THREE.WebGLRenderTarget(MW, MH, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+      const meterMat = new THREE.ShaderMaterial({ uniforms: { tHDR: { value: null }, texel: { value: new THREE.Vector2(1 / MW, 1 / MH) } }, vertexShader: QUAD_VS, fragmentShader: METER_FS, depthWrite: false, depthTest: false });
+      const meterPx = new Uint8Array(MW * MH * 4), meterW = new Float32Array(MW * MH);
+      let meterSum = 0;
+      for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+        const dx = (x + 0.5) / MW - 0.5, dy = (y + 0.5) / MH - 0.5, k = Math.max(0.15, 1 - 2.2 * (dx * dx + dy * dy));
+        meterW[y * MW + x] = k; meterSum += k;
+      }
+      const KEY = 0.28, EV_LO = 0.6, EV_HI = 1.6;   // mid-grey the meter aims for; how far it may push either way
+      let adapt = 1, meterTarget = 1, lastT = null, meterN = 0, meterLog = null;
+      const meter = (hdr, t) => {
+        if (!(meterN++ % 4)) {
+          meterMat.uniforms.tHDR.value = hdr.texture;
+          pass(meterMat, meterRT);
+          renderer.readRenderTargetPixels(meterRT, 0, 0, MW, MH, meterPx);
+          let acc = 0;
+          for (let i = 0; i < MW * MH; i++) acc += ((meterPx[i * 4] / 255) * 14 - 10) * meterW[i];
+          meterLog = acc / meterSum;
+          meterTarget = Math.min(EV_HI, Math.max(EV_LO, KEY / Math.pow(2, meterLog)));
+        }
+        const dt = lastT === null ? 10 : Math.min(1, Math.max(0, t - lastT));
+        lastT = t;
+        adapt += (meterTarget - adapt) * (1 - Math.exp(-dt * (meterTarget < adapt ? 2.5 : 1.4)));
+        gradeMat.uniforms.exposure.value = exposure * (autoExposure ? adapt : 1);
+      };
+      api.meter = () => ({ log2: meterLog, target: meterTarget, adapt });
       const quad = new THREE.FullScreenQuad(aoMat);
       const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.4, 0.55, 1.6);
       const smaa = new THREE.SMAAPass(1, 1);
       smaa.renderToScreen = true;
 
       let ao = tier === "high", w = 1, h = 1;
+      const autoExposure = params.get("ae") !== "0";
       const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); quad.render(renderer); };
 
       api.setAO = (on) => { ao = on; };
@@ -271,6 +310,7 @@
           pass(composeMat, hdrRT);
           hdr = hdrRT;
         }
+        meter(hdr, time);
         bloom.render(renderer, null, hdr, 0, false);
         gradeMat.uniforms.tDiffuse.value = hdr.texture;
         gradeMat.uniforms.time.value = reduceMotion ? 0 : time;
@@ -307,9 +347,9 @@
       api.detail = params.get("detail") === "0" ? () => {} : (root) => root.traverse((o) => { if (o.isMesh) [].concat(o.material || []).forEach(addDetail); });
 
       api.dispose = () => {
-        [sceneRT, hdrRT, ldrRT, aoRT, aoBlurRT, cubeRT].forEach((rt) => rt.dispose());
+        [sceneRT, hdrRT, ldrRT, aoRT, aoBlurRT, cubeRT, meterRT].forEach((rt) => rt.dispose());
         sceneRT.depthTexture.dispose();
-        [aoMat, blurMat, composeMat, gradeMat].forEach((m) => m.dispose());
+        [aoMat, blurMat, composeMat, gradeMat, meterMat].forEach((m) => m.dispose());
         quad.dispose(); bloom.dispose(); pmrem.dispose();
         [smaa.edgesRT, smaa.weightsRT, smaa.areaTexture, smaa.searchTexture].forEach((x) => x.dispose());
         if (probeTex) probeTex.dispose();

@@ -780,21 +780,28 @@
     const size = (it) => { const d = dimsOf(it); return d ? d[0] * d[1] : 0; };
     loose.sort((a, b) => size(b) - size(a));
     // is there wall right behind this piece (its back is the side away from its front)?
-    const backed = (r, rot) => {
+    const backed = (r, rot, underSill) => {
       const b = m(0.12), [x0, y0, x1, y1] = r, n = 6;
       let hits = 0;
       for (let k = 1; k < n; k++) {
         const t = k / n;
         const [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
-        if (grid.at(x, y) === 1) hits++;   // solid wall: not a window, not a doorway
+        const v = grid.at(x, y);
+        if (v === 1 || (underSill && v === 0)) hits++;   // solid wall (or, for worktops, a window above): not a doorway
       }
       return hits >= (n - 1) * 0.6;
     };
     const WALL_ONLY = new Set(["bookcase", "shelving", "sideboard", "tv", "dresser", "console", "wardrobe", "vanity", "wc", "counter", "nightstand"]);
     const WALL_FIRST = new Set(["bed", "sofa", "desk", "bath"]);
-    for (const it of loose) {
-      if (!dimsOf(it)) { out.push(it); continue; }   // rugs and pictures go where they were put
-      let spot = null;
+    // fitted runs (worktops, wardrobes, shelving) come in modules: a shorter run where the full one won't go
+    const SHORTENS = { counter: 0.6, wardrobe: 1.0, bookcase: 0.8, shelving: 0.8, sideboard: 0.9, console: 0.8, vanity: 0.6, planter: 0.8 };
+    for (const it0 of loose) {
+      if (!dimsOf(it0)) { out.push(it0); continue; }   // rugs and pictures go where they were put
+      const lens = [it0.len];
+      if (SHORTENS[it0.type]) for (let l = (it0.len || dimsOf(it0)[0]) - 0.3; l >= SHORTENS[it0.type]; l -= 0.3) lens.push(Math.round(l * 100) / 100);
+      let spot = null, it = it0;
+      for (const len of lens) {
+      it = len === it0.len ? it0 : Object.assign({}, it0, { len });
       const rots = [it.rot || 0, (it.rot || 0) + 180, (it.rot || 0) + 90, (it.rot || 0) + 270].map((v) => ((v % 360) + 360) % 360);
       const needWall = WALL_ONLY.has(it.type) || WALL_FIRST.has(it.type);
       for (const wantWall of needWall ? (WALL_ONLY.has(it.type) ? [true] : [true, false]) : [false]) {
@@ -802,10 +809,12 @@
           const n = rad ? Math.max(8, Math.round(rad * 24)) : 1;
           for (const rot of rad ? rots : [rots[0]]) for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2, x = it.x + Math.cos(a) * m(rad), y = it.y + Math.sin(a) * m(rad), r = rectOf(it, x, y, rot);
-            if (fits(r) && (!wantWall || backed(r, rot))) { spot = { x, y, rot, r }; break search; }
+            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter"))) { spot = { x, y, rot, r }; break search; }
           }
         }
         if (spot) break;
+      }
+      if (spot) break;
       }
       if (!spot) continue;   // nowhere it fits: better left out than standing in a wall or a doorway
       placed.push(spot.r);

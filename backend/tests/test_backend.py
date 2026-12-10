@@ -749,6 +749,23 @@ def test_reimagine_endpoint_says_when_fal_takes_too_long(tmp_path):
     assert r.status_code == 504 and "too long" in r.json()["detail"]
 
 
+def test_reimagine_endpoint_says_when_fal_refuses_the_key(tmp_path):
+    import base64
+
+    import httpx
+    from fastapi.testclient import TestClient
+    from core.api import create_app
+    from core.storage import Store
+
+    def refused(*a):
+        req = httpx.Request("POST", "https://rest.fal.ai/storage/auth/token")
+        raise httpx.HTTPStatusError("401", request=req, response=httpx.Response(401, request=req))
+    client = TestClient(create_app(Store(tmp_path, {}), lambda j, p: None, demo_match, reimagine_fn=refused))
+    data = "data:image/jpeg;base64," + base64.b64encode(_jpeg((1, 2, 3))).decode()
+    r = client.post("/reimagine", json={"render": data})
+    assert r.status_code == 502 and "FAL_KEY" in r.json()["detail"]
+
+
 def test_fal_reimagine_through_fake_fal(monkeypatch):
     import types
 

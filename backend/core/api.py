@@ -244,8 +244,11 @@ def create_app(
         except TimeoutError as e:
             log.warning("Reimagine: %s", e)
             raise HTTPException(504, str(e) or "Fal took too long to reimagine the room. Please try again.")
-        except Exception:
+        except Exception as e:
             log.exception("Reimagine failed")
+            status = getattr(e, "status_code", None) or getattr(getattr(e, "response", None), "status_code", None)
+            if status in (401, 403):
+                raise HTTPException(502, "Fal refused this server's FAL_KEY, or its account is out of credit.")
             raise HTTPException(502, "Fal couldn't reimagine the room just now. Please try again.")
         rid = uuid.uuid4().hex[:16]
         path = store.root / "reimagined" / f"{rid}.jpg"

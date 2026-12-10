@@ -1019,7 +1019,12 @@
         // in a small room you stand just inside and look straight in: its middle is too close to aim at
         const small = Math.min(W, D) < 3, inset = m(Math.min(0.9, (s.ax === "x" ? D : W) / 2));
         const at = spot(s.ax === "x" ? t : s.e - s.n[0] * inset, s.ax === "x" ? s.e - s.n[1] * inset : t);
-        const look = small ? (p) => facing(p[0], p[1], p[0] - s.n[0], p[1] - s.n[1]) : (p) => facing(p[0], p[1], mid[0], mid[1]);
+        // ...unless that's across its narrow side (a corridor entered from the side): then down its length, the longer way
+        const across = (s.ax === "x" ? D : W) < (s.ax === "x" ? W : D);
+        const look = !small ? (p) => facing(p[0], p[1], mid[0], mid[1])
+          : !across ? (p) => facing(p[0], p[1], p[0] - s.n[0], p[1] - s.n[1])
+          : s.ax === "x" ? (p) => facing(p[0], p[1], p[0] - x0 > x1 - p[0] ? x0 : x1, p[1])
+          : (p) => facing(p[0], p[1], p[0], p[1] - y0 > y1 - p[1] ? y0 : y1);
         if (at && sees(at, mid)) { door = d; add("From the doorway", at, look); break; }
       }
 

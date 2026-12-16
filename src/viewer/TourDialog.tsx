@@ -17,7 +17,7 @@ interface Props {
  * it asks us for furniture when someone uses "Furnish from photos" (we ask the backend through client.ts).
  */
 export function TourDialog({ title, startRoom, onClose }: Props) {
-  const { projectId, plan, matches, assignments, photos, floorPlan, modelUrl, panoramas, address } = useProject()
+  const { projectId, plan, matches, assignments, photos, floorPlan, modelUrl, panoramas, address, localOnly } = useProject()
   const frame = useRef<HTMLIFrameElement>(null)
   const closeBtn = useRef<HTMLButtonElement>(null)
 
@@ -62,16 +62,17 @@ export function TourDialog({ title, startRoom, onClose }: Props) {
             type: 'veduta:project',
             project: {
               projectId,
+              localOnly,
               title,
               address,
               planImage: floorPlan?.url ?? null,
-              planIsImage: !!floorPlan?.file.type.startsWith('image/'),
+              planIsImage: !localOnly && !!floorPlan?.file.type.startsWith('image/'),
               plan,
               photos: photosByRoom,
               panoramas,
               modelUrl,
               mapsKey: (import.meta.env.VITE_GOOGLE_MAPS_KEY as string | undefined) ?? '',
-              depthBase: projectId ? depthUrlBase(projectId) : null,
+              depthBase: projectId && !localOnly ? depthUrlBase(projectId) : null,
               startRoom,
             },
           },
@@ -85,7 +86,7 @@ export function TourDialog({ title, startRoom, onClose }: Props) {
           reply(msg.id, null, { message: err instanceof Error ? err.message : 'Fal couldn’t reimagine the room just now. Try again.' })
         }
       }
-      if (msg.type === 'veduta:furnish' && msg.id != null && msg.roomId && projectId) {
+      if (msg.type === 'veduta:furnish' && msg.id != null && msg.roomId && projectId && !localOnly) {
         const ids = (photosByRoom[msg.roomId] ?? []).map((p) => p.id)
         try {
           reply(msg.id, await furnishRoom(projectId, msg.roomId, ids))
@@ -96,7 +97,7 @@ export function TourDialog({ title, startRoom, onClose }: Props) {
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [plan, projectId, title, address, floorPlan, photosByRoom, panoramas, modelUrl, startRoom])
+  }, [plan, projectId, localOnly, title, address, floorPlan, photosByRoom, panoramas, modelUrl, startRoom])
 
   return (
     <div className="tour-backdrop" role="dialog" aria-modal="true" aria-labelledby="tour-title">

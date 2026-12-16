@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from .capture import capture_routes
 from .images import normalize_photo, prepare_floor_plan, thumbnail
 from .matching import VisionProviderError
 from .storage import Store
@@ -63,10 +64,12 @@ def create_app(
     furnish_fn: FurnishFn | None = None,
     depth_fn: DepthFn | None = None,
     reimagine_fn: ReimagineFn | None = None,
+    captures=None,
 ) -> FastAPI:
     app = FastAPI(title="Photos + floor plan → 3D")
     # The frontend is served from another origin (localhost, Netlify), so allow cross-origin calls.
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.include_router(capture_routes(captures))
 
     @app.get("/health")
     def health() -> dict:
@@ -241,8 +244,14 @@ def create_app(
             out = reimagine_fn(render, photo, req.roomName[:80], req.notes[:300], req.photoIsThisRoom, furniture)
             result, unchanged = (out["image"], bool(out.get("unchanged"))) if isinstance(out, dict) else (out, False)
             made_by = out.get("model") if isinstance(out, dict) else None
-        except Exception:
+        except TimeoutError as e:
+            log.warning("Reimagine: %s", e)
+            raise HTTPException(504, str(e) or "Fal took too long to reimagine the room. Please try again.")
+        except Exception as e:
             log.exception("Reimagine failed")
+            status = getattr(e, "status_code", None) or getattr(getattr(e, "response", None), "status_code", None)
+            if status in (401, 403):
+                raise HTTPException(502, "Fal refused this server's FAL_KEY, or its account is out of credit.")
             raise HTTPException(502, "Fal couldn't reimagine the room just now. Please try again.")
         rid = uuid.uuid4().hex[:16]
         path = store.root / "reimagined" / f"{rid}.jpg"

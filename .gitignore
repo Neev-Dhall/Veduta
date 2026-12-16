@@ -35,3 +35,6 @@ tools/tour/.three-r128.min.js
 *-depth-compare.png
 *-depth-moge.png
 *-depth-local.png
+
+# walk-through QA runs
+/qa/out/

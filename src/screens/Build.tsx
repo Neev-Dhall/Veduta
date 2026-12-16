@@ -107,9 +107,10 @@ export function Build() {
                   <Icon name="arrowRight" />
                 </button>
               ) : error ? (
-                <Link to="/review" className="btn btn-lg">
-                  Back to review
-                </Link>
+                <>
+                  <Link to="/view" className="btn btn-primary btn-lg">Explore floor plan without scans</Link>
+                  <Link to="/review" className="btn btn-lg">Back to review</Link>
+                </>
               ) : (
                 <Link to="/" className="btn btn-lg">
                   Cancel

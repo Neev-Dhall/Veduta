@@ -53,229 +53,7 @@
     }
     return out;
   }
-  function components(mask, W, H, diag) {
-    const lab = new Int32Array(W * H).fill(-1), sizes = [];
-    const st = [];
-    for (let s = 0; s < W * H; s++) {
-      if (!mask[s] || lab[s] >= 0) continue;
-      const id = sizes.length; let n = 0; lab[s] = id; st.push(s);
-      while (st.length) {
-        const i = st.pop(); n++;
-        const x = i % W, y = (i / W) | 0;
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          if (!dx && !dy) continue; if (!diag && dx && dy) continue;
-          const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-          const j = ny * W + nx; if (mask[j] && lab[j] < 0) { lab[j] = id; st.push(j); }
-        }
-      }
-      sizes.push(n);
-    }
-    return { lab, sizes };
-  }
-
-  // ---- floor plan: trace walls and indoor space from the drawing ----
-  async function tracePlan(img) {
-    const scale = Math.min(1, 1400 / img.naturalWidth);   // keep lines crisp: only shrink very large drawings
-    const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
-    const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
-    const px = ctx.getImageData(0, 0, w, h).data, N = w * h;
-    const dark = new Uint8Array(N), line = new Uint8Array(N), tint = new Uint8Array(N);
-    for (let i = 0; i < N; i++) {
-      const r = px[i * 4], g2 = px[i * 4 + 1], b = px[i * 4 + 2], s = r + g2 + b;
-      dark[i] = s < 330 ? 1 : 0; line[i] = s < 600 ? 1 : 0;
-      // coloured room fills (many plans tint rooms) count as indoors
-      tint[i] = s >= 600 && s < 742 && Math.max(r, g2, b) - Math.min(r, g2, b) > 10 ? 1 : 0;
-    }
-    // walls: dark areas at least 3 px thick (an opening removes text, door swings and window lines)
-    const er = new Uint8Array(N), wall = new Uint8Array(N);
-    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-      let ok = 1; for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (!dark[(y + dy) * w + x + dx]) { ok = 0; break; }
-      er[y * w + x] = ok;
-    }
-    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-      let on = 0; for (let dy = -1; dy <= 1 && !on; dy++) for (let dx = -1; dx <= 1; dx++) if (er[(y + dy) * w + x + dx]) { on = 1; break; }
-      wall[y * w + x] = on;
-    }
-    // Walls are the thickest strokes on a plan and all about the same thickness; room labels, dimension lines,
-    // door leaves, baths, beds, kitchen units and compasses are drawn thinner. So: measure how thick the ink is
-    // at every dark pixel (the shorter of its horizontal and vertical runs), take the thickness most of the ink
-    // has as the wall thickness, and keep only strokes at least 40% of that. Without this, every bold label
-    // and fixture is extruded into a floor-to-ceiling wall.
-    // First, big filled blocks out of the way (a title bar, a filled key or logo): anything mostly solid and
-    // fatter than 3.5% of the drawing. Lettering on a title bar slices it into bands that pass for long, thick
-    // strokes, so they must go before the wall thickness is worked out.
-    // (a pier between two windows can be a chunky block too, so only really fat blocks count here; the
-    // wall-thickness rule below deals with the rest)
-    const tooThick = Math.max(40, Math.min(w, h) * 0.06);
-    {
-      const pc = components(wall, w, h, true), n = pc.sizes.length;
-      const ax0 = new Int32Array(n).fill(w), ay0 = new Int32Array(n).fill(h), ax1 = new Int32Array(n).fill(-1), ay1 = new Int32Array(n).fill(-1);
-      for (let i = 0; i < N; i++) { if (!wall[i]) continue; const k = pc.lab[i], x = i % w, y = (i / w) | 0; if (x < ax0[k]) ax0[k] = x; if (x > ax1[k]) ax1[k] = x; if (y < ay0[k]) ay0[k] = y; if (y > ay1[k]) ay1[k] = y; }
-      const block = (k) => { const bw = ax1[k] - ax0[k] + 1, bh = ay1[k] - ay0[k] + 1; return Math.min(bw, bh) > tooThick && pc.sizes[k] / (bw * bh) > 0.5; };
-      for (let i = 0; i < N; i++) if (wall[i] && block(pc.lab[i])) wall[i] = 0;
-    }
-    const thick = new Uint16Array(N), long = new Uint16Array(N);
-    const measure = () => {
-      thick.fill(0); long.fill(0);
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; ) {
-        if (!wall[y * w + x]) { x++; continue; }
-        let e = x; while (e < w && wall[y * w + e]) e++;
-        const len = Math.min(65535, e - x);
-        for (let k = x; k < e; k++) { thick[y * w + k] = len; long[y * w + k] = len; }
-        x = e;
-      }
-      for (let x = 0; x < w; x++) for (let y = 0; y < h; ) {
-        if (!wall[y * w + x]) { y++; continue; }
-        let e = y; while (e < h && wall[e * w + x]) e++;
-        const len = Math.min(65535, e - y);
-        for (let k = y; k < e; k++) { const i = k * w + x; if (len < thick[i]) thick[i] = len; if (len > long[i]) long[i] = len; }
-        y = e;
-      }
-    };
-    measure();
-    // Which thickness is "wall": the one the long straight strokes have. Each pixel votes with the length of
-    // the stroke it's on, so walls (metres long) outvote labels (short strokes), fixtures and solid columns.
-    // (Bands thicker than 3.5% of the drawing aren't walls at any sensible scale: a title bar, a filled key.
-    // And one stroke's vote is capped, so a single very long line can't decide it alone.)
-    const hist = new Float64Array(128);
-    for (let i = 0; i < N; i++) if (wall[i] && thick[i] <= tooThick && long[i] >= thick[i] * 3) hist[Math.min(127, thick[i])] += Math.min(long[i], thick[i] * 30);
-    if (!hist.some((v) => v > 0)) for (let i = 0; i < N; i++) if (wall[i]) hist[Math.min(127, thick[i])]++;   // nothing stroke-like: go by ink
-    let wallPx = 3, bestInk = -1;
-    for (let t = 3; t < 127; t++) { const ink = hist[t - 1] + hist[t] + hist[t + 1]; if (ink > bestInk) { bestInk = ink; wallPx = t; } }
-    const minThick = Math.max(3, Math.round(wallPx * 0.4));
-    for (let i = 0; i < N; i++) if (wall[i] && thick[i] < minThick) wall[i] = 0;
-
-    const wc = components(wall, w, h, true);
-    // drop specks, and solid blocks that aren't walls: a screenshot's toolbar, logos, filled arrows and keys.
-    // Walls are lines, so a wall network fills only a small part of its bounding box.
-    const nComp = wc.sizes.length, bx0 = new Int32Array(nComp).fill(w), by0 = new Int32Array(nComp).fill(h), bx1 = new Int32Array(nComp).fill(-1), by1 = new Int32Array(nComp).fill(-1);
-    for (let i = 0; i < N; i++) {
-      if (!wall[i]) continue;
-      const k = wc.lab[i], x = i % w, y = (i / w) | 0;
-      if (x < bx0[k]) bx0[k] = x; if (x > bx1[k]) bx1[k] = x; if (y < by0[k]) by0[k] = y; if (y > by1[k]) by1[k] = y;
-    }
-    // (big ones only: pillars and thick wall blocks are solid too, but small)
-    // A piece is a solid block, not wall, if it's filled in and much fatter than a wall: a toolbar, a logo, a
-    // headboard, a table. A straight run of wall is filled in too but only one wall thick; a column built into
-    // a wall is part of the wall's piece, so it stays.
-    // ...but a pier between two windows, or a chimney breast, is solid too, and it sits on the building's outline
-    // (in line with the outer walls), where furniture never does: blocks on the outline stay.
-    let ox0 = w, oy0 = h, ox1 = -1, oy1 = -1;
-    for (let k = 0; k < nComp; k++) {
-      const bw = bx1[k] - bx0[k] + 1, bh = by1[k] - by0[k] + 1;
-      if (wc.sizes[k] < 60 || Math.max(bw, bh) < wallPx * 6) continue;   // walls long enough to outline the building
-      if (wc.sizes[k] / (bw * bh) > 0.5 && Math.min(bw, bh) > wallPx * 1.7) continue;
-      ox0 = Math.min(ox0, bx0[k]); oy0 = Math.min(oy0, by0[k]); ox1 = Math.max(ox1, bx1[k]); oy1 = Math.max(oy1, by1[k]);
-    }
-    // (in line with them: a pier's outer face is flush with the outer wall; a headboard is set in from it)
-    const onOutline = (k) => ox1 >= 0 && (bx0[k] - ox0 < wallPx * 0.75 || ox1 - bx1[k] < wallPx * 0.75 || by0[k] - oy0 < wallPx * 0.75 || oy1 - by1[k] < wallPx * 0.75);
-    const solid = (k) => {
-      const bw = bx1[k] - bx0[k] + 1, bh = by1[k] - by0[k] + 1, lo = Math.min(bw, bh), hi = Math.max(bw, bh);
-      return wc.sizes[k] / (bw * bh) > 0.5 && lo > wallPx * 1.4 && (hi / lo < 6 || lo > wallPx * 4) && !(onOutline(k) && lo < wallPx * 6);
-    };
-    // windows and doors cut the walls into separate pieces, so every decent length of wall (about a metre) is
-    // kept; anything shorter standing on its own is a letter, a symbol or a blob, not a wall
-    // ...and so is a piece standing on its own that's thinner than the walls (two fixture lines side by side)
-    measure();   // again, now the thin strokes are gone (where they met a piece, its runs looked long)
-    const thickSum = new Float64Array(nComp);
-    for (let i = 0; i < N; i++) if (wall[i]) thickSum[wc.lab[i]] += thick[i];
-    // (short is fine on the building's outline: a pier between two windows is short and belongs there)
-    const stray = (k) => (Math.max(bx1[k] - bx0[k], by1[k] - by0[k]) + 1 < wallPx * 4 && !onOutline(k)) || thickSum[k] / wc.sizes[k] < wallPx * 0.7;
-    for (let i = 0; i < N; i++) if (wall[i] && (wc.sizes[wc.lab[i]] < 60 || solid(wc.lab[i]) || stray(wc.lab[i]))) wall[i] = 0;
-    // Smooth the walls' outlines: anti-aliased edges trace as little steps, and every step would become a sliver
-    // of wall in 3D (thin vertical streaks). Fill notches, then shave bumps, a couple of pixels deep.
-    {
-      const rad = Math.max(1, Math.min(3, Math.round(wallPx * 0.12)));
-      const morph = (src, grow) => {   // square dilate (grow) or erode
-        const tmp = new Uint8Array(N), out = new Uint8Array(N);
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-          let v = grow ? 0 : 1;
-          for (let k = -rad; k <= rad; k++) { const xx = x + k; const s = xx < 0 || xx >= w ? 0 : src[y * w + xx]; if (grow ? s : !s) { v = grow ? 1 : 0; break; } }
-          tmp[y * w + x] = v;
-        }
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-          let v = grow ? 0 : 1;
-          for (let k = -rad; k <= rad; k++) { const yy = y + k; const s = yy < 0 || yy >= h ? 0 : tmp[yy * w + x]; if (grow ? s : !s) { v = grow ? 1 : 0; break; } }
-          out[y * w + x] = v;
-        }
-        return out;
-      };
-      const closed = morph(morph(wall, true), false), opened = morph(morph(closed, false), true);
-      wall.set(opened);
-    }
-    // the drawing itself: the box round the walls that are left (anything beyond it, such as a screenshot's
-    // border, captions or page furniture, is outside)
-    let cx0 = w, cy0 = h, cx1 = -1, cy1 = -1;
-    for (let i = 0; i < N; i++) if (wall[i]) { const x = i % w, y = (i / w) | 0; if (x < cx0) cx0 = x; if (x > cx1) cx1 = x; if (y < cy0) cy0 = y; if (y > cy1) cy1 = y; }
-    const pad = 6;
-    if (cx1 < 0) { cx0 = 0; cy0 = 0; cx1 = w - 1; cy1 = h - 1; }
-    cx0 = Math.max(0, cx0 - pad); cy0 = Math.max(0, cy0 - pad); cx1 = Math.min(w - 1, cx1 + pad); cy1 = Math.min(h - 1, cy1 + pad);
-    // outside: everything beyond that box, and everything reachable from its edge without crossing a line
-    const outside = new Uint8Array(N), st = [];
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x < cx0 || x > cx1 || y < cy0 || y > cy1) outside[y * w + x] = 1;
-    const seed = (i) => { if (!line[i] && !outside[i]) { outside[i] = 1; st.push(i); } };
-    for (let x = cx0; x <= cx1; x++) { seed(cy0 * w + x); seed(cy1 * w + x); }
-    for (let y = cy0; y <= cy1; y++) { seed(y * w + cx0); seed(y * w + cx1); }
-    // and from anywhere beyond the walls' outer bounds: a frame line round the drawing must not shut the margin
-    // in (nothing out there can be indoors)
-    for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) if (x < cx0 + pad || x > cx1 - pad || y < cy0 + pad || y > cy1 - pad) seed(y * w + x);
-    while (st.length) {
-      const i = st.pop(), x = i % w, y = (i / w) | 0;
-      if (x > cx0) seed(i - 1); if (x < cx1) seed(i + 1); if (y > cy0) seed(i - w); if (y < cy1) seed(i + w);
-    }
-    // ...but not in through the front door. An open doorway in the outer wall would let "outside" flood the hall or
-    // lobby behind it. So the outside is shrunk by about half a doorway (which cuts it off at any door-sized
-    // gap), only the part still joined to the edge of the drawing is kept, and that's grown back.
-    {
-      const R = Math.max(3, Math.min(Math.round(wallPx * 2.5), Math.round(Math.min(w, h) * 0.04)));
-      const dist = new Int32Array(N).fill(1 << 30), q = [];
-      for (let i = 0; i < N; i++) if (!outside[i]) { dist[i] = 0; q.push(i); }
-      for (let qi = 0; qi < q.length; qi++) {   // distance from the nearest not-outside pixel (city blocks)
-        const i = q[qi], x = i % w, d = dist[i] + 1;
-        if (d > R + 1) continue;
-        for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < N && dist[j] > d) { dist[j] = d; q.push(j); }
-      }
-      // (everything on or beyond the edge of the drawing counts as wide-open outside, however close the
-      // building comes to it: plans are often cropped tight)
-      const core = new Uint8Array(N), st2 = [];
-      for (let i = 0; i < N; i++) {
-        const x = i % w, y = (i / w) | 0;
-        if (outside[i] && (x <= cx0 || x >= cx1 || y <= cy0 || y >= cy1 || x === 0 || y === 0 || x === w - 1 || y === h - 1)) { core[i] = 1; st2.push(i); }
-      }
-      while (st2.length) {
-        const i = st2.pop(), x = i % w;
-        for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < N && !core[j] && outside[j] && dist[j] > R) { core[j] = 1; st2.push(j); }
-      }
-      // grow the edge-joined part back out by R, through outside pixels only
-      const back = new Int32Array(N).fill(-1), q2 = [];
-      for (let i = 0; i < N; i++) if (core[i]) { back[i] = 0; q2.push(i); }
-      for (let qi = 0; qi < q2.length; qi++) {
-        const i = q2[qi], x = i % w, d = back[i] + 1;
-        if (d > R) continue;
-        for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < N && back[j] < 0 && outside[j]) { back[j] = d; q2.push(j); }
-      }
-      // whatever the flood reached only through a doorway is indoors after all
-      let sealed = 0;
-      for (let i = 0; i < N; i++) if (outside[i] && back[i] < 0) { outside[i] = 0; sealed++; }
-      void sealed;
-    }
-    // 2 px cells: 1 wall, 2 indoor floor, 0 outside
-    const CELL = 2, GW = Math.floor(w / CELL), GH = Math.floor(h / CELL), g = new Uint8Array(GW * GH);
-    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
-      let nw = 0, nin = 0;
-      for (let dy = 0; dy < CELL; dy++) for (let dx = 0; dx < CELL; dx++) {
-        const i = (y * CELL + dy) * w + x * CELL + dx;
-        if (wall[i]) nw++; else if (!outside[i] || tint[i]) nin++;
-      }
-      g[y * GW + x] = nw >= 2 ? 1 : nin >= 2 ? 2 : 0;
-    }
-    // keep only the building: the largest connected block of walls and floor
-    const bc = components(g.map((v) => (v >= 1 ? 1 : 0)), GW, GH, true);
-    let big = 0; bc.sizes.forEach((s, k) => { if (s > bc.sizes[big]) big = k; });
-    for (let i = 0; i < g.length; i++) if (g[i] && bc.lab[i] !== big) g[i] = 0;
-    return { w, h, scale, GW, GH, CELL, g, canvas: c, wallPx };
-  }
+  const { components, tracePlan } = window.VedutaTrace;
 
   const FLOOR_FOR = { bedroom: 3, bathroom: 4, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
   function buildModel(tr, rooms, mpp) {
@@ -318,7 +96,7 @@
     const [x0, y0, x1, y1] = room.px, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     const W = (x1 - x0) * mpp, D = (y1 - y0) * mpp, m = (v) => v / mpp, out = [];
     const add = (t, x, y, rot, o = {}) => out.push(Object.assign({ room: room.id, type: t, x, y, rot }, o));
-    if (W < 1.3 || D < 1.3) return out;
+    if (W < 0.8 || D < 0.8) return out;
     if (type === "living") {
       add("rug", cx, cy, 0, { w: Math.min(4, W - 1), d: Math.min(3, D - 1) });
       add("sofa", cx, cy + m(Math.min(1.5, D / 2 - 0.6)), 180, { len: Math.min(2.6, W - 1.2) });
@@ -326,8 +104,8 @@
       if (W > 3.2) { add("armchair", cx - m(0.9), cy - m(1.2), 0); add("armchair", cx + m(0.9), cy - m(1.2), 0); }
       add("floorLamp", x0 + m(0.4), y0 + m(0.4), 0);
     } else if (type === "bedroom") {
-      const bw = W > 3.2 ? 1.8 : 1.4;
-      add("bed", cx, y0 + m(1.12), 0, { w: bw, l: 2.1 });
+      const bw = W > 3.2 ? 1.8 : Math.min(W, D) < 2.6 ? 0.9 : 1.4, bl = bw < 1 ? 1.9 : 2.1;   // a single in a box room
+      add("bed", cx, y0 + m(bl / 2 + 0.07), 0, { w: bw, l: bl });
       add("nightstand", cx - m(bw / 2 + 0.35), y0 + m(0.3), 0); add("nightstand", cx + m(bw / 2 + 0.35), y0 + m(0.3), 0);
       if (D > 3.6) add("bench", cx, y0 + m(2.45), 0, { len: Math.min(1.4, bw) });
     } else if (type === "kitchen" || type === "dining") {
@@ -339,7 +117,7 @@
       // have a shower, but where it is is a guess the plan's own fixtures answer better)
       if (W >= 2.2 && D >= 1.9) add("bath", cx, y0 + m(0.45), 0, { len: Math.min(1.7, W - 0.4), w: 0.75 });
       add("wc", x0 + m(0.4), y1 - m(0.4), 180);
-      add("vanity", x1 - m(0.45), y1 - m(0.3), 180, { len: Math.min(0.8, W / 2 - 0.2), basins: 1 });
+      if (W * D >= 1.6) add("vanity", x1 - m(0.45), y1 - m(0.3), 180, { len: Math.max(0.5, Math.min(0.8, W / 2 - 0.2)), basins: 1 });
     } else if (type === "study") {
       add("desk", cx, cy, 0, { w: 1.4 }); add("bookcase", cx, y0 + m(0.2), 0, { len: Math.min(2.2, W - 0.6) });
     } else if (type === "wardrobe") {
@@ -349,6 +127,14 @@
       add("planter", cx, y0 + m(0.35), 0, { len: Math.min(4, W - 0.6) });
     } else if (type === "hall") {
       if (W > 2.2 && D > 2.2) add("console", cx, y0 + m(0.22), 0, { len: 1.4 });
+    } else if (type === "utility") {
+      add("counter", cx, y0 + m(0.36), 0, { len: Math.min(2.4, W - 0.4) });
+    } else if (type === "other" && W * D > 7) {
+      // a room the name doesn't explain ("Room 4"): furnished as a simple sitting room rather than left bare
+      add("rug", cx, cy, 0, { w: Math.min(2.6, W - 1), d: Math.min(1.8, D - 1) });
+      add("sideboard", cx, y0 + m(0.26), 0, { len: Math.min(1.8, W - 0.8) });
+      add("armchair", cx - m(0.6), cy + m(0.4), 180); if (W > 3) add("armchair", cx + m(0.6), cy + m(0.4), 180);
+      add("plant", x1 - m(0.35), y1 - m(0.35), 0);
     }
     return out;
   }
@@ -585,9 +371,9 @@
       for (const b of [go, planGo, reset, files, planIn, roomSel]) b.disabled = on || (b === go && !chosen.length) || (b === planGo && !planIn.files.length);
       (which === "plan" ? planStop : stop).hidden = !on;
     };
-    const undoButton = (target, prev) => {
+    const undoButton = (target, prev, options) => {
       const b = el("button", "up-undo", "Undo"); b.type = "button";
-      b.addEventListener("click", async () => { b.disabled = true; const r = await T.applyState(prev); target.textContent = r.saved ? "Undone." : "Undone here, but it couldn’t be saved."; });
+      b.addEventListener("click", async () => { b.disabled = true; const r = await T.applyState(prev, null, options); target.textContent = r.saved ? "Undone." : "Undone here, but it couldn’t be saved."; });
       target.append(" ", b);
     };
 
@@ -641,9 +427,10 @@
     reset.addEventListener("click", async () => {
       if (!armed) { armed = true; reset.textContent = "Remove all your changes? Select again to confirm"; setTimeout(() => { armed = false; reset.textContent = "Go back to the original listing"; }, 5000); return; }
       armed = false; reset.textContent = "Go back to the original listing";
-      const r = await T.applyState({ plan: null, rooms: {} });
+      const options = { replacePhotos: true };
+      const r = await T.applyState({ plan: null, rooms: {} }, null, options);
       planStatus.textContent = r.saved ? "Back to the original listing." : "Back to the original listing here, but it couldn’t be saved.";
-      undoButton(planStatus, r.prev);
+      undoButton(planStatus, r.prev, options);
     });
   }
   T.on("tour:ready", setup, { persistent: true });

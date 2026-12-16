@@ -18,6 +18,7 @@ app = modal.App("photos-to-3d")
 
 data = modal.Volume.from_name("photos-to-3d-data", create_if_missing=True)
 jobs = modal.Dict.from_name("photos-to-3d-jobs", create_if_missing=True)
+captures = modal.Dict.from_name("veduta-captures", create_if_missing=True)
 secret = modal.Secret.from_name("photos-to-3d")  # GEMINI_API_KEY or ANTHROPIC_API_KEY, optional FAL_KEY
 
 MAST3R_COMMIT = "main"  # pin a commit hash here if a future change to naver/mast3r breaks things
@@ -85,6 +86,13 @@ class Builder:
         run_build(store, job_id, project_id, self.reconstruct, panorama)
 
 
+@app.function(image=web_image, schedule=modal.Period(minutes=10))
+def expire_captures():
+    from core.capture import prune
+
+    prune(captures)
+
+
 @app.function(image=web_image, volumes={"/data": data}, secrets=[secret], timeout=5 * 60)
 @modal.concurrent(max_inputs=20)
 @modal.asgi_app()
@@ -110,4 +118,4 @@ def api():
     from core.depth_fal import make_depth_fn
 
     # 3D photos: MoGe-2 on fal when FAL_KEY is set, falling back to Depth Anything on this CPU
-    return create_app(store, start_build, match_photos, furnish_room, make_depth_fn(depth_png), reimagine)
+    return create_app(store, start_build, match_photos, furnish_room, make_depth_fn(depth_png), reimagine, captures)

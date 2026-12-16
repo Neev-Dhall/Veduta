@@ -11,6 +11,7 @@ import { Demo } from './screens/Demo'
 // three.js is large, so the viewer loads only when it's needed.
 const Viewer = lazy(() => import('./screens/Viewer').then((m) => ({ default: m.Viewer })))
 const Capture = lazy(() => import('./screens/Capture'))
+const TracePlan = lazy(() => import('./screens/TracePlan'))
 
 export default function App() {
   return (
@@ -20,6 +21,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Upload />} />
           <Route path="/review" element={<Review />} />
+          <Route path="/trace" element={<Suspense fallback={null}><TracePlan /></Suspense>} />
           <Route path="/build" element={<Build />} />
           <Route path="/demo" element={<Demo />} />
           <Route path="/capture" element={<Suspense fallback={null}><Capture /></Suspense>} />

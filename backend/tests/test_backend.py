@@ -121,6 +121,7 @@ def test_api_end_to_end(tmp_path):
     r = client.post("/match", files=files)
     assert r.status_code == 200, r.text
     body = r.json()
+    assert body["demo"] is True  # The frontend must not present a sample as the user's plan.
     assert body["projectId"] and len(body["matches"]) == 4 and body["plan"]["rooms"]
     assert any(not m["confident"] for m in body["matches"])
 

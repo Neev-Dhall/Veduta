@@ -1,12 +1,25 @@
-// Run with Vite and backend/local.py up: node qa/capture.mjs [studio|demo|...]
+// Run with Vite and backend/local.py up: node qa/capture.mjs [all|studio|demo|...] [--video]
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import jsQR from "jsqr";
+import { CASES } from "./cases.js";
 
 const base = process.env.QA_BASE || "http://localhost:5173";
-const id = process.argv[2] || "studio";
+const requested = process.argv.slice(2).filter(a => !a.startsWith("--"));
+const known = [...CASES.map(c => c.id), "demo"];
+const ids = requested.includes("all") ? known : requested.length ? requested : ["studio"];
+for (const id of ids) assert(known.includes(id), `Unknown plan: ${id}`);
+const failures = [];
+for (const id of ids) {
+  try { await check(id); }
+  catch (e) { failures.push(id); console.error(`${id}: ${e.stack}`); }
+}
+assert.equal(failures.length, 0, `Failed plans: ${failures.join(", ")}`);
+console.log(`Passed ${ids.length} plans: ${ids.join(", ")}`);
+
+async function check(id) {
 const output = new URL(`./out/capture-${id}/`, import.meta.url).pathname;
 fs.mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({
@@ -22,20 +35,42 @@ try {
     p.on("console", (m) => { if (/THREE.WebGLProgram: Shader Error/.test(m.text())) errors.push(m.text()); });
     p.setDefaultTimeout(90000);
   }
-  await desktop.goto(`${base}/${id === "demo" ? "demo" : `qa/harness.html?case=${id}&quality=high`}`, { waitUntil: "domcontentloaded" });
+  const quality = process.env.QA_QUALITY || "high";
+  if (id === "demo" && process.env.QA_QUALITY) {
+    await desktop.route(`${base}/tour/index.html`, route =>
+      route.continue({ url: `${base}/tour/index.html?quality=${quality}` }));
+  }
+  await desktop.goto(`${base}/${id === "demo" ? "demo" : `qa/harness.html?case=${id}&quality=${quality}`}`, { waitUntil: "domcontentloaded" });
   const walk = desktop.frameLocator("iframe");
   const pair = walk.frameLocator(".object-dialog iframe");
   const room = async () => (await desktop.locator("iframe").elementHandle()).contentFrame();
   const objects = async () => (await room()).evaluate(() => Tour.P.furnishing.filter(f => f.type === "photoObject"));
   const waitForTour = async () => {
     await walk.locator(".w3-capture").waitFor();
-    if (id === "two-bed") {
-      await (await room()).waitForFunction(() => Tour.state.rooms.living?.wallColor && Tour.state.rooms.living?.floorClass);
+    const frame = await room();
+    assert.equal(await frame.evaluate(() => Tour.P.id), id === "demo" ? "clarges-mayfair-7th" : `qa-${id}`);
+    if (id !== "demo") {
+      await frame.waitForFunction(() => Array.isArray(Tour.state.layout)
+        || !Tour.P.rooms.some(r => !Tour.state.rooms?.[r.id]?.furnishing && r.media.some(m => m.type === "photo"))
+        || /^(Furnished|Couldn’t read)/.test(document.querySelector(".w3-furnish-note")?.textContent ?? ""));
+      if (id === "two-bed") assert(await frame.evaluate(() => Tour.state.layout || (Tour.state.rooms.living?.wallColor && Tour.state.rooms.living?.floorClass)));
       await walk.locator(".w3-capture").waitFor();
     }
   };
   const shot = name => desktop.screenshot({ path: `${output}${name}.png` });
   await waitForTour();
+  const visited = await (await room()).evaluate(() => {
+    const result = [];
+    for (const r of Tour.P.rooms) {
+      Tour.emit("tour:room", { roomId: r.id });
+      result.push([r.name, document.querySelector(".w3-room").textContent,
+        document.querySelector(".rv-title h2").textContent, !document.querySelector(".w3-room-video").hidden]);
+    }
+    Tour.emit("tour:room", { roomId: Tour.P.startRoom || Tour.P.entryRoom });
+    return result;
+  });
+  assert.deepEqual(visited.filter(([name, walkName, photoName, video]) => name !== walkName || name !== photoName || !video), []);
+  console.log(`${id}: ${visited.length} room selections`);
   const other = JSON.stringify({ fp: "another-tour", items: [{ type: "bed", rot: 90 }] });
   await desktop.evaluate(value => localStorage.setItem("tour-layout", value), other);
   await shot("initial");
@@ -142,12 +177,14 @@ try {
   const changed = await (await room()).evaluate(async () => {
     const items = Tour.P.furnishing.filter(f => f.type !== "art");
     const first = items.find(f => f.type !== "photoObject");
+    if (!first) return null;
     first.rot = ((first.rot || 0) + 90) % 360;
     await Tour.saveLayout(items);
     return first;
   });
   const saved = await desktop.evaluate(() => JSON.parse(localStorage.getItem("tour-layout")));
-  assert.deepEqual(saved.items[0], changed);
+  if (changed) assert.deepEqual(saved.items[0], changed);
+  else assert.equal(saved.fp, "another-tour");
   assert(!saved.items.some(f => f.type === "photoObject"));
   assert.deepEqual(errors, []);
   console.log(`${id}: QR transfer, cutout, drag, editing, persistence, direct upload and undo passed`);
@@ -221,4 +258,5 @@ try {
   }
 } finally {
   await browser.close();
+}
 }

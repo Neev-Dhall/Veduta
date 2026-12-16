@@ -24,7 +24,7 @@
   //                rooms: { [roomId]: { furnishing: [...], photos: [{id, facing}], floorClass } } }
   const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
   let db = null, saved = null;
-  if (window.claude && window.claude.use) {
+  if (!T.embedConfig?.localOnly && window.claude && window.claude.use) {
     db = await withTimeout(window.claude.use("db").catch(() => null), 6000);
     if (db) {
       const snap = await withTimeout(db.doc("tour/state").get().catch(() => null), 6000);
@@ -69,11 +69,13 @@
   };
   // which floor plan a layout saved on this device belongs to
   const layoutFp = (state) => {
+    if (T.embedConfig?.localOnly) return BASE.id + ":" + JSON.stringify(BASE.rooms.map(r => [r.id, r.outline]));
     const m = (state && state.plan && state.plan.model) || BASE.model;
     return BASE.id + ":" + (m && m.grid ? m.grid.w + "x" + m.grid.h : "");
   };
   T.state = saved || { plan: null, rooms: {} };
-  const photoKey = (state) => layoutFp(state) + ":" + JSON.stringify((state.plan || BASE).rooms.map(r => [r.id, r.outline]));
+  const photoKey = (state) => T.embedConfig?.localOnly ? layoutFp(state)
+    : layoutFp(state) + ":" + JSON.stringify((state.plan || BASE).rooms.map(r => [r.id, r.outline]));
   const isPhoto = (item) => item.type === "photoObject";
   const sharedState = ({ photoObjects: _local, sweeps: _sweeps, ...state }) => state;
   const sweepKey = state => "sweeps:" + photoKey(state);

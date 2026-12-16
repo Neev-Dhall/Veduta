@@ -733,11 +733,30 @@
         for (let r = 0; r < 120 && !best; r += 2) {
           for (let a = 0; a < 16 && !best; a++) {
             const x = cx + Math.cos((a * Math.PI) / 8) * r, y = cy + Math.sin((a * Math.PI) / 8) * r;
-            if (inPoly(x, y, room.outline) && free(x * s, y * s)) best = [x * s, y * s];
+            if (free(x * s, y * s) && T.roomAtPoint(P, x, y) === room) best = [x * s, y * s];
             if (r === 0) break;
           }
         }
+        if (!best) {
+          // The centre can belong to an enclosed room, and a narrow space may
+          // fit the camera but not the usual walking clearance.
+          const xs = room.outline.map(p => p[0]), ys = room.outline.map(p => p[1]);
+          const left = Math.max(0, Math.floor(Math.min(...xs) / M.cell));
+          const top = Math.max(0, Math.floor(Math.min(...ys) / M.cell));
+          const right = Math.min(GW, Math.ceil(Math.max(...xs) / M.cell));
+          const bottom = Math.min(GH, Math.ceil(Math.max(...ys) / M.cell));
+          let penalty = Infinity;
+          for (let j = top; j < bottom; j++) for (let i = left; i < right; i++) {
+            if (G[j * GW + i] < 2) continue;
+            const x = (i + 0.5) * cs, z = (j + 0.5) * cs;
+            const d = Math.hypot(x - cx * s, z - cy * s);
+            if (d >= penalty || T.roomAtPoint(P, x / s, z / s) !== room) continue;
+            const score = d + (free(x, z) ? 0 : open(x, z) ? W + D : 2 * (W + D));
+            if (score < penalty) { best = [x, z]; penalty = score; }
+          }
+        }
         if (!best) return;
+        glide = null;
         pos.x = best[0]; pos.z = best[1]; target = null; vel.x = vel.z = 0;
         let bestA = 0, bestL = -1;
         for (let a = 0; a < 24; a++) {
@@ -825,10 +844,11 @@
       // step out of a piece that has just been put where you are standing
       function unstick() {
         if (free(pos.x, pos.z)) return;
+        const here = roomAt();
         for (let r = 0.1; r < 3; r += 0.1)
           for (let a = 0; a < 16; a++) {
             const x = pos.x + Math.cos((a * Math.PI) / 8) * r, z = pos.z + Math.sin((a * Math.PI) / 8) * r;
-            if (free(x, z)) { pos.x = x; pos.z = z; target = null; return; }
+            if (free(x, z) && (!here || T.roomAtPoint(P, x / s, z / s) === here)) { pos.x = x; pos.z = z; target = null; return; }
           }
       }
       let helpTimer = setTimeout(dismissHelp, 12000);

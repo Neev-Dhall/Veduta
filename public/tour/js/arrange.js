@@ -289,7 +289,19 @@
           const tx = v.x + fx * d + rx * l, tz = v.z + fz * d + rz * l;
           if (clear(tx, tz)) { x = tx; z = tz; break search; }
         }
-        if (x === null) for (const d of [2.2, 1.6, 1, 0.6]) { const tx = v.x + fx * d, tz = v.z + fz * d; if (reachable(tx, tz)) { x = tx; z = tz; break; } }
+        if (x === null) {
+          // In a box room the forward ray can end at a wall. Prefer an
+          // unoccupied spot to either side over placing the item at our feet.
+          let score = -Infinity;
+          for (const d of [2.2, 1.6, 1, 0.6, 0.4, 0.2, 0.1]) for (let a = 0; a < 16; a++) {
+            const angle = v.yaw + a * Math.PI / 8;
+            const tx = v.x - Math.sin(angle) * d, tz = v.z - Math.cos(angle) * d;
+            if (!reachable(tx, tz)) continue;
+            const blocked = F.blocked?.[Math.floor(tx / cs) + Math.floor(tz / cs) * GW];
+            const value = d + Math.cos(angle - v.yaw) * 0.6 - (blocked ? 4 : 0);
+            if (value > score) { x = tx; z = tz; score = value; }
+          }
+        }
         if (x === null) { x = v.x; z = v.z; }
         const room = roomOf(x / s, z / s) || o.roomAt();
         const angle = type === "photoObject" ? Math.atan2(v.x - x, v.z - z) : v.yaw;

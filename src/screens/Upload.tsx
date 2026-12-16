@@ -35,6 +35,7 @@ export function Upload() {
   const planInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const mock = import.meta.env.VITE_USE_MOCK !== 'false'
 
   const planDrop = useDrop((files) => {
     const f = files.find((x) => x.type === 'application/pdf' || x.type.startsWith('image/'))
@@ -47,7 +48,15 @@ export function Upload() {
     setBusy(true)
     setError(null)
     try {
-      const res = await matchPhotos(floorPlan.file, photos.map((p) => ({ id: p.id, file: p.file })))
+      const res = await matchPhotos(floorPlan.file, photos.map((p) => ({ id: p.id, file: p.file }))).catch((e) => {
+        navigate('/trace', { state: { reason: e instanceof Error ? e.message : 'Automatic matching failed.' } })
+        return null
+      })
+      if (!res) return
+      if (res.demo || !res.plan?.rooms?.length) {
+        navigate('/trace', { state: { reason: 'The server couldn’t read this plan. Check the rooms detected on this device instead.' } })
+        return
+      }
       setMatchResult(res.projectId, res.plan, res.matches)
       const unsure = res.matches.some((m) => !m.confident)
       if (unsure) {
@@ -127,6 +136,10 @@ export function Upload() {
                   <span className="small">One file</span>
                 </label>
               )}
+              {floorPlan && <div style={{ marginTop: 14 }}>
+                <button type="button" className="btn" disabled={busy} onClick={() => navigate('/trace')}>Trace rooms on this device</button>
+                <p className="muted small">Check or draw the rooms yourself. No AI or remote build needed.</p>
+              </div>}
             </section>
 
             <section className="card" aria-labelledby="ph-h">
@@ -234,7 +247,7 @@ export function Upload() {
 
         <div className="actions">
           <p className="muted small" style={{ margin: 0 }}>
-            {floorPlan ? 'Next: we match each photo to a room for you.' : 'Add a floor plan to continue.'}
+            {floorPlan ? mock ? 'Demo mode uses a sample layout. Trace rooms above to use your own plan.' : 'Next: we match each photo to a room for you.' : 'Add a floor plan to continue.'}
           </p>
           <button type="button" className="btn btn-primary btn-lg" disabled={!floorPlan || busy} onClick={onContinue}>
             Continue

@@ -145,7 +145,7 @@
       // Reimagine with Fal is always there, right under Redesign: it turns whatever the room looks like now
       // (your redesign, or the room as furnished) into a photographic picture
       const lastTool = tools().pop();
-      style.insertBefore(reimagineBtn, lastTool ? lastTool.nextSibling : redesign.nextSibling);
+      if (!T.embedConfig?.localOnly) style.insertBefore(reimagineBtn, lastTool ? lastTool.nextSibling : redesign.nextSibling);
 
       let on = false;
       const closePanels = () => root.querySelectorAll(".dc-panel:not([hidden]) .dc-done").forEach((b) => b.click());

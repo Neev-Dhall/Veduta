@@ -12,6 +12,7 @@
         <div class="rv-stage" aria-live="polite"></div>
         <div class="rv-bar">
           <div class="rv-title"><h2></h2><p class="rv-sub"></p></div>
+          <button type="button" class="pill-btn rv-capture" hidden></button>
           <div class="rv-media">
             <button type="button" class="rv-prev" aria-label="Previous photo">‹</button>
             <span class="rv-count"></span>
@@ -45,6 +46,8 @@
       const editJson = edit.querySelector(".rv-edit-json");
 
       let room = null, idx = 0, view = null, editing = false, pick = null, token = 0;
+      const capture = root.querySelector(".rv-capture");
+      capture.addEventListener("click", () => T.captureObject(root, null, room));
 
       prev.addEventListener("click", () => show(room, (idx - 1 + room.media.length) % room.media.length));
       next.addEventListener("click", () => show(room, (idx + 1) % room.media.length));
@@ -53,6 +56,8 @@
       async function show(r, i) {
         const my = ++token;
         room = r; idx = i;
+        capture.hidden = location.protocol === "file:" || !T.captureObject;
+        capture.textContent = r.media?.some(m => m.sweep) ? "Manage panorama" : "Capture this room";
         if (!r.media || !r.media.length) {
           title.textContent = r.name;
           const fl = T.floorById(P, r.floor); sub.textContent = fl ? fl.name : "";

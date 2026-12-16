@@ -153,65 +153,8 @@
     return (px, py) => { const cx = Math.floor(px / CELL), cy = Math.floor(py / CELL); return cx < 0 || cy < 0 || cx >= GW || cy >= GH ? CAP : dist[cy * GW + cx]; };
   }
 
-  // The spaces the walls enclose, with doorways closed off: walls are thickened by about half a doorway, so a
-  // room's openings seal and each room becomes its own patch of floor. Bathrooms, en suites and WCs are small,
-  // fully walled spaces, which is exactly what this finds well (and what a rough box round them gets wrong).
-  function enclosedSpaces(tr, mpp) {
-    const { GW, GH, CELL, g } = tr;
-    const k = Math.max(1, Math.round(0.5 / (CELL * mpp)));
-    const sealed = new Uint8Array(GW * GH);
-    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
-      if (g[y * GW + x] !== 1) continue;
-      for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
-        const nx = x + dx, ny = y + dy;
-        if (nx >= 0 && ny >= 0 && nx < GW && ny < GH && dx * dx + dy * dy <= k * k) sealed[ny * GW + nx] = 1;
-      }
-    }
-    const lab = new Int32Array(GW * GH).fill(-1), spaces = [], st = [];
-    for (let s = 0; s < GW * GH; s++) {
-      if (lab[s] >= 0 || sealed[s] || g[s] < 2) continue;
-      const id = spaces.length, sp = { x0: GW, y0: GH, x1: -1, y1: -1, n: 0 };
-      lab[s] = id; st.push(s);
-      while (st.length) {
-        const i = st.pop(), x = i % GW, y = (i / GW) | 0;
-        sp.n++; if (x < sp.x0) sp.x0 = x; if (x > sp.x1) sp.x1 = x; if (y < sp.y0) sp.y0 = y; if (y > sp.y1) sp.y1 = y;
-        for (const j of [x > 0 ? i - 1 : -1, x < GW - 1 ? i + 1 : -1, y > 0 ? i - GW : -1, y < GH - 1 ? i + GW : -1])
-          if (j >= 0 && lab[j] < 0 && !sealed[j] && g[j] >= 2) { lab[j] = id; st.push(j); }
-      }
-      spaces.push(sp);
-    }
-    // grow each space back out to its walls: side by side, only as far as the floor goes (at most the
-    // thickening), because a side bounded by a window or open edge was never trimmed in the first place
-    const floorAt = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH && g[y * GW + x] >= 2;
-    // for each side: along every row (or column) of the space, where its floor ends on that side, plus how much
-    // further the floor goes (at most the thickening); the side sits at the median of those, so a doorway's
-    // bulge or a notch doesn't drag it
-    const sideAt = (sp, dx, dy) => {
-      const vals = [];
-      if (dx) for (let y = sp.y0; y <= sp.y1; y++) {
-        let x = -1;
-        if (dx < 0) { for (let i = sp.x0; i <= sp.x1; i++) if (lab[y * GW + i] === sp.id) { x = i; break; } }
-        else { for (let i = sp.x1; i >= sp.x0; i--) if (lab[y * GW + i] === sp.id) { x = i; break; } }
-        if (x < 0) continue;
-        let n = 0; while (n < k && floorAt(x + dx * (n + 1), y)) n++;
-        vals.push(dx < 0 ? x - n : x + 1 + n);
-      } else for (let x = sp.x0; x <= sp.x1; x++) {
-        let y = -1;
-        if (dy < 0) { for (let i = sp.y0; i <= sp.y1; i++) if (lab[i * GW + x] === sp.id) { y = i; break; } }
-        else { for (let i = sp.y1; i >= sp.y0; i--) if (lab[i * GW + x] === sp.id) { y = i; break; } }
-        if (y < 0) continue;
-        let n = 0; while (n < k && floorAt(x, y + dy * (n + 1))) n++;
-        vals.push(dy < 0 ? y - n : y + 1 + n);
-      }
-      vals.sort((p, q) => p - q);
-      return vals[vals.length >> 1];
-    };
-    spaces.forEach((sp, id) => {
-      sp.id = id;
-      sp.px = [sideAt(sp, -1, 0) * CELL, sideAt(sp, 0, -1) * CELL, sideAt(sp, 1, 0) * CELL, sideAt(sp, 0, 1) * CELL];
-    });
-    return { lab, spaces, GW, GH, CELL };
-  }
+  const { enclosedSpaces } = window.VedutaTrace;
+
   const areaOf = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
   const iou = (a, b) => { const i = areaOf([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]); return i / (areaOf(a) + areaOf(b) - i || 1); };
 
@@ -909,7 +852,7 @@
 
   T.fromVeduta = async function (project) {
     const U = T.uploadsInternals;
-    T.embedConfig = { mapsKey: project.mapsKey || "", projectId: project.projectId };
+    T.embedConfig = { mapsKey: project.mapsKey || "", projectId: project.projectId, localOnly: project.localOnly };
     const plan = project.plan;
     const rooms = plan.rooms.map((src) => { const type = typeOf(src.name); return { id: src.id, name: src.name, type, uses: usesOf(src.name, type), src }; });
     let built = null;
@@ -1203,6 +1146,7 @@
     if (n && lastNote) { n.hidden = false; n.textContent = lastNote; }
   }
   function addFurnishButton() {
+    if (T.embedConfig.localOnly) return;
     const P = T.P, style = document.querySelector(".view-walk .w3-style");
     if (!P || !style || style.querySelector(".w3-furnish")) return;
     const btn = document.createElement("button");
@@ -1249,7 +1193,7 @@
   const arrangedByHand = () => Array.isArray(T.state && T.state.layout);
   const say = (text) => { lastNote = text; showNote(); };
   async function autoFurnish() {
-    if (autoStarted || !T.P) return;
+    if (autoStarted || !T.P || T.embedConfig.localOnly) return;
     autoStarted = true;
     if (arrangedByHand()) return;
     const patched = (T.state && T.state.rooms) || {};

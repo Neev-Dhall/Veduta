@@ -522,4 +522,4 @@ def demo_match(plan_bytes: bytes, plan_mime: str, photos: list[tuple[str, bytes]
     if len(matches) >= 2:
         matches[-1].update(confident=False, roomId="bed2", candidates=["bed2", "bed1"],
                            reason="It looks like a bedroom, but it could be either one.")
-    return {"plan": DEMO_PLAN, "matches": matches}
+    return {"plan": DEMO_PLAN, "matches": matches, "demo": True}

@@ -47,6 +47,20 @@ VITE_API_URL=http://localhost:8000
 
 `start.bat` (Windows) and `start.command` (Mac) still work as a double-click shortcut: they install the libraries if needed and run `npm run dev` against the backend in `.env`. They only start a temporary Modal backend (`modal serve`) if you remove `VITE_API_URL` from `.env` and `.env.local`.
 
+## Trace a plan without AI
+
+Choose an image or an unlocked PDF, then **Trace rooms on this device** to bypass the matching
+service. If automatic matching fails or the local server has no vision provider, the app also
+offers tracing after the upload. Pick one PDF page, check the numbered boxes, remove and redraw
+incorrect rooms, and name them for suitable furniture. Set the overall width from the leftmost to
+the rightmost room. Assign any photos, then open the model. Unassigned photos are omitted.
+
+Detection works best on dark, thick walls. Draw missing spaces manually, splitting irregular rooms
+into rectangles. The model estimates doors and windows; it isn't an exact survey. Each room needs
+at least 0.5 m on both sides and the selected floor must fit within 100 × 100 m. Local models use
+typical furniture, not cloud scans. In HTTPS or localhost, reopening the same file, page and room
+layout in the same browser recovers saved captures. The editor itself resets on refresh.
+
 ## Capture objects and rooms from a phone
 
 In **3D walk → Add object**, scan the code, take or choose one picture and tap **Send to tour**.
@@ -69,7 +83,8 @@ For optional video, choose a mode **before** scanning. Each QR code is for one m
   lens angle or direction before saving. Uneven speed, walking or moving subjects can cause
   visible seams. Drag to look around; zoom to see details. The panorama covers only the
   recorded band, not the entire ceiling and floor. **Room 360°** reopens, replaces or removes
-  the saved view. Switch to **3D walk** to move or edit furniture; edits don't change the panorama.
+  the saved view. In **3D photos**, select any room on the plan and use **Capture this room** even
+  if the camera can't walk there. Switch to **3D walk** to move or edit furniture; edits don't change the panorama.
 
 Use a browser-playable clip (e.g. H.264 MP4), 3–45 seconds long. The recording device samples
 8 object or 16 room frames into a JPEG; the original video and audio are never uploaded.
@@ -91,12 +106,15 @@ browser for the current project and plan. Clearing site data removes them.
   `node qa/capture.mjs demo` decodes the QR, submits a fixture in a separate mobile browser
   context and checks editing, persistence and the same-device fallback. Add `--video` with FFmpeg
   installed for synthetic MP4 transfers, panorama removal, orbit reload and one-view fallback.
+  Use `node qa/capture.mjs all --video` for every sample and the demo, or `node qa/blueprint.mjs`
+  (Node 22.18+) for offline scale and tracing tests.
 
 ## Screens
 
 | Route | File | What it does |
 |---|---|---|
 | `/` | `src/screens/Upload.tsx` | Floor plan + photos (drag and drop or browse), then calls `matchPhotos` |
+| `/trace` | `src/screens/TracePlan.tsx` | Local room detection, correction, PDF page selection and scale calibration |
 | `/review` | `src/screens/Review.tsx` | Only reached when at least one match isn't confident. Shows just those photos, plus "See all matches" |
 | `/build` | `src/screens/Build.tsx` | Polls `getBuildStatus` once a second and shows the steps |
 | `/view` | `src/screens/Viewer.tsx` | 3D / floor plan views, room list, room photos, Show 3D scan, Download .glb, **Walk through** |

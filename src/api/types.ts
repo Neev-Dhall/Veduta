@@ -16,6 +16,8 @@ export interface Room {
 }
 
 export interface Plan {
+  /** Coordinates before snapping, for reopening a local trace from photo review. */
+  trace?: { page: number; width: number; rooms: { name: string; box: [number, number, number, number] }[] }
   width: number
   depth: number
   rooms: Room[]
@@ -54,6 +56,8 @@ export interface PhotoMatch {
 }
 
 export interface MatchResponse {
+  /** The server has no vision provider and returned its example instead of reading the file. */
+  demo?: boolean
   /** Identifies the uploaded files on the server for the build step. */
   projectId: string
   plan: Plan

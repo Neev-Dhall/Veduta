@@ -164,11 +164,19 @@ try {
     const sendClip = async mode => {
       await scan(mode);
       await camera.setInputFiles(clip(mode));
-      const request = phone.waitForRequest(r => r.url().endsWith("/captures/photo"));
+      // Chromium can omit multipart bodies from Playwright's request events.
+      await phone.evaluate(() => {
+        const send = window.fetch;
+        window.fetch = (url, init) => {
+          if (String(url).endsWith("/captures/photo") && init?.body instanceof FormData) {
+            window.uploadTypes = [...init.body.values()].filter(v => v instanceof File).map(v => v.type);
+          }
+          return send.call(window, url, init);
+        };
+      });
       await phone.getByText("Send to tour").click();
-      const body = (await request).postDataBuffer();
-      assert(body.includes("image/jpeg") && !body.includes("video/mp4"));
       await phone.getByText("Views sent").waitFor();
+      assert.deepEqual(await phone.evaluate(() => window.uploadTypes), ["image/jpeg"]);
     };
     await walk.locator(".w3-capture").click();
     await pair.getByText("360° video").click();

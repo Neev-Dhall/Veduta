@@ -171,6 +171,8 @@
       return "local";
     } catch { return "none"; }
   }
+  // Reset room appends its pieces after the other rooms. Order alone isn't a furniture edit.
+  const layoutSignature = items => JSON.stringify(items.map(item => JSON.stringify(item)).sort());
   T.saveLayout = async function (items) {
     const photos = clone(items.filter(isPhoto)), layout = items.filter(f => !isPhoto(f));
     const previous = T.state.layout || originalItems(T.state).filter(f => f.type !== "art");
@@ -179,7 +181,7 @@
       : null;
     T.state = { ...T.state, photoObjects: photos };
     // A local photo edit is not a manual furniture arrangement.
-    if (JSON.stringify(layout) === JSON.stringify(previous)) return local || "local";
+    if (layoutSignature(layout) === layoutSignature(previous)) return local || "local";
     T.state.layout = clone(layout);
     const state = sharedState(T.state);
     if (db) {

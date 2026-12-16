@@ -129,7 +129,11 @@ try {
   await walk.locator(".ar-del").click();
   await walk.locator(".ar-undo").click();
   assert.equal((await objects()).length, 2);
+  await walk.locator(".ar-reset-room").click();
   await walk.locator(".ar-panel .dc-done").click();
+  assert.equal((await objects()).length, 0);
+  assert.equal(await desktop.evaluate(() => localStorage.getItem("tour-layout")), other);
+  assert.equal(await (await room()).evaluate(() => Array.isArray(Tour.state.layout)), false);
   const changed = await (await room()).evaluate(async () => {
     const items = Tour.P.furnishing.filter(f => f.type !== "art");
     const first = items.find(f => f.type !== "photoObject");

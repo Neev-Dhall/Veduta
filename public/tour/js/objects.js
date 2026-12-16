@@ -57,13 +57,40 @@
     await Promise.all(saved.images.map(async ([id, src]) => assets.set(id, await loadAsset(src))));
     return saved.items;
   };
-  T.storePhotoObjects = async (fp, items) => {
-    const ids = new Set(items.map((it) => it.asset));
+  T.storePhotoObjects = async (fp, items, previous) => {
+    // Duplicated pieces share an image. Replace only the asset groups edited
+    // by this tab; preserve other tabs' images, transforms and deletions.
+    const changed = new Set(items.map(it => it.asset));
+    if (previous) {
+      for (const it of previous) changed.add(it.asset);
+      const group = (list, id) => JSON.stringify(list.filter(it => it.asset === id));
+      for (const id of changed) if (group(previous, id) === group(items, id)) changed.delete(id);
+      if (!changed.size) return "local";
+    }
+    const edits = items.filter(it => changed.has(it.asset));
+    const ids = new Set(edits.map(it => it.asset));
     const images = Array.from(ids, id => {
       const asset = assets.get(id);
       return [id, Array.isArray(asset) ? asset.map(img => img.src) : asset.src];
     });
-    return T.storeCapture(fp, items.length ? { items, images } : null);
+    // An explicit listing reset or undo replaces the whole record.
+    if (!previous) return T.storeCapture(fp, items.length ? { items, images } : null);
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("layouts", "readwrite");
+      const layouts = tx.objectStore("layouts");
+      const req = layouts.get(fp);
+      req.onsuccess = () => {
+        const saved = req.result || { items: [], images: [] };
+        const merged = saved.items.filter(it => !changed.has(it.asset)).concat(edits);
+        if (merged.length) layouts.put({
+          items: merged, images: saved.images.filter(([id]) => !changed.has(id)).concat(images),
+        }, fp);
+        else layouts.delete(fp);
+      };
+      tx.oncomplete = () => resolve("local");
+      tx.onabort = () => reject(tx.error);
+    });
   };
 
   // The distance to the nearest transparent pixel determines the thickness. Two

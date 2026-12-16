@@ -193,7 +193,7 @@
     const photos = clone(items.filter(isPhoto)), layout = items.filter(f => !isPhoto(f));
     const previous = T.state.layout || originalItems(T.state).filter(f => f.type !== "art");
     const local = photos.length || T.state.photoObjects?.length
-      ? T.storePhotoObjects(photoKey(T.state), photos).catch(() => "none")
+      ? T.storePhotoObjects(photoKey(T.state), photos, T.state.photoObjects || []).catch(() => "none")
       : null;
     T.state = { ...T.state, photoObjects: photos };
     // A local photo edit is not a manual furniture arrangement.

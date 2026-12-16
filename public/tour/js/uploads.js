@@ -593,9 +593,9 @@
       for (const b of [go, planGo, reset, files, planIn, roomSel]) b.disabled = on || (b === go && !chosen.length) || (b === planGo && !planIn.files.length);
       (which === "plan" ? planStop : stop).hidden = !on;
     };
-    const undoButton = (target, prev) => {
+    const undoButton = (target, prev, options) => {
       const b = el("button", "up-undo", "Undo"); b.type = "button";
-      b.addEventListener("click", async () => { b.disabled = true; const r = await T.applyState(prev); target.textContent = r.saved ? "Undone." : "Undone here, but it couldn’t be saved."; });
+      b.addEventListener("click", async () => { b.disabled = true; const r = await T.applyState(prev, null, options); target.textContent = r.saved ? "Undone." : "Undone here, but it couldn’t be saved."; });
       target.append(" ", b);
     };
 
@@ -649,9 +649,10 @@
     reset.addEventListener("click", async () => {
       if (!armed) { armed = true; reset.textContent = "Remove all your changes? Select again to confirm"; setTimeout(() => { armed = false; reset.textContent = "Go back to the original listing"; }, 5000); return; }
       armed = false; reset.textContent = "Go back to the original listing";
-      const r = await T.applyState({ plan: null, rooms: {} });
+      const options = { replacePhotos: true };
+      const r = await T.applyState({ plan: null, rooms: {} }, null, options);
       planStatus.textContent = r.saved ? "Back to the original listing." : "Back to the original listing here, but it couldn’t be saved.";
-      undoButton(planStatus, r.prev);
+      undoButton(planStatus, r.prev, options);
     });
   }
   T.on("tour:ready", setup, { persistent: true });

@@ -192,7 +192,7 @@
   T.originalFurnishing = () => clone(originalItems(T.state).filter(f => f.type !== "art"));
 
   // used by Add photos: save the new state, then rebuild and return to a room
-  T.applyState = async function (state, roomId) {
+  T.applyState = async function (state, roomId, { replacePhotos = false } = {}) {
     const prev = T.state;
     // keep a rearranged layout in step: a new floor plan starts afresh, a refurnished room takes its new pieces
     if (state && Array.isArray(state.layout) && prev) {
@@ -208,8 +208,12 @@
         state.layout = items;
       }
     }
-    // Furnishing may have started before the latest local photo edit.
-    if (photoKey(state) === photoKey(prev)) state = { ...state, photoObjects: prev.photoObjects };
+    // Only a listing reset or its undo should replace the latest local photo edits.
+    const samePlan = photoKey(state) === photoKey(prev);
+    if (samePlan && !replacePhotos) state = { ...state, photoObjects: prev.photoObjects };
+    const photoSave = replacePhotos && (!samePlan || prev.photoObjects?.length || state.photoObjects?.length)
+      ? T.storePhotoObjects(photoKey(state), state.photoObjects || []).catch(() => "none")
+      : null;
     T.state = state;
     P = T.compose(state);
     if (roomId) lastRoom = roomId;
@@ -219,7 +223,7 @@
     if (db) {
       try { await db.doc("tour/state").set(sharedState(state)); }
       catch (e) { return { saved: false, error: e, prev }; }
-      return { saved: true, prev };
+      return { saved: !photoSave || (await photoSave) === "local", prev };
     }
     if (state.layout) saveLocalLayout(state);
     return { saved: false, prev };

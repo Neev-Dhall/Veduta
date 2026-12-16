@@ -13,29 +13,39 @@
     });
     return database;
   }
-  T.loadPhotoObjects = async (fp) => {
+  T.loadCapture = async (fp) => {
     const db = await open();
-    const saved = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const req = db.transaction("layouts").objectStore("layouts").get(fp);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
-    if (!saved) return null;
-    await Promise.all(saved.images.map(async ([id, src]) => assets.set(id, await T.loadImage(src))));
-    return saved.items;
   };
-  T.storePhotoObjects = async (fp, items) => {
+  T.storeCapture = async (fp, value) => {
     const db = await open();
-    const ids = new Set(items.map((it) => it.asset));
-    const images = Array.from(ids, (id) => [id, assets.get(id).src]);
     return new Promise((resolve, reject) => {
       const tx = db.transaction("layouts", "readwrite");
       const layouts = tx.objectStore("layouts");
-      if (items.length) layouts.put({ items, images }, fp);
+      if (value) layouts.put(value, fp);
       else layouts.delete(fp);
       tx.oncomplete = () => resolve("local");
       tx.onabort = () => reject(tx.error);
     });
+  };
+  const loadAsset = src => Array.isArray(src) ? Promise.all(src.map(url => T.loadImage(url))) : T.loadImage(src);
+  T.loadPhotoObjects = async (fp) => {
+    const saved = await T.loadCapture(fp);
+    if (!saved) return null;
+    await Promise.all(saved.images.map(async ([id, src]) => assets.set(id, await loadAsset(src))));
+    return saved.items;
+  };
+  T.storePhotoObjects = async (fp, items) => {
+    const ids = new Set(items.map((it) => it.asset));
+    const images = Array.from(ids, id => {
+      const asset = assets.get(id);
+      return [id, Array.isArray(asset) ? asset.map(img => img.src) : asset.src];
+    });
+    return T.storeCapture(fp, items.length ? { items, images } : null);
   };
 
   // The distance to the nearest transparent pixel determines the thickness. Two
@@ -71,6 +81,11 @@
   T.photoPiece = (THREE, group, item, aniso) => {
     const image = assets.get(item.asset);
     if (!image) return false;
+    if (Array.isArray(image)) {
+      T.orbitMesh(THREE, group, image, aniso);
+      T.sizePhoto(group, item);
+      return !item.elev;
+    }
     const map = new THREE.Texture(image);
     map.encoding = THREE.sRGBEncoding; map.anisotropy = aniso; map.needsUpdate = true;
     const material = new THREE.MeshStandardMaterial({
@@ -88,7 +103,8 @@
     return !item.elev;
   };
   T.sizePhoto = (group, item) => {
-    const image = assets.get(item.asset);
+    const asset = assets.get(item.asset);
+    const image = Array.isArray(asset) ? asset[0] : asset;
     group.scale.set(item.h * image.width / image.height, item.h, item.depth);
     group.position.y = item.h / 2;
     const shadow = group.parent?.children[1];
@@ -99,13 +115,14 @@
     }
   };
 
-  T.captureObject = (root, place) => {
+  T.captureObject = (root, place, room = null) => {
     const dialog = document.createElement("dialog");
     dialog.className = "object-dialog";
-    dialog.setAttribute("aria-label", "Add an object from a photo");
+    dialog.setAttribute("aria-label", room ? "Capture room panorama" : "Add an object");
     const frame = document.createElement("iframe");
-    frame.title = "Object studio";
-    frame.src = "/capture?pair";
+    frame.title = room ? "Room studio" : "Object studio";
+    const saved = room?.media.findIndex(m => m.sweep);
+    frame.src = "/capture?pair" + (room ? `&mode=room&room=${encodeURIComponent(room.name)}${saved >= 0 ? "&saved" : ""}` : "");
     dialog.appendChild(frame);
     root.appendChild(dialog);
     dialog.showModal();
@@ -114,14 +131,33 @@
       if (e.origin !== location.origin || e.source !== frame.contentWindow || !dialog.open) return;
       const msg = e.data;
       if (msg?.type === "veduta:cancel-capture") { dialog.close(); return; }
-      if (msg?.type !== "veduta:object" || !/^data:image\/(webp|png);base64,/.test(msg.src)) return;
-      const image = await T.loadImage(msg.src);
+      if (room) {
+        if (msg?.type === "veduta:view" && saved >= 0) {
+          dialog.close();
+          T.emit("tour:photo", { roomId: room.id, index: saved });
+          return;
+        }
+        const remove = msg?.type === "veduta:remove" && saved >= 0;
+        if (!remove && !(msg?.type === "veduta:panorama" && /^data:image\/jpeg;base64,/.test(msg.src) && msg.band > 0 && msg.band < Math.PI)) return;
+        try {
+          await T.saveSweep(room, remove ? null : { type: "pano", sweep: true, src: msg.src, band: msg.band, startX: 0 });
+          dialog.close();
+          if (!remove) T.emit("tour:photo", { roomId: room.id, index: room.media.length - 1 });
+        } catch { frame.contentWindow?.postMessage({ type: "veduta:save-error" }, location.origin); }
+        return;
+      }
+      const valid = src => /^data:image\/(webp|png);base64,/.test(src);
+      if (msg?.type !== "veduta:object" || !valid(msg.src)) return;
+      if (msg.views && !(Array.isArray(msg.views) && msg.views.length === 8 && msg.views.every(valid))) return;
+      const images = await loadAsset(msg.views || msg.src);
+      const image = msg.views ? images[0] : images;
       if (!dialog.open || !dialog.isConnected) return;
       const asset = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
-      assets.set(asset, image);
+      assets.set(asset, images);
       const h = Math.max(0.05, Math.min(1, 1.2 * image.height / image.width));
       dialog.close();
-      place({ asset, name: msg.name, h, depth: Math.max(0.03, Math.min(h, h * image.width / image.height) * 0.5) });
+      const depth = msg.views ? h * images[2].width / images[2].height : Math.min(h, h * image.width / image.height) * 0.5;
+      place({ asset, name: msg.name, h, depth: Math.max(0.03, Math.min(1.5, depth)) });
     }
     window.addEventListener("message", handle);
     dialog.addEventListener("close", () => {

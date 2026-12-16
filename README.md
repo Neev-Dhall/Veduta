@@ -47,7 +47,7 @@ VITE_API_URL=http://localhost:8000
 
 `start.bat` (Windows) and `start.command` (Mac) still work as a double-click shortcut: they install the libraries if needed and run `npm run dev` against the backend in `.env`. They only start a temporary Modal backend (`modal serve`) if you remove `VITE_API_URL` from `.env` and `.env.local`.
 
-## Add an object from a phone
+## Capture objects and rooms from a phone
 
 In **3D walk → Add object**, scan the code, take or choose one picture and tap **Send to tour**.
 Use a plain contrasting backdrop and photograph the object straight on. Adjust background removal
@@ -56,19 +56,41 @@ depth, rotation and lift. The back mirrors the front: this is a textured relief,
 The photo and its placement stay in IndexedDB in the receiving browser for that project and plan.
 They aren't part of the downloaded GLB. **Choose a photo on this device** works without the capture API.
 
+For optional video, choose a mode **before** scanning. Each QR code is for one mode.
+
+- **Add object → 360° video:** walk clockwise around a stationary object in 10–20 seconds.
+  Keep it centred at the same height and distance. Review the eight cutouts and brush each as
+  needed. Use **Filmed anticlockwise** for the other direction, or **Use this view only** for
+  the original single-photo relief. The mesh estimates each horizontal slice from the silhouettes
+  and textures it from the eight angles. Best for solid shapes: gaps, reflections, the top and
+  underside are not reconstructed accurately.
+- **Room video:** stand in the room's centre and turn right once in 15–30 seconds, keeping
+  the camera upright, level and in one spot at 1×. Check the stitched preview and adjust the
+  lens angle or direction before saving. Uneven speed, walking or moving subjects can cause
+  visible seams. Drag to look around; zoom to see details. The panorama covers only the
+  recorded band, not the entire ceiling and floor. **Room 360°** reopens, replaces or removes
+  the saved view. Switch to **3D walk** to move or edit furniture; edits don't change the panorama.
+
+Use a browser-playable clip (e.g. H.264 MP4), 3–45 seconds long. The recording device samples
+8 object or 16 room frames into a JPEG; the original video and audio are never uploaded.
+**Choose a video on this device** needs no transfer server. Saved captures stay in the receiving
+browser for the current project and plan. Clearing site data removes them.
+
 - **Local:** run `python backend/local.py` alongside `npm run dev -- --host` on a trusted network.
   Open Vite's **Network** URL on the computer, not localhost. Both devices need access to it.
   Vite proxies `/captures` to `http://127.0.0.1:8000` unless `VITE_CAPTURE_API` is set.
 - **Production:** deploy the updated Modal backend and build the frontend with its existing
   `VITE_API_URL` (or `VITE_CAPTURE_API` to use a different capture server). Serve `/capture` via the
-  site's SPA fallback. Use HTTPS. No image-generation key is needed.
+  site's SPA fallback. Use HTTPS, request rate limits and an upload size limit at the gateway
+  (allow for multipart overhead). No image-generation key is needed.
 - **Transfer:** a code allows one upload for ten minutes. Only the receiving browser has the separate
   read token. The server accepts images up to 12 MiB and 50 MP, applies EXIF rotation and strips
   metadata. The receiver closes the transfer after download. Expired transfers are inaccessible;
   Modal additionally sweeps abandoned transfers every ten minutes.
 - **Regression test:** with both local servers running, `node qa/capture.mjs studio` or
   `node qa/capture.mjs demo` decodes the QR, submits a fixture in a separate mobile browser
-  context and checks editing, persistence and the same-device fallback.
+  context and checks editing, persistence and the same-device fallback. Add `--video` with FFmpeg
+  installed for synthetic MP4 transfers, panorama removal, orbit reload and one-view fallback.
 
 ## Screens
 
@@ -79,7 +101,7 @@ They aren't part of the downloaded GLB. **Choose a photo on this device** works 
 | `/build` | `src/screens/Build.tsx` | Polls `getBuildStatus` once a second and shows the steps |
 | `/view` | `src/screens/Viewer.tsx` | 3D / floor plan views, room list, room photos, Show 3D scan, Download .glb, **Walk through** |
 | `/demo` | `src/screens/Demo.tsx` | The sample flat's walk-through, full screen in the site (linked from the header and Upload) |
-| `/capture` | `src/screens/Capture.tsx` | Phone upload or, embedded with `?pair`, QR pairing and cutout editor |
+| `/capture` | `src/screens/Capture.tsx` | Phone photo/video capture or, embedded with `?pair`, QR pairing, cutout editor and panorama preview |
 | `/about` | `src/screens/About.tsx` | What Veduta is, how it works, the team and credits |
 | `/tour/index.html` | `public/tour/` | The walk-through. With `?embed=1` it's opened by `src/viewer/TourDialog.tsx` for the current project; on its own it shows the sample flat |
 

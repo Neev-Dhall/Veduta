@@ -803,6 +803,17 @@
       }
 
       const furnBtn = root.querySelector(".w3-furn");
+      const roomVideo = document.createElement("button");
+      roomVideo.className = "pill-btn w3-room-video";
+      roomVideo.type = "button";
+      roomVideo.textContent = "Room video";
+      roomVideo.hidden = true;
+      furnBtn.before(roomVideo);
+      roomVideo.addEventListener("click", () => {
+        const room = roomAt() || T.roomById(P, currentRoom);
+        if (room) T.captureObject(root, null, room);
+      });
+      T.on("tour:sweep", ({ room }) => { if (room.id === currentRoom) showRoom(room); });
       if (!F.group) root.querySelector(".w3-style").hidden = true;
       furnBtn.addEventListener("click", () => {
         F.group.visible = !F.group.visible;
@@ -839,6 +850,8 @@
       let showToken = 0;
       async function showRoom(room) {
         const my = ++showToken;
+        roomVideo.hidden = !room || location.protocol === "file:";
+        roomVideo.textContent = room?.media.some(m => m.sweep) ? "Room 360°" : "Room video";
         if (room && FX && FX.hdr) probeDue = performance.now() + 300;   // new room: retake the reflections
         if (room) roomFov = fovFor(room);
         roomLabel.textContent = room ? room.name : "";
@@ -857,7 +870,8 @@
         if (currentRoom !== room.id) return;
         if (my !== showToken) return;   // a later call (arriving in another room) owns the strip now
         thumbs.replaceChildren();
-        const real = results.map((r, i) => ({ r, i })).filter(({ r }) => !r.placeholder);
+        const real = results.map((r, i) => ({ r, i })).filter(({ r }) => !r.placeholder)
+          .sort((a, b) => Number(!!room.media[b.i].sweep) - Number(!!room.media[a.i].sweep));
         photoList = real.map(({ r }) => r.image.src);
         const in3d = real.some(({ i }) => room.media[i].depth || room.media[i].type === "fused");
         photosTitle.textContent = photoList.length ? (in3d ? "Photos of this room, in 3D" : "Photos of this room") : "No photos of this room yet";
@@ -868,6 +882,10 @@
           b.setAttribute("aria-label", isVideo ? `Play the ${room.media[real[i].i].label || "video"} of the ${room.name.toLowerCase()}`
             : `Open photo ${i + 1} of the ${room.name.toLowerCase()} in 3D`);
           if (isVideo) b.classList.add("is-video");
+          if (room.media[real[i].i].sweep) {
+            b.classList.add("is-sweep");
+            b.setAttribute("aria-label", "View saved room panorama");
+          }
           const im = document.createElement("img"); im.src = src; im.alt = "";
           b.appendChild(im);
           b.addEventListener("click", () => T.emit("tour:photo", { roomId: room.id, index: real[i].i }));

@@ -49,7 +49,7 @@
     const P = clone(BASE);
     if (state && state.plan) {
       const pl = state.plan;
-      P.floors = pl.floors; P.rooms = pl.rooms; P.model = pl.model;
+      P.floors = pl.floors; P.rooms = clone(pl.rooms); P.model = pl.model;
       P.entryRoom = pl.entryRoom; P.startRoom = pl.startRoom;
     }
     const patches = (state && state.rooms) || {};
@@ -64,6 +64,7 @@
     const original = originalItems(state);
     const arranged = Array.isArray(state?.layout) ? original.filter(f => f.type === "art").concat(state.layout) : original;
     P.furnishing = clone(arranged.concat(state?.photoObjects || []));
+    for (const [id, sweep] of state?.sweeps || []) T.roomById(P, id)?.media.push(sweep);
     return P;
   };
   // which floor plan a layout saved on this device belongs to
@@ -74,7 +75,8 @@
   T.state = saved || { plan: null, rooms: {} };
   const photoKey = (state) => layoutFp(state) + ":" + JSON.stringify((state.plan || BASE).rooms.map(r => [r.id, r.outline]));
   const isPhoto = (item) => item.type === "photoObject";
-  const sharedState = ({ photoObjects: _local, ...state }) => state;
+  const sharedState = ({ photoObjects: _local, sweeps: _sweeps, ...state }) => state;
+  const sweepKey = state => "sweeps:" + photoKey(state);
   if (!Array.isArray(T.state.layout)) {
     try {
       const loc = JSON.parse(localStorage.getItem("tour-layout") || "null");
@@ -83,11 +85,25 @@
   }
   if (T.loadPhotoObjects) {
     try {
+      const sweeps = await T.loadCapture(sweepKey(T.state));
+      if (sweeps?.length) T.state = { ...T.state, sweeps };
       const photos = await T.loadPhotoObjects(photoKey(T.state));
       if (photos?.length) T.state = { ...T.state, photoObjects: photos };
     } catch { /* private browsing may disable IndexedDB */ }
   }
   let P = T.compose(T.state);
+  T.saveSweep = async function (room, sweep) {
+    const sweeps = (T.state.sweeps || []).filter(([id]) => id !== room.id);
+    if (sweep) sweeps.push([room.id, sweep]);
+    const key = sweepKey(T.state);
+    await T.storeCapture(key, sweeps.length ? sweeps : null);
+    if (key !== sweepKey(T.state)) return;
+    T.state = { ...T.state, sweeps };
+    room.media = room.media.filter(m => !m.sweep);
+    if (sweep) room.media.push(sweep);
+    T.resetCaches();
+    T.emit("tour:sweep", { room });
+  };
 
   const views = { walk: $(".view-walk"), photos: $(".view-inside"), street: $(".view-street") };
   const buttons = { walk: $(".mode-walk"), photos: $(".mode-inside"), street: $(".mode-street") };
@@ -212,7 +228,10 @@
     }
     // Only a listing reset or its undo should replace the latest local photo edits.
     const samePlan = photoKey(state) === photoKey(prev);
-    if (samePlan && !replacePhotos) state = { ...state, photoObjects: prev.photoObjects };
+    if (samePlan && !replacePhotos) state = { ...state, photoObjects: prev.photoObjects, sweeps: prev.sweeps };
+    const sweepSave = replacePhotos && (!samePlan || prev.sweeps?.length || state.sweeps?.length)
+      ? T.storeCapture(sweepKey(state), state.sweeps || null).catch(() => "none")
+      : null;
     const photoSave = replacePhotos && (!samePlan || prev.photoObjects?.length || state.photoObjects?.length)
       ? T.storePhotoObjects(photoKey(state), state.photoObjects || []).catch(() => "none")
       : null;
@@ -225,7 +244,7 @@
     if (db) {
       try { await db.doc("tour/state").set(sharedState(state)); }
       catch (e) { return { saved: false, error: e, prev }; }
-      return { saved: !photoSave || (await photoSave) === "local", prev };
+      return { saved: (await photoSave) !== "none" && (await sweepSave) !== "none", prev };
     }
     if (state.layout) saveLocalLayout(state);
     return { saved: false, prev };

@@ -101,7 +101,7 @@
       const toggle = el("button", "w3-deco w3-arrange", "Arrange furniture"); toggle.type = "button"; toggle.setAttribute("aria-pressed", "false");
       root.querySelector(".w3-style").insertBefore(toggle, root.querySelector(".w3-style p"));
       const capture = el("button", "pill-btn w3-capture", "Add object");
-      capture.type = "button"; capture.title = "Scan a QR code or choose a photo";
+      capture.type = "button"; capture.title = "Scan a QR code or choose a photo or video";
       capture.hidden = location.protocol === "file:";
       root.querySelector(".w3-style").prepend(capture);
       function openCapture() {
@@ -117,7 +117,7 @@
       panel.setAttribute("role", "dialog"); panel.setAttribute("aria-label", "Arrange furniture");
       panel.innerHTML = `
         <div class="dc-head"><h2>Furniture</h2><button type="button" class="dc-done">Done</button></div>
-        <button type="button" class="ar-btn ar-photo">Add object from photo</button>
+        <button type="button" class="ar-btn ar-photo">Add object from photo or video</button>
         <section class="ar-sel" hidden>
           <div class="ar-title"><p class="ar-name"></p><p class="ar-where"></p></div>
           <div class="ar-row" role="group" aria-label="Turn">

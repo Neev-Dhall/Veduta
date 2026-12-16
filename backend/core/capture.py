@@ -3,6 +3,7 @@
 import io
 import secrets
 import time
+from typing import Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -13,6 +14,7 @@ from .images import normalize_photo
 
 TTL = 600
 MAX_BYTES = 12 * 1024 * 1024
+Mode = Literal["photo", "orbit", "room"]
 
 
 def prune(captures):
@@ -41,7 +43,7 @@ def capture_routes(shared=None):
         return record
 
     @routes.post("")
-    def create():
+    def create(mode: Mode = "photo"):
         if shared is None:
             prune(captures)
             if len(captures) >= 64:
@@ -49,12 +51,13 @@ def capture_routes(shared=None):
         expires = int(time.time()) + TTL
         ticket = f"{expires}.{secrets.token_urlsafe(24)}"
         reader = secrets.token_urlsafe(24)
-        captures[ticket] = {"expires": expires, "reader": reader}
-        return {"ticket": ticket, "reader": reader, "ttl": TTL}
+        captures[ticket] = {"expires": expires, "reader": reader, "mode": mode}
+        return {"ticket": ticket, "reader": reader, "ttl": TTL, "mode": mode}
 
     @routes.post("/photo")
-    def upload(ticket: str = Form(...), photo: UploadFile = File(...)):
-        lookup(ticket)
+    def upload(ticket: str = Form(...), photo: UploadFile = File(...), mode: Mode = Form("photo")):
+        if lookup(ticket).get("mode", "photo") != mode:
+            raise HTTPException(400, "This code is for a different capture. Scan the new code.")
         raw = photo.file.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise HTTPException(413, "Choose a photo smaller than 12 MB.")
@@ -62,8 +65,17 @@ def capture_routes(shared=None):
             with Image.open(io.BytesIO(raw)) as im:
                 if im.width * im.height > 50_000_000:
                     raise ValueError
-            image = normalize_photo(raw, 1280)
+                if mode != "photo":
+                    # The phone sends only a grid of JPEG frames, never the video or its audio.
+                    rows = 4 if mode == "room" else 2
+                    if (im.format != "JPEG" or im.getexif().get(274, 1) != 1
+                            or im.width % 4 or im.height % rows
+                            or not 64 <= im.width // 4 <= 960 or not 64 <= im.height // rows <= 960):
+                        raise ValueError
+            image = normalize_photo(raw, 1280 if mode == "photo" else 3840)
         except Exception:
+            if mode != "photo":
+                raise HTTPException(400, "Could not read the video frames. Choose a different clip.")
             raise HTTPException(400, "Choose a valid JPG, HEIC or PNG photo up to 50 megapixels.")
         # The read ticket stays valid while the upload is in progress.
         key = ticket + ".image"

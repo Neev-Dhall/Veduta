@@ -2,6 +2,7 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import jsQR from "jsqr";
 
 const base = process.env.QA_BASE || "http://localhost:5173";
@@ -40,20 +41,24 @@ try {
   await shot("initial");
   await walk.locator(".w3-capture").click();
   console.log("Pairing opened");
-  const qr = await pair.locator(".cap-qr").evaluate(async image => {
-    await image.decode();
-    const c = document.createElement("canvas");
-    c.width = c.height = 512;
-    const g = c.getContext("2d");
-    g.drawImage(image, 0, 0);
-    return Array.from(g.getImageData(0, 0, 512, 512).data);
-  });
-  const decoded = jsQR(new Uint8ClampedArray(qr), 512, 512);
-  assert(decoded?.data.startsWith(`${base}/capture#`));
-  await phone.goto(decoded.data);
   const camera = phone.locator('input[capture="environment"]');
-  await camera.waitFor({ state: "attached" });
-  assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  async function scan(mode) {
+    const qr = await pair.locator(".cap-qr").evaluate(async image => {
+      await image.decode();
+      const c = document.createElement("canvas");
+      c.width = c.height = 512;
+      const g = c.getContext("2d");
+      g.drawImage(image, 0, 0);
+      return Array.from(g.getImageData(0, 0, 512, 512).data);
+    });
+    const decoded = jsQR(new Uint8ClampedArray(qr), 512, 512);
+    assert(decoded?.data.startsWith(`${base}/capture${mode ? `?mode=${mode}` : ""}#`));
+    await phone.goto(decoded.data);
+    await camera.waitFor({ state: "attached" });
+    assert.equal(await camera.getAttribute("accept"), mode ? "video/*" : "image/*");
+    assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await scan();
   const buffer = Buffer.from(await phone.evaluate(() => {
     const c = document.createElement("canvas");
     c.width = 500; c.height = 600;
@@ -146,6 +151,66 @@ try {
   assert(!saved.items.some(f => f.type === "photoObject"));
   assert.deepEqual(errors, []);
   console.log(`${id}: QR transfer, cutout, drag, editing, persistence, direct upload and undo passed`);
+  if (process.argv.includes("--video")) {
+    const clip = (mode, seconds = 4) => {
+      const name = `${mode}-${seconds}.mp4`, file = output + name;
+      const input = mode === "orbit"
+        ? "color=white:s=288x512:r=16,drawbox=x=44:y=56:w=200:h=400:color=teal:t=fill,hue=H=2*PI*t/4"
+        : "testsrc2=s=288x512:r=16";
+      execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", input,
+        "-t", String(seconds), "-c:v", "libx264", "-pix_fmt", "yuv420p", file]);
+      return file;
+    };
+    const sendClip = async mode => {
+      await scan(mode);
+      await camera.setInputFiles(clip(mode));
+      const request = phone.waitForRequest(r => r.url().endsWith("/captures/photo"));
+      await phone.getByText("Send to tour").click();
+      const body = (await request).postDataBuffer();
+      assert(body.includes("image/jpeg") && !body.includes("video/mp4"));
+      await phone.getByText("Views sent").waitFor();
+    };
+    await walk.locator(".w3-capture").click();
+    await pair.getByText("360° video").click();
+    await sendClip("orbit");
+    await pair.getByAltText("View 8").click();
+    assert.equal(await pair.locator(".cap-frames img").count(), 8);
+    await pair.getByLabel("Object name").fill("Eight views");
+    await pair.getByText("Place in room").click();
+    await walk.getByText("Eight views").waitFor();
+    await shot("orbit");
+    await walk.locator(".ar-panel .dc-done").click();
+    await walk.locator(".w3-room-video").click();
+    await sendClip("room");
+    await pair.getByAltText("Stitched room panorama").waitFor();
+    await pair.getByText("Save room view").click();
+    await walk.locator(".rv-pano.is-in canvas").waitFor();
+    await shot("panorama");
+    await walk.locator(".mode-walk").click();
+    await desktop.reload({ waitUntil: "domcontentloaded" });
+    await waitForTour();
+    assert.equal((await objects())[0].name, "Eight views");
+    assert(await (await room()).evaluate(() => Tour.__w3.furniture.children.some(m =>
+      m.material.map?.image?.width === 2048 && m.material.map.image.height === 1024)));
+    await walk.locator(".w3-room-video").click();
+    await pair.getByText("View panorama").click();
+    await walk.locator(".rv-pano.is-in canvas").waitFor();
+    await walk.locator(".mode-walk").click();
+    await walk.locator(".w3-room-video").click();
+    await pair.getByText("Remove panorama").click();
+    await pair.getByText("Confirm removal").click();
+    await walk.getByText("Room video", { exact: true }).waitFor();
+    await walk.locator(".w3-capture").click();
+    await pair.getByText("360° video").click();
+    await pair.locator("input[type=file]").setInputFiles(clip("orbit", 1));
+    await pair.getByText(/3–45 second/).waitFor();
+    await pair.locator("input[type=file]").setInputFiles(clip("orbit"));
+    await pair.getByText("Use this view only").click();
+    await walk.locator(".ar-sel").waitFor();
+    assert.equal((await objects()).length, 2);
+    assert.deepEqual(errors, []);
+    console.log(`${id}: QR video, room and object reload, removal and single-view fallback passed`);
+  }
 } finally {
   await browser.close();
 }

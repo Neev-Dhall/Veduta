@@ -1245,7 +1245,7 @@
   let autoStarted = false, here = { pos: null, room: null };
   T.on("tour:position", (p) => (here.pos = p), { persistent: true });
   T.on("tour:room", ({ roomId }) => (here.room = roomId), { persistent: true });
-  const arranging = () => !!document.querySelector(".view-walk .is-arranging, .view-walk.is-arranging");
+  const arranging = () => !!document.querySelector(".view-walk .is-arranging, .view-walk.is-arranging, .object-dialog[open]");
   const arrangedByHand = () => Array.isArray(T.state && T.state.layout);
   const say = (text) => { lastNote = text; showNote(); };
   async function autoFurnish() {
@@ -1293,6 +1293,8 @@
       rooms++; pieces += out.count;
     }
     if (!rooms) { say("Couldn’t read the furniture in your photos, so the rooms show typical furniture."); return; }
+    while (arranging()) await new Promise((r) => setTimeout(r, 1000));
+    if (arrangedByHand()) { say(""); return; }
     const pos = here.pos;
     await T.applyState(state, here.room || P.startRoom);
     if (pos && T.walkTo) T.walkTo(pos.x, pos.y, (pos.heading * 180) / Math.PI);   // stay where you were standing

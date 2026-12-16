@@ -42,7 +42,7 @@ const isWet = (r: Room) =>
 const isOutdoor = (r: Room) => /terrace|balcony|patio|deck|garden(?! ?room)/i.test(r.name)
 
 /** A canvas texture drawn once and shared: oak planks for living rooms, stone tiles for wet rooms. */
-function canvasTexture(draw: (g: CanvasRenderingContext2D, n: number) => void, n = 512) {
+function canvasTexture(draw: (g: CanvasRenderingContext2D, n: number) => void, n = 1024) {
   const c = document.createElement('canvas')
   c.width = c.height = n
   draw(c.getContext('2d')!, n)
@@ -69,7 +69,7 @@ function floorTextures() {
         const w = n * (0.35 + rnd() * 0.5), l = 52 + rnd() * 10
         g.fillStyle = `hsl(${30 + rnd() * 6}, ${38 + rnd() * 10}%, ${l}%)`
         g.fillRect(x, r * h, w, h)
-        for (let k = 0; k < 14; k++) {
+        for (let k = 0; k < 36; k++) {
           g.strokeStyle = `rgba(90, 55, 25, ${0.04 + rnd() * 0.06})`
           g.lineWidth = 0.6 + rnd() * 1.2
           const y = r * h + rnd() * h
@@ -92,7 +92,7 @@ function floorTextures() {
       for (let j = 0; j < k; j++) {
         g.fillStyle = `hsl(${210 + rnd() * 20}, 8%, ${84 + rnd() * 6}%)`
         g.fillRect(i * s, j * s, s, s)
-        for (let v = 0; v < 40; v++) {
+        for (let v = 0; v < 140; v++) {
           g.fillStyle = `rgba(120, 125, 135, ${rnd() * 0.08})`
           g.fillRect(i * s + rnd() * s, j * s + rnd() * s, 2 + rnd() * 10, 1 + rnd() * 3)
         }
@@ -192,6 +192,7 @@ const SCAN_EDGE_TRIM = 0.15
 // plan: the plan the model was built on; offset: where its origin is in the world (x, z)
 function GltfModel({ url, plan, offset, selected, onSelect }: { url: string; plan: Plan; offset: [number, number]; selected: string | null; onSelect: (id: string) => void }) {
   const { scene } = useGLTF(url)
+  const [offsetX, offsetZ] = offset
   // The backend's .glb uses metres, y up, origin at the floor plan's top-left corner (x right, z down
   // the page), like the plan. Its nodes are named "floor__<roomId>", "wall__<roomId>__<n>" and "scan__<roomId>"
   // ("__" because three.js strips ':' from node names).
@@ -211,7 +212,7 @@ function GltfModel({ url, plan, offset, selected, onSelect }: { url: string; pla
       if (mesh.name.startsWith('scan__')) {
         // clipping planes work in world space: the model sits shifted so the plan is centred on the origin
         const room = plan.rooms.find((r) => r.id === mesh.name.slice(6))
-        const ox = offset[0] + SCAN_EDGE_TRIM, oz = offset[1] + SCAN_EDGE_TRIM, t2 = 2 * SCAN_EDGE_TRIM
+        const ox = offsetX + SCAN_EDGE_TRIM, oz = offsetZ + SCAN_EDGE_TRIM, t2 = 2 * SCAN_EDGE_TRIM
         const planes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), SCAN_CUT_H)]
         if (room)
           planes.push(
@@ -221,12 +222,13 @@ function GltfModel({ url, plan, offset, selected, onSelect }: { url: string; pla
             new THREE.Plane(new THREE.Vector3(0, 0, -1), room.y + room.depth - t2 + oz),
           )
         const own = mat.clone()
+        if (own.map) own.map.anisotropy = 8
         own.clippingPlanes = planes
         mesh.material = own
       }
     })
     return found
-  }, [scene, plan, offset[0], offset[1]])
+  }, [scene, plan, offsetX, offsetZ])
 
   useEffect(() => {
     for (const [id, mat] of Object.entries(floors)) {
@@ -296,6 +298,7 @@ export function ModelScene({ plan: rawPlan, modelUrl, selected, onSelect, handle
   // rooms joined at shared walls; the model file's scans are placed on the plan as it was when they were built
   // (rawPlan), so they're shifted by however far the joined plan's origin moved
   const { plan, shift } = useMemo(() => tidyPlanWithShift(rawPlan), [rawPlan])
+  const extent = Math.hypot(plan.width, plan.depth) / 2 + WALL_H
   return (
     <Canvas shadows="soft" camera={{ fov: 40, near: 0.1, far: 200 }} dpr={[1, 2]} onCreated={({ gl }) => { gl.localClippingEnabled = true }}>
       {/* Matches --stage in styles.css. The model itself keeps its natural colours in dark mode. */}
@@ -307,8 +310,8 @@ export function ModelScene({ plan: rawPlan, modelUrl, selected, onSelect, handle
         <Lightformer form="rect" intensity={0.8} color="#fff1df" position={[10, 3, -6]} rotation-y={-Math.PI / 2} scale={[10, 3, 1]} />
       </Environment>
       <hemisphereLight args={['#fff8ef', '#b9b3aa', 0.35]} />
-      <directionalLight position={[8, 14, 10]} intensity={1.6} color="#fff1dc" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.02} shadow-radius={6}>
-        <orthographicCamera attach="shadow-camera" args={[-12, 12, 12, -12, 0.5, 50]} />
+      <directionalLight position={[0.8 * extent, 1.4 * extent, extent]} intensity={1.6} color="#fff1dc" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.02} shadow-radius={6}>
+        <orthographicCamera attach="shadow-camera" args={[-extent, extent, extent, -extent, 0.5, 4 * extent]} />
       </directionalLight>
       {/* Centre the plan on the origin so orbiting feels natural */}
       <group ref={model} position={[-plan.width / 2, 0, -plan.depth / 2]}>

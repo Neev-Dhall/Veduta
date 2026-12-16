@@ -1,0 +1,124 @@
+// Run with Vite and backend/local.py up: node qa/capture.mjs [studio|demo|...]
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import jsQR from "jsqr";
+
+const base = process.env.QA_BASE || "http://localhost:5173";
+const id = process.argv[2] || "studio";
+const output = new URL(`./out/capture-${id}/`, import.meta.url).pathname;
+fs.mkdirSync(output, { recursive: true });
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME,
+  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+});
+try {
+  const desktop = await browser.newPage({ viewport: { width: 1280, height: 840 } });
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const errors = [];
+  for (const p of [desktop, phone]) {
+    p.on("pageerror", (e) => { console.error(e.message); errors.push(e.message); });
+    p.on("console", (m) => { if (/THREE.WebGLProgram: Shader Error/.test(m.text())) errors.push(m.text()); });
+    p.setDefaultTimeout(90000);
+  }
+  await desktop.goto(`${base}/${id === "demo" ? "demo" : `qa/harness.html?case=${id}&quality=high`}`, { waitUntil: "domcontentloaded" });
+  const walk = desktop.frameLocator("iframe");
+  const pair = walk.frameLocator(".object-dialog iframe");
+  const room = async () => (await desktop.locator("iframe").elementHandle()).contentFrame();
+  const objects = async () => (await room()).evaluate(() => Tour.P.furnishing.filter(f => f.type === "photoObject"));
+  const shot = name => desktop.screenshot({ path: `${output}${name}.png` });
+  await walk.locator(".w3-capture").waitFor();
+  await shot("initial");
+  await walk.locator(".w3-capture").click();
+  console.log("Pairing opened");
+  const qr = await pair.locator(".cap-qr").evaluate(async image => {
+    await image.decode();
+    const c = document.createElement("canvas");
+    c.width = c.height = 512;
+    const g = c.getContext("2d");
+    g.drawImage(image, 0, 0);
+    return Array.from(g.getImageData(0, 0, 512, 512).data);
+  });
+  const decoded = jsQR(new Uint8ClampedArray(qr), 512, 512);
+  assert(decoded?.data.startsWith(`${base}/capture#`));
+  await phone.goto(decoded.data);
+  const camera = phone.locator('input[capture="environment"]');
+  await camera.waitFor({ state: "attached" });
+  assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const buffer = Buffer.from(await phone.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 500; c.height = 600;
+    const g = c.getContext("2d");
+    g.fillStyle = "white"; g.fillRect(0, 0, 500, 600);
+    const glaze = g.createLinearGradient(68, 0, 432, 0);
+    glaze.addColorStop(0, "#093c48"); glaze.addColorStop(.36, "#2cb5ac"); glaze.addColorStop(1, "#003d40");
+    g.fillStyle = glaze;
+    g.fill(new Path2D("M170 50H330V180C330 270 475 280 390 550H110C25 280 170 270 170 180Z"));
+    g.fillStyle = "#e6bf6c"; g.fillRect(169, 52, 162, 12);
+    return c.toDataURL().split(",")[1];
+  }), "base64");
+  const file = { name: "vase.png", mimeType: "image/png", buffer };
+  await camera.setInputFiles(file);
+  await phone.getByText("Send to tour").waitFor();
+  await phone.screenshot({ path: `${output}phone.png` });
+  await phone.getByText("Send to tour").click();
+  await phone.getByText("Photo sent").waitFor();
+  const canvas = pair.locator("canvas");
+  await canvas.waitFor();
+  assert.equal(await canvas.evaluate(c => c.getContext("2d").getImageData(0, 0, 1, 1).data[3]), 0);
+  await canvas.click();
+  const alpha = () => canvas.evaluate(c => c.getContext("2d").getImageData(250, 300, 1, 1).data[3]);
+  assert.equal(await alpha(), 0);
+  await pair.getByText("Restore").click();
+  await canvas.click();
+  assert.equal(await alpha(), 255);
+  await pair.getByLabel("Object name").fill("Teal vase");
+  await shot("editor");
+  await pair.getByText("Place in room").click();
+  await walk.getByText("Teal vase").waitFor();
+  const [before] = await objects();
+  await desktop.waitForTimeout(2500);
+  await shot("arrange");
+  const point = await (await room()).evaluate(() => {
+    const { camera, furniture, THREE } = Tour.__w3;
+    const mesh = furniture.children.find(n => n.userData.item?.type === "photoObject").children[0];
+    const p = mesh.getWorldPosition(new THREE.Vector3()).project(camera);
+    return [(p.x + 1) / 2, (1 - p.y) / 2];
+  });
+  const rect = await walk.locator(".w3-canvas").boundingBox();
+  const x = rect.x + rect.width * point[0], y = rect.y + rect.height * point[1];
+  await desktop.mouse.move(x, y);
+  await desktop.mouse.down();
+  await desktop.mouse.move(x + 16, y + 18, { steps: 3 });
+  await desktop.mouse.up();
+  const [moved] = await objects();
+  assert(moved.x !== before.x || moved.y !== before.y, "Photo object did not move");
+  await walk.locator('[data-turn="15"]').click();
+  const sliders = walk.locator(".ar-slider input");
+  await sliders.first().press("ArrowRight");
+  await sliders.nth(2).press("ArrowRight");
+  await walk.locator(".ar-dup").click();
+  assert.equal((await objects()).length, 2);
+  await walk.locator(".ar-del").click();
+  await walk.locator(".ar-panel .dc-done").click();
+  const [after] = await objects();
+  assert.equal(after.rot, (before.rot + 15) % 360);
+  assert(after.h > before.h && after.elev > 0);
+  await desktop.waitForTimeout(2500);
+  await shot("placed");
+  await desktop.reload({ waitUntil: "domcontentloaded" });
+  await walk.locator(".w3-capture").waitFor();
+  assert.deepEqual(await objects(), [after]);
+  await walk.locator(".w3-capture").click();
+  await pair.locator("input[type=file]").setInputFiles(file);
+  await pair.getByText("Place in room").click();
+  await walk.locator(".ar-sel").waitFor();
+  assert.equal((await objects()).length, 2);
+  assert.deepEqual(errors, []);
+  await walk.locator(".ar-del").click();
+  await walk.locator(".ar-undo").click();
+  assert.equal((await objects()).length, 2);
+  console.log(`${id}: QR transfer, cutout, drag, editing, persistence, direct upload and undo passed`);
+} finally {
+  await browser.close();
+}

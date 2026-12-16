@@ -58,6 +58,7 @@
 
   // adjustable sizes per type: [key, label, min, max, step, default, shown as]
   const SIZES = {
+    photoObject: [["h", "Height", 0.05, 2.5, 0.01, 1], ["depth", "Depth", 0.01, 1.5, 0.01, 0.4], ["elev", "Lift", 0, 2.5, 0.01, 0]],
     sofa: [["len", "Length", 1.6, 3.6, 0.1, 2.4]],
     ottoman: [["w", "Width", 0.5, 1.6, 0.05, 1], ["d", "Depth", 0.4, 1.2, 0.05, 0.8]],
     sideboard: [["len", "Length", 1, 3, 0.1, 2.2]],
@@ -90,7 +91,7 @@
 
   T.Arrange = {
     attach(o) {
-      const { root, THREE, scene, camera, renderer, canvas, wallMesh, F, P, s, cs, GW, GH, aniso, alive, cellAt, inPoly, unstick } = o;
+      const { root, THREE, scene, camera, renderer, canvas, wallMesh, F, P, s, cs, GW, GH, aniso, alive, cellAt, unstick } = o;
       const furnBtn = root.querySelector(".w3-furn");
       const shadows = () => (renderer.shadowMap.needsUpdate = true);
       const roomOf = (x, y) => T.roomAtPoint(P, x, y);
@@ -99,11 +100,24 @@
       // ---- interface ----
       const toggle = el("button", "w3-deco w3-arrange", "Arrange furniture"); toggle.type = "button"; toggle.setAttribute("aria-pressed", "false");
       root.querySelector(".w3-style").insertBefore(toggle, root.querySelector(".w3-style p"));
+      const capture = el("button", "pill-btn w3-capture", "Add object");
+      capture.type = "button"; capture.title = "Scan a QR code or choose a photo";
+      capture.hidden = location.protocol === "file:";
+      root.querySelector(".w3-style").prepend(capture);
+      function openCapture() {
+        T.captureObject(root, (opts) => {
+          setOn(true);
+          addPiece("photoObject", opts);
+          panel.scrollTop = 0;
+        });
+      }
+      capture.addEventListener("click", openCapture);
       const tip = el("p", "dc-tip", "Drag a piece to move it. Drag empty space to look around."); tip.hidden = true; root.appendChild(tip);
       const panel = el("div", "dc-panel ar-panel"); panel.hidden = true;
       panel.setAttribute("role", "dialog"); panel.setAttribute("aria-label", "Arrange furniture");
       panel.innerHTML = `
         <div class="dc-head"><h2>Furniture</h2><button type="button" class="dc-done">Done</button></div>
+        <button type="button" class="ar-btn ar-photo">Add object from photo</button>
         <section class="ar-sel" hidden>
           <div class="ar-title"><p class="ar-name"></p><p class="ar-where"></p></div>
           <div class="ar-row" role="group" aria-label="Turn">
@@ -132,6 +146,8 @@
       root.appendChild(panel);
       const $ = (q) => panel.querySelector(q);
       const note = $(".dc-note");
+      $(".ar-photo").addEventListener("click", openCapture);
+      $(".ar-photo").hidden = capture.hidden;
 
       CATALOGUE.forEach(([cat, items]) => {
         $(".ar-cats").appendChild(el("h3", "", cat));
@@ -189,7 +205,7 @@
         $(".ar-sel").hidden = !sel; $(".ar-add").hidden = !!sel;
         if (!sel) return;
         const it = sel.userData.item, room = T.roomById(P, it.room);
-        $(".ar-name").textContent = NAME[it.type] || it.type.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+        $(".ar-name").textContent = it.name || NAME[it.type] || it.type.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
         $(".ar-where").textContent = room ? room.name : "";
         const sizes = $(".ar-sizes"); sizes.replaceChildren();
         (SIZES[it.type] || []).forEach((sp) => {
@@ -197,7 +213,15 @@
           const row = el("label", "ar-slider"), input = el("input"), out = el("output");
           input.type = "range"; input.min = min; input.max = max; input.step = step;
           input.value = it[key] != null ? it[key] : def; out.textContent = fmt(sp, +input.value);
-          input.addEventListener("input", () => { it[key] = +input.value; out.textContent = fmt(sp, +input.value); rebuildSelected(); });
+          input.addEventListener("input", () => {
+            it[key] = +input.value; out.textContent = fmt(sp, +input.value);
+            if (it.type === "photoObject") {
+              T.sizePhoto(sel.children[0], it);
+              sel.position.y = it.elev || 0;
+              sel.userData.solid = !it.elev;
+              outline(); shadows();
+            } else rebuildSelected();
+          });
           input.addEventListener("change", () => { reblock(); commit(); });
           row.append(el("span", "", label), input, out); sizes.appendChild(row);
         });
@@ -218,7 +242,12 @@
         if (!sel) return;
         const it = sel.userData.item;
         it.rot = (((Math.round((it.rot || 0) + deg) % 360) + 360) % 360);
-        rebuildSelected(); reblock(); commit();
+        if (it.type === "photoObject") {
+          sel.children[0].rotation.y = it.rot * Math.PI / 180;
+          T.sizePhoto(sel.children[0], it);
+          outline(); shadows();
+        } else rebuildSelected();
+        reblock(); commit();
       }
       function removeSelected() {
         if (!sel || !live) return;
@@ -226,6 +255,10 @@
         P.furnishing.splice(P.furnishing.indexOf(it), 1);
         live.nodes.splice(live.nodes.indexOf(sel), 1);
         live.group.remove(sel);
+        if (it.type === "photoObject") {
+          dispose(sel.children[0]);
+          sel.children[1]?.geometry.dispose();
+        }
         select(null); reblock(); shadows(); commit();
       }
       function place(it) {
@@ -236,9 +269,16 @@
       }
       function addPiece(type, opts) {
         const v = o.view();
+        const here = o.roomAt();
+        const reachable = (x, z) => {
+          if (!walkable(x, z) || (here && roomOf(x / s, z / s) !== here)) return false;
+          const n = Math.ceil(Math.hypot(x - v.x, z - v.z) / (cs * 0.5));
+          for (let i = 1; i < n; i++) if (!walkable(v.x + (x - v.x) * i / n, v.z + (z - v.z) * i / n)) return false;
+          return true;
+        };
         // a clear spot in view ahead: far enough to be seen from eye height, off other pieces, inside the flat
         const clear = (x, z) => {
-          if (!walkable(x, z)) return false;
+          if (!reachable(x, z)) return false;
           for (let a = 0; a < 8; a++) if (!walkable(x + Math.cos((a * Math.PI) / 4) * 0.45, z + Math.sin((a * Math.PI) / 4) * 0.45)) return false;
           const c = Math.floor(x / cs) + Math.floor(z / cs) * GW;
           return !(F.blocked && F.blocked[c]);
@@ -249,11 +289,13 @@
           const tx = v.x + fx * d + rx * l, tz = v.z + fz * d + rz * l;
           if (clear(tx, tz)) { x = tx; z = tz; break search; }
         }
-        if (x === null) for (const d of [2.2, 1.6, 1, 0.6]) { const tx = v.x + fx * d, tz = v.z + fz * d; if (walkable(tx, tz)) { x = tx; z = tz; break; } }
+        if (x === null) for (const d of [2.2, 1.6, 1, 0.6]) { const tx = v.x + fx * d, tz = v.z + fz * d; if (reachable(tx, tz)) { x = tx; z = tz; break; } }
         if (x === null) { x = v.x; z = v.z; }
         const room = roomOf(x / s, z / s) || o.roomAt();
-        const rot = (((Math.round((v.yaw * 180) / Math.PI / 15) * 15) % 360) + 360) % 360;   // facing you
+        const angle = type === "photoObject" ? Math.atan2(v.x - x, v.z - z) : v.yaw;
+        const rot = (Math.round(angle * 180 / Math.PI / 15) * 15 % 360 + 360) % 360;
         place(Object.assign({ room: room ? room.id : (P.rooms[0] || {}).id, type, x: +(x / s).toFixed(1), y: +(z / s).toFixed(1), rot }, clone(opts)));
+        if (type === "photoObject") o.lookAt(x, opts.h / 2, z);
         tip.hidden = true;
       }
       function duplicate() {
@@ -276,12 +318,17 @@
         base = now;
         $(".ar-undo").disabled = !undo.length;
         clearTimeout(saveTimer); note.textContent = "";
-        saveTimer = setTimeout(save, 700);
+        saveTimer = setTimeout(save, 250);
       }
       async function save() {
+        saveTimer = null;
+        if (!alive()) return;
         const r = T.saveLayout ? await T.saveLayout(pieces()) : "none";
         note.textContent = r === "saved" ? "Saved with the tour" : r === "local" ? "Saved on this device" : "Shown here only; couldn’t be saved";
       }
+      window.addEventListener("pagehide", () => {
+        if (saveTimer) { clearTimeout(saveTimer); save(); }
+      });
       function restore(items) {
         const art = P.furnishing.filter((f) => f.type === "art");
         P.furnishing.length = 0;
@@ -314,6 +361,12 @@
         aim(e);
         for (const h of ray.intersectObjects(live.nodes.concat(wallMesh), true)) {
           if (h.object === wallMesh) return null;    // behind a wall
+          if (h.object.renderOrder === 1 && h.object.material.transparent) continue;
+          const mask = h.object.geometry.userData.mask;
+          if (mask) {
+            const x = Math.round(h.uv.x * (mask.w - 1)), y = Math.round((1 - h.uv.y) * (mask.h - 1));
+            if (mask.rgba[4 * (y * mask.w + x) + 3] < 115) continue;
+          }
           let n = h.object; while (n && !(n.userData && n.userData.item)) n = n.parent;
           if (n && n.userData.item.type !== "art") return n;
         }
@@ -405,6 +458,7 @@
           base = snap();
           tip.hidden = false; clearTimeout(tipTimer); tipTimer = setTimeout(() => (tip.hidden = true), 9000);
         } else {
+          if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; save(); }
           drag = null; lookDrag = false; select(null); tip.hidden = true;
           goMerged();
         }
@@ -424,4 +478,3 @@
     },
   };
 })();
-

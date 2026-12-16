@@ -60,11 +60,23 @@
     return BASE.id + ":" + (m && m.grid ? m.grid.w + "x" + m.grid.h : "");
   };
   T.state = saved || { plan: null, rooms: {} };
+  const photoKey = (state) => layoutFp(state) + ":" + JSON.stringify((state.plan || BASE).rooms.map(r => [r.id, r.outline]));
+  const isPhoto = (item) => item.type === "photoObject";
+  const sharedState = (state) => state.layout ? { ...state, layout: state.layout.filter(f => !isPhoto(f)) } : state;
   if (!Array.isArray(T.state.layout)) {
     try {
       const loc = JSON.parse(localStorage.getItem("tour-layout") || "null");
       if (loc && loc.fp === layoutFp(T.state) && Array.isArray(loc.items)) T.state = Object.assign({}, T.state, { layout: loc.items });
     } catch (e) {}
+  }
+  if (T.loadPhotoObjects) {
+    try {
+      const photos = await T.loadPhotoObjects(photoKey(T.state));
+      if (photos?.length) {
+        const layout = T.state.layout || T.compose(T.state).furnishing.filter(f => f.type !== "art");
+        T.state = { ...T.state, layout: layout.concat(photos) };
+      }
+    } catch { /* private browsing may disable IndexedDB */ }
   }
   let P = T.compose(T.state);
 
@@ -139,15 +151,26 @@
   // wall colours and wallpaper: saved with the tour where this viewer may write, else on this device
   T.saveWalls = async function (walls, fp) {
     T.state = Object.assign({}, T.state, { walls });
-    if (db) { try { await db.doc("tour/state").set(T.state); return "saved"; } catch (e) { /* not allowed to write: keep it locally */ } }
+    if (db) { try { await db.doc("tour/state").set(sharedState(T.state)); return "saved"; } catch { /* keep it locally */ } }
     try { localStorage.setItem("tour-walls", JSON.stringify({ fp, walls })); return "local"; } catch (e) { return "none"; }
   };
 
   // furniture layout: saved with the tour where this viewer may write, else on this device
   T.saveLayout = async function (items) {
+    const hadPhotos = T.state.layout?.some(isPhoto);
     T.state = Object.assign({}, T.state, { layout: clone(items) });
-    if (db) { try { await db.doc("tour/state").set(T.state); return "saved"; } catch (e) { /* not allowed to write: keep it locally */ } }
-    try { localStorage.setItem("tour-layout", JSON.stringify({ fp: layoutFp(T.state), items })); return "local"; } catch (e) { return "none"; }
+    const state = sharedState(T.state), photos = T.state.layout.filter(isPhoto);
+    const local = photos.length || hadPhotos
+      ? T.storePhotoObjects(photoKey(T.state), photos).catch(() => "none")
+      : null;
+    if (db) {
+      try { await db.doc("tour/state").set(state); return local || "saved"; }
+      catch { /* keep it locally */ }
+    }
+    try {
+      localStorage.setItem("tour-layout", JSON.stringify({ fp: layoutFp(state), items: state.layout }));
+      return local || "local";
+    } catch { return "none"; }
   };
   T.originalFurnishing = () => T.compose(Object.assign({}, T.state, { layout: null })).furnishing.filter((f) => f.type !== "art");
 
@@ -163,7 +186,7 @@
         let items = state.layout;
         for (const id in now) {
           const a = now[id] && now[id].furnishing, b = was[id] && was[id].furnishing;
-          if (Array.isArray(a) && JSON.stringify(a) !== JSON.stringify(b || null)) items = items.filter((f) => f.room !== id).concat(clone(a).filter((f) => f.type !== "art"));
+          if (Array.isArray(a) && JSON.stringify(a) !== JSON.stringify(b || null)) items = items.filter((f) => f.room !== id || f.type === "photoObject").concat(clone(a).filter((f) => f.type !== "art"));
         }
         state.layout = items;
       }
@@ -175,10 +198,11 @@
     setMode(mode || insideMode, true);
     T.emit("tour:room", { roomId: lastRoom });
     if (db) {
-      try { await db.doc("tour/state").set(state); }
+      try { await db.doc("tour/state").set(sharedState(state)); }
       catch (e) { return { saved: false, error: e, prev }; }
       return { saved: true, prev };
     }
+    if (state.layout) await T.saveLayout(state.layout);
     return { saved: false, prev };
   };
 

@@ -82,7 +82,6 @@
 
       // ---- Scene ----
       const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.outputEncoding = THREE.sRGBEncoding;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.0;
@@ -161,7 +160,8 @@
       })();
 
       (function floor() {
-        const K = 4, cw = GW * K, ch = GH * K;
+        const K = Math.max(1, Math.min(FX?.tier === "high" ? 7 : 4, Math.floor(3072 / Math.max(GW, GH))));
+        const cw = GW * K, ch = GH * K;
         const c = document.createElement("canvas");
         c.width = cw; c.height = ch;
         const ctx = c.getContext("2d");
@@ -184,7 +184,9 @@
               const along = (bx + bz) % 2 === 0;
               const u = along ? wx : wz, v = along ? wz : wx;
               const pi = Math.floor(v / 0.1), seg = Math.floor((u + hash(pi, 3) * 0.6) / 0.6);
-              k = 0.86 + 0.2 * hash(pi, seg);
+              const phase = hash(pi, seg) * 17;
+              const grain = Math.sin(v * 310 + phase + Math.sin(u * 9 + phase) * 1.5);
+              k = 0.86 + 0.2 * hash(pi, seg) + 0.028 * grain + 0.03 * (hash(x, y) - 0.5);
               rough = 0.32 + 0.22 * hash(seg, pi) + 0.06 * Math.sin(u * 47 + hash(pi, seg) * 9);
               if ((v / 0.1) % 1 < 0.06 || ((u + hash(pi, 3) * 0.6) / 0.6) % 1 < 0.012) { k *= 0.8; bump = 0.55; rough = 0.8; }
               [r, g, b] = cls === 2 ? [172, 122, 78] : [98, 70, 48];
@@ -602,8 +604,37 @@
       ground.rotation.x = -Math.PI / 2;
       ground.position.set(W / 2, GY, D / 2);
       scene.add(ground);
-      // Green Park: tree canopies to the south and west
-      const nTrees = low ? 260 : 420, canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), nTrees);
+      // A shared crown with gaps between twigs and dappled light across leaf clusters.
+      const foliage = (() => {
+        const c = document.createElement("canvas"); c.width = c.height = 512;
+        const g = c.getContext("2d");
+        for (let i = 0; i < 240; i++) {
+          const a = hash(i, 31) * Math.PI * 2, d = 190 * Math.sqrt(hash(i, 32));
+          const x = 256 + d * Math.cos(a), y = 256 + d * Math.sin(a);
+          g.strokeStyle = "#534834"; g.lineWidth = 1 + hash(i, 33) * 3;
+          g.beginPath(); g.moveTo(256, 400); g.quadraticCurveTo(x, y + 70, x, y); g.stroke();
+        }
+        for (let i = 0; i < 240; i++) {
+          const a = hash(i, 31) * Math.PI * 2, d = 190 * Math.sqrt(hash(i, 32));
+          const x = 256 + d * Math.cos(a), y = 256 + d * Math.sin(a);
+          const r = 25 + hash(i, 34) * 30;
+          const light = 186 - y * 0.22 + hash(i, 35) * 46;
+          for (let j = 0; j < 150; j++) {
+            const t = hash(i, j + 40) * Math.PI * 2, b = Math.sqrt(hash(i, j + 210));
+            const dy = Math.sin(t) * b, l = light - dy * 48 + hash(i, j + 400) * 40;
+            g.fillStyle = `rgb(${l},${l},${l * 0.88})`;
+            g.beginPath();
+            g.ellipse(x + Math.cos(t) * b * r, y + dy * r, 3 + hash(i, j) * 5, 3, t, 0, Math.PI * 2);
+            g.fill();
+          }
+        }
+        const map = new THREE.CanvasTexture(c); map.encoding = THREE.sRGBEncoding;
+        return new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, alphaTest: 0.42 });
+      })();
+      const nTrees = low ? 260 : 420;
+      const canopy = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2), foliage, nTrees * 3);
+      const crownScale = new THREE.Vector3(), tilt = new THREE.Matrix4();
+      let crowns = 0;
       const tc = new THREE.Color();
       const trunks = low ? new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.26, 1, 7), new THREE.MeshStandardMaterial({ color: lin("#5b4a3b"), roughness: 1 }), nTrees) : null;
       for (let i = 0; i < nTrees; i++) {
@@ -613,20 +644,35 @@
           x = W / 2 + Math.cos(a) * dist; z = D / 2 + Math.sin(a) * dist; r = 2.2 + hash(i, 13) * 2.8;
         } else if (x > W / 2 - 15 && z < D / 2 + 40) continue;
         const ty = low ? r * 0.9 + 1.2 : r * 1.3;
-        m4.makeScale(r, r * (0.8 + hash(i, 14) * 0.4), r); m4.setPosition(x, GY + ty, z); canopy.setMatrixAt(i, m4);
+        crownScale.set(r, r * (0.8 + hash(i, 14) * 0.4), 1);
+        tc.setHSL(0.20 + hash(i, 15) * 0.1, 0.25 + hash(i, 17) * 0.25, 0.42 + hash(i, 16) * 0.24).convertSRGBToLinear();
+        for (let j = 0; j < 3; j++) {
+          m4.makeRotationY((j + hash(i, 18)) * Math.PI / 3);
+          m4.multiply(tilt.makeRotationX(j === 2 ? -0.9 : 0.24));
+          m4.scale(crownScale); m4.setPosition(x, GY + ty + j * r * 0.08, z);
+          canopy.setMatrixAt(crowns, m4); canopy.setColorAt(crowns++, tc);
+        }
         if (trunks) { m4.makeScale(1, ty, 1); m4.setPosition(x, GY + ty / 2, z); trunks.setMatrixAt(i, m4); }
-        tc.setHSL(0.24 + hash(i, 15) * 0.06, 0.38, 0.26 + hash(i, 16) * 0.1).convertSRGBToLinear(); canopy.setColorAt(i, tc);
       }
+      canopy.count = crowns;
       scene.add(canopy);
       if (trunks) scene.add(trunks);
       // skyline: stone, brick and glass blocks with window grids, further out
       const facade = (() => {
-        const c = document.createElement("canvas"); c.width = 256; c.height = 512; const g = c.getContext("2d");
-        g.fillStyle = "#e4dccd"; g.fillRect(0, 0, 256, 512);
-        for (let y = 8; y < 512; y += 24) for (let x = 8; x < 256; x += 22) {
-          const lit = hash(x, y) > 0.86;
-          g.fillStyle = lit ? "#e9d3a0" : (hash(y, x) > 0.5 ? "#55606a" : "#6b7680");
-          g.fillRect(x, y, 12, 15);
+        const c = document.createElement("canvas"); c.width = c.height = 512; const g = c.getContext("2d");
+        g.fillStyle = "#e4dccd"; g.fillRect(0, 0, 512, 512);
+        const cols = low ? 6 : 12, rows = low ? 3 : 10, w = 512 / cols, h = 488 / rows;
+        for (let j = 0; j < rows; j++) {
+          const y = j * h + 24;
+          g.fillStyle = "#988d82"; g.fillRect(0, y, 512, 4);
+          for (let i = 0; i < cols; i++) {
+            const x = (i + 0.2) * w;
+            g.fillStyle = "#494942"; g.fillRect(x, y + h * 0.17, w * 0.6, h * 0.65);
+            g.fillStyle = hash(i, j) > 0.84 ? "#cfbd97" : hash(j, i) > 0.5 ? "#55606a" : "#84909b";
+            g.fillRect(x + 2, y + h * 0.21, w * 0.6 - 4, h * 0.6);
+            g.fillStyle = "#fff5df"; g.fillRect(x - 3, y + h * 0.82, w * 0.6 + 6, 3);
+            g.fillRect(x + w * 0.3, y + h * 0.17, 2, h * 0.65);
+          }
         }
         const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
       })();
@@ -846,8 +892,12 @@
 
       // ---- Loop ----
       const visible = () => !root.closest("[hidden]");
+      let reducedResolution = false;
       function resize() {
         const w = Math.max(1, root.clientWidth), h = Math.max(1, root.clientHeight);
+        const cap = FX?.tier === "high" ? 2 : 1.5;
+        const ratio = reducedResolution ? 1 : Math.min(window.devicePixelRatio || 1, cap, Math.max(1, Math.sqrt(4000000 / (w * h))));
+        if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
         renderer.setSize(w, h, false);
         if (FX) FX.setSize(w, h);
         camera.aspect = w / h;
@@ -860,7 +910,7 @@
         requestAnimationFrame(frame);
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first rAF time can be before `last`
         last = now;
-        if (!visible()) return;
+        if (!visible() || root.querySelector(".object-dialog[open]")) return;
         if (glide) {
           if (keys.size || drag || joyVec.x || joyVec.y) glide = null;
           else {
@@ -920,7 +970,7 @@
           if (beams) beams.uni.uK.value = Math.pow(cloud, 3);
         }
         if (beams && beams.dustMat) beams.dustMat.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan((camera.fov * Math.PI) / 360));
-        if (FX) { FX.render(t); FX.update(dt, resize); } else renderer.render(scene, camera);
+        if (FX) { FX.render(t); FX.update(dt, () => { reducedResolution = true; resize(); }); } else renderer.render(scene, camera);
         if (probeDue && now >= probeDue && FX) { probeDue = 0; FX.probe(camera.position, probes++ ? 1 : 2); }
 
         if (now - lastTrack > 150) {
@@ -955,6 +1005,11 @@
       if (T.Arrange && F.group) gate = T.Arrange.attach({
         root, THREE, scene, camera, renderer, canvas, wallMesh, F, P, s, cs, GW, GH, aniso: anis, alive, visible: () => visible(),
         cellAt, inPoly, unstick, roomAt: () => roomAt(), view: () => ({ x: pos.x, z: pos.z, yaw }),
+        lookAt(x, y, z) {
+          glide = target = null;
+          yaw = Math.atan2(pos.x - x, pos.z - z);
+          pitch = Math.max(-1.1, Math.min(1.1, Math.atan2(y - 1.6, Math.hypot(pos.x - x, pos.z - z))));
+        },
       }) || gate;
       if (T.Designer && F.group) T.Designer.attach({ root, renderer, scene, camera, canvas, P, alive, THREE, furniture: () => F.group, roomAt: () => roomAt() });
       T.walkTo = (x, y, deg = 0, pitchDeg = -4, smooth = false) => {

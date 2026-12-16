@@ -47,6 +47,29 @@ VITE_API_URL=http://localhost:8000
 
 `start.bat` (Windows) and `start.command` (Mac) still work as a double-click shortcut: they install the libraries if needed and run `npm run dev` against the backend in `.env`. They only start a temporary Modal backend (`modal serve`) if you remove `VITE_API_URL` from `.env` and `.env.local`.
 
+## Add an object from a phone
+
+In **3D walk → Add object**, scan the code, take or choose one picture and tap **Send to tour**.
+Use a plain contrasting backdrop and photograph the object straight on. Adjust background removal
+before brushing (the slider rebuilds the mask), then place it. Drag to move, or adjust height,
+depth, rotation and lift. The back mirrors the front: this is a textured relief, not a full scan.
+The photo and its placement stay in IndexedDB in the receiving browser for that project and plan.
+They aren't part of the downloaded GLB. **Choose a photo on this device** works without the capture API.
+
+- **Local:** run `python backend/local.py` alongside `npm run dev -- --host` on a trusted network.
+  Open Vite's **Network** URL on the computer, not localhost. Both devices need access to it.
+  Vite proxies `/captures` to `http://127.0.0.1:8000` unless `VITE_CAPTURE_API` is set.
+- **Production:** deploy the updated Modal backend and build the frontend with its existing
+  `VITE_API_URL` (or `VITE_CAPTURE_API` to use a different capture server). Serve `/capture` via the
+  site's SPA fallback. Use HTTPS. No image-generation key is needed.
+- **Transfer:** a code allows one upload for ten minutes. Only the receiving browser has the separate
+  read token. The server accepts images up to 12 MiB and 50 MP, applies EXIF rotation and strips
+  metadata. The receiver closes the transfer after download. Expired transfers are inaccessible;
+  Modal additionally sweeps abandoned transfers every ten minutes.
+- **Regression test:** with both local servers running, `node qa/capture.mjs studio` or
+  `node qa/capture.mjs demo` decodes the QR, submits a fixture in a separate mobile browser
+  context and checks editing, persistence and the same-device fallback.
+
 ## Screens
 
 | Route | File | What it does |
@@ -56,6 +79,7 @@ VITE_API_URL=http://localhost:8000
 | `/build` | `src/screens/Build.tsx` | Polls `getBuildStatus` once a second and shows the steps |
 | `/view` | `src/screens/Viewer.tsx` | 3D / floor plan views, room list, room photos, Show 3D scan, Download .glb, **Walk through** |
 | `/demo` | `src/screens/Demo.tsx` | The sample flat's walk-through, full screen in the site (linked from the header and Upload) |
+| `/capture` | `src/screens/Capture.tsx` | Phone upload or, embedded with `?pair`, QR pairing and cutout editor |
 | `/about` | `src/screens/About.tsx` | What Veduta is, how it works, the team and credits |
 | `/tour/index.html` | `public/tour/` | The walk-through. With `?embed=1` it's opened by `src/viewer/TourDialog.tsx` for the current project; on its own it shows the sample flat |
 

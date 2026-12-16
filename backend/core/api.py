@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from .capture import capture_routes
 from .images import normalize_photo, prepare_floor_plan, thumbnail
 from .matching import VisionProviderError
 from .storage import Store
@@ -63,10 +64,12 @@ def create_app(
     furnish_fn: FurnishFn | None = None,
     depth_fn: DepthFn | None = None,
     reimagine_fn: ReimagineFn | None = None,
+    captures=None,
 ) -> FastAPI:
     app = FastAPI(title="Photos + floor plan → 3D")
     # The frontend is served from another origin (localhost, Netlify), so allow cross-origin calls.
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.include_router(capture_routes(captures))
 
     @app.get("/health")
     def health() -> dict:

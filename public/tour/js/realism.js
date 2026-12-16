@@ -87,7 +87,7 @@
 
   const GRADE_FS = `
     uniform sampler2D tDiffuse; uniform float exposure; uniform float time; uniform vec2 resolution;
-    uniform float vignette; uniform float grain; uniform float aberration; uniform float saturation;
+    uniform float vignette; uniform float grain; uniform float sharpness; uniform float saturation;
     varying vec2 vUv;
     vec3 RRTAndODTFit(vec3 v) { vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
     vec3 aces(vec3 color) {
@@ -101,13 +101,15 @@
     float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
     void main() {
       vec2 dir = vUv - 0.5;
-      float r2 = dot(dir, dir);
-      vec3 col;
-      // a touch of lateral chromatic aberration towards the corners, as in a real lens
-      col.r = texture2D(tDiffuse, vUv - dir * aberration * r2).r;
-      col.g = texture2D(tDiffuse, vUv).g;
-      col.b = texture2D(tDiffuse, vUv + dir * aberration * r2).b;
-      col = aces(col);
+      // Restore fine contrast before AA, limiting the overshoot at bright openings.
+      vec2 px = 1.0 / resolution;
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      vec3 avg = (texture2D(tDiffuse, vUv + vec2(px.x, 0.)).rgb
+                + texture2D(tDiffuse, vUv - vec2(px.x, 0.)).rgb
+                + texture2D(tDiffuse, vUv + vec2(0., px.y)).rgb
+                + texture2D(tDiffuse, vUv - vec2(0., px.y)).rgb) * 0.25;
+      vec3 limit = col * 0.12;
+      col = aces(col + clamp((col - avg) * sharpness, -limit, limit));
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, saturation);
       // split toning: slightly warm highlights, slightly cool shadows
@@ -116,7 +118,7 @@
       // gentle S-curve
       col = mix(col, col * col * (3.0 - 2.0 * col), 0.18);
       float asp = resolution.x / resolution.y;
-      float v = smoothstep(0.95, 0.2, length(dir * vec2(asp, 1.0)) * 0.9);
+      float v = 1.0 - smoothstep(0.2, 0.95, length(dir * vec2(asp, 1.0)) * 0.9);
       col *= mix(1.0, v, vignette);
       float g = hash(vUv * resolution + fract(time * 7.13) * 491.0) - 0.5;
       col += g * grain * (1.0 - 0.6 * l);
@@ -245,7 +247,7 @@
       const gradeMat = new THREE.ShaderMaterial({
         uniforms: {
           tDiffuse: { value: hdrRT.texture }, exposure: { value: exposure }, time: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) },
-          vignette: { value: 0.22 }, grain: { value: 0.022 }, aberration: { value: 0.006 }, saturation: { value: 1.04 },
+          vignette: { value: 0.16 }, grain: { value: 0.009 }, sharpness: { value: 0.48 }, saturation: { value: 1.04 },
         },
         vertexShader: QUAD_VS, fragmentShader: GRADE_FS, depthWrite: false, depthTest: false,
       });
@@ -278,7 +280,7 @@
       };
       api.meter = () => ({ log2: meterLog, target: meterTarget, adapt });
       const quad = new THREE.FullScreenQuad(aoMat);
-      const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.4, 0.55, 1.6);
+      const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.29, 0.42, 1.6);
       const smaa = new THREE.SMAAPass(1, 1);
       smaa.renderToScreen = true;
 

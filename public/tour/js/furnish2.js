@@ -432,6 +432,9 @@
         SP(g, 0.1, ceramic(), L / 3, 0.97, 0, 1, 1.5, 1);
         return true;
       },
+      photoObject(g, o) {
+        return T.photoPiece(THREE, g, o, aniso);
+      },
       art(g, o) {
         const w = o.w || 0.6, h = o.h || 0.75, y = o.elev || 1.5;
         RB(g, w + 0.06, h + 0.06, 0.035, 0.004, matte(o.frame || "#16120f", 0.5), 0, y - h / 2 - 0.03, 0.0175);
@@ -465,7 +468,12 @@
       });
       node.add(g);
       node.userData = { item: it, solid };
-      if (solid) {
+      if (it.type === "photoObject" && g.children.length && (opts.live || solid)) {
+        const sh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), blobMat);
+        sh.rotation.order = "YXZ"; sh.rotation.x = -Math.PI / 2; sh.position.y = 0.004; sh.renderOrder = 1;
+        node.add(sh);
+        T.sizePhoto(g, it);
+      } else if (solid) {
         node.updateMatrixWorld(true);
         const bb = new THREE.Box3().setFromObject(g);
         const sz = bb.getSize(new THREE.Vector3()), ctr = bb.getCenter(new THREE.Vector3());

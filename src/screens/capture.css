@@ -1,0 +1,43 @@
+.capture {
+  color-scheme: light; background: #241e19; color: #30281f; min-height: 100dvh;
+  display: grid; place-items: center; padding: 16px;
+  font: 400 15px/1.45 Inter, system-ui, sans-serif;
+}
+.capture.paired { padding: 0; background: #f6f2eb; }
+.capture section {
+  background: #f6f2eb; width: min(100%, 440px); min-width: 0; border-radius: 22px;
+  display: flex; flex-direction: column; gap: 15px; padding: clamp(18px, 5vw, 32px);
+}
+.capture h1 { font: 400 clamp(28px, 8vw, 38px)/1.1 Georgia, serif; letter-spacing: -.04em; margin: 0; color: inherit; }
+.capture p, .capture small { margin: 0; color: #675c51; }
+.capture [role=alert] { color: #8a3714; }
+.capture strong { color: #896537; font-size: 10px; letter-spacing: .16em; }
+.capture button, .capture .cap-button {
+  color: inherit; cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; background: none;
+  padding: 7px; border: 0; border-radius: 24px; position: relative; text-align: center;
+}
+.capture button[aria-label=Close] { font-size: 26px; line-height: 1; padding: 0 6px; }
+.capture .cap-button { border: 1px solid #b9afa2; padding: 12px 16px; font-weight: 600; }
+.capture button:hover, .capture .cap-button:hover { background: #eae2d6; }
+.capture .primary, .capture button[aria-pressed=true] { background: #352c23; color: #fffaf3; }
+.capture .primary:hover { background: #544638; }
+.capture button:disabled { opacity: .55; cursor: wait; }
+.capture input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.capture label:focus-within { outline: 2px solid #ad7945; outline-offset: 3px; }
+.capture input[type=text] { font: inherit; padding: 10px 12px; color: inherit; border-radius: 10px; border: 1px solid #c9bda9; background: #fff; }
+.cap-line { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 13px; }
+.cap-line input { accent-color: #825e37; flex: 1; min-width: 50px; max-width: 55%; }
+.cap-qr { width: min(76%, 42dvh); align-self: center; border-radius: 14px; box-shadow: 0 3px 20px #361e0b0d; }
+.cap-preview, .capture canvas { max-width: 100%; max-height: 44dvh; align-self: center; border-radius: 10px; }
+.capture canvas {
+  touch-action: none; cursor: crosshair; max-height: 34dvh;
+  background: repeating-conic-gradient(#e4dbce 0% 25%, #fff 0% 50%) 0 0/20px 20px;
+}
+@media (max-height: 660px) {
+  .capture section { gap: 8px; padding: 12px 18px; }
+  .capture h1 { font-size: 26px; }
+}
+@media (max-width: 360px) {
+  .capture section { padding: 12px; }
+  .cap-line { flex-wrap: wrap; }
+}

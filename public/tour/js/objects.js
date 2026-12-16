@@ -32,6 +32,24 @@
       tx.onabort = () => reject(tx.error);
     });
   };
+  T.storeSweep = async (fp, roomId, sweep) => {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      // Same-plan tabs must read and merge inside one serialized write transaction.
+      const tx = db.transaction("layouts", "readwrite");
+      const layouts = tx.objectStore("layouts");
+      const req = layouts.get(fp);
+      let sweeps;
+      req.onsuccess = () => {
+        sweeps = (req.result || []).filter(([id]) => id !== roomId);
+        if (sweep) sweeps.push([roomId, sweep]);
+        if (sweeps.length) layouts.put(sweeps, fp);
+        else layouts.delete(fp);
+      };
+      tx.oncomplete = () => resolve(sweeps);
+      tx.onabort = () => reject(tx.error);
+    });
+  };
   const loadAsset = src => Array.isArray(src) ? Promise.all(src.map(url => T.loadImage(url))) : T.loadImage(src);
   T.loadPhotoObjects = async (fp) => {
     const saved = await T.loadCapture(fp);

@@ -93,10 +93,8 @@
   }
   let P = T.compose(T.state);
   T.saveSweep = async function (room, sweep) {
-    const sweeps = (T.state.sweeps || []).filter(([id]) => id !== room.id);
-    if (sweep) sweeps.push([room.id, sweep]);
     const key = sweepKey(T.state);
-    await T.storeCapture(key, sweeps.length ? sweeps : null);
+    const sweeps = await T.storeSweep(key, room.id, sweep);
     if (key !== sweepKey(T.state)) return;
     T.state = { ...T.state, sweeps };
     room.media = room.media.filter(m => !m.sweep);

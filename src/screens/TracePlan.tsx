@@ -6,6 +6,7 @@ import { blueprint, detectRooms, pdfPreview, traceId, type Box, type Mark } from
 import './trace.css'
 
 type Point = [number, number]
+type PageTrace = { rooms: Mark[]; width: string }
 function point(e: PointerEvent<HTMLDivElement>): Point {
   const rect = e.currentTarget.getBoundingClientRect()
   const clamp = (n: number) => Math.max(0, Math.min(1, n))
@@ -20,10 +21,15 @@ export default function TracePlan() {
   const { state } = useLocation()
   const [page, setPage] = useState(draft?.page ?? 1)
   const [pages, setPages] = useState(1)
-  const [preview, setPreview] = useState<{ src: string; aspect: number; id: string } | null>(null)
+  const [preview, setPreview] = useState<{ src: string; aspect: number; id: string; initial: PageTrace } | null>(null)
   const [error, setError] = useState(false)
-  const [rooms, setRooms] = useState<Mark[]>([])
-  const [width, setWidth] = useState('')
+  const [edits, setEdits] = useState<Record<number, PageTrace>>({})
+  const current = edits[page] ?? preview?.initial ?? { rooms: [], width: '' }
+  const { rooms, width } = current
+  const edit = (patch: Partial<PageTrace>) => setEdits(all => ({
+    ...all, [page]: { ...(all[page] ?? current), ...patch },
+  }))
+  const setRooms = (rooms: Mark[]) => edit({ rooms })
   const [drag, setDrag] = useState<{ start: Point; box: Box } | null>(null)
 
   useEffect(() => {
@@ -41,10 +47,9 @@ export default function TracePlan() {
         : await detectRooms(image).catch(() => ({ rooms: [], metres: 10 }))
       const id = await traceId(file, page)
       if (ctl.signal.aborted) return
-      setRooms(result.rooms)
-      setWidth(String(result.metres))
       setPages(pages)
-      setPreview({ src, aspect: image.naturalWidth / image.naturalHeight, id })
+      setPreview({ src, aspect: image.naturalWidth / image.naturalHeight, id,
+        initial: { rooms: result.rooms, width: String(result.metres) } })
     }
     read().catch(() => { if (!ctl.signal.aborted) setError(true) })
     return () => ctl.abort()
@@ -118,7 +123,7 @@ export default function TracePlan() {
               <button className="btn" disabled={!rooms.length} onClick={() => setRooms([])}>Clear all</button>
             </div>
             <label>Overall width (m)
-              <input className="text-input" type="number" min="0.5" max="100" step="any" value={width} onChange={e => setWidth(e.target.value)} />
+              <input className="text-input" type="number" min="0.5" max="100" step="any" value={width} onChange={e => edit({ width: e.target.value })} />
             </label>
             <p className="muted small">Check the estimate from the leftmost to the rightmost room. This sets the scale for all rooms.</p>
             {!rooms.length && <p>Draw the first room on the plan.</p>}

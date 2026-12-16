@@ -57,38 +57,41 @@
     await Promise.all(saved.images.map(async ([id, src]) => assets.set(id, await loadAsset(src))));
     return saved.items;
   };
-  T.storePhotoObjects = async (fp, items, previous) => {
-    // Duplicated pieces share an image. Replace only the asset groups edited
-    // by this tab; preserve other tabs' images, transforms and deletions.
-    const changed = new Set(items.map(it => it.asset));
-    if (previous) {
-      for (const it of previous) changed.add(it.asset);
-      const group = (list, id) => JSON.stringify(list.filter(it => it.asset === id));
-      for (const id of changed) if (group(previous, id) === group(items, id)) changed.delete(id);
-      if (!changed.size) return "local";
-    }
-    const edits = items.filter(it => changed.has(it.asset));
-    const ids = new Set(edits.map(it => it.asset));
-    const images = Array.from(ids, id => {
+  function imagesFor(items) {
+    const ids = new Set(items.map(it => it.asset));
+    return Array.from(ids, id => {
       const asset = assets.get(id);
       return [id, Array.isArray(asset) ? asset.map(img => img.src) : asset.src];
     });
+  }
+  T.storePhotoObjects = async (fp, items, committed) => {
     // An explicit listing reset or undo replaces the whole record.
-    if (!previous) return T.storeCapture(fp, items.length ? { items, images } : null);
+    if (!committed) return T.storeCapture(fp, items.length ? { items, images: imagesFor(items) } : null);
     const db = await open();
     return new Promise((resolve, reject) => {
       const tx = db.transaction("layouts", "readwrite");
       const layouts = tx.objectStore("layouts");
       const req = layouts.get(fp);
       req.onsuccess = () => {
+        // Earlier writes have settled now. Duplicates share an asset, so
+        // merge only groups changed in this tab since its last good write.
+        const changed = new Set(items.map(it => it.asset));
+        for (const it of committed) changed.add(it.asset);
+        const group = (list, id) => JSON.stringify(list.filter(it => it.asset === id));
+        for (const id of changed) if (group(committed, id) === group(items, id)) changed.delete(id);
+        if (!changed.size) return;
+        const edits = items.filter(it => changed.has(it.asset));
         const saved = req.result || { items: [], images: [] };
         const merged = saved.items.filter(it => !changed.has(it.asset)).concat(edits);
         if (merged.length) layouts.put({
-          items: merged, images: saved.images.filter(([id]) => !changed.has(id)).concat(images),
+          items: merged, images: saved.images.filter(([id]) => !changed.has(id)).concat(imagesFor(edits)),
         }, fp);
         else layouts.delete(fp);
       };
-      tx.oncomplete = () => resolve("local");
+      tx.oncomplete = () => {
+        committed.splice(0, committed.length, ...items);
+        resolve("local");
+      };
       tx.onabort = () => reject(tx.error);
     });
   };

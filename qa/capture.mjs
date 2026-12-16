@@ -26,8 +26,17 @@ try {
   const pair = walk.frameLocator(".object-dialog iframe");
   const room = async () => (await desktop.locator("iframe").elementHandle()).contentFrame();
   const objects = async () => (await room()).evaluate(() => Tour.P.furnishing.filter(f => f.type === "photoObject"));
+  const waitForTour = async () => {
+    await walk.locator(".w3-capture").waitFor();
+    if (id === "two-bed") {
+      await (await room()).waitForFunction(() => Tour.state.rooms.living?.wallColor && Tour.state.rooms.living?.floorClass);
+      await walk.locator(".w3-capture").waitFor();
+    }
+  };
   const shot = name => desktop.screenshot({ path: `${output}${name}.png` });
-  await walk.locator(".w3-capture").waitFor();
+  await waitForTour();
+  const other = JSON.stringify({ fp: "another-tour", items: [{ type: "bed", rot: 90 }] });
+  await desktop.evaluate(value => localStorage.setItem("tour-layout", value), other);
   await shot("initial");
   await walk.locator(".w3-capture").click();
   console.log("Pairing opened");
@@ -106,8 +115,10 @@ try {
   assert(after.h > before.h && after.elev > 0);
   await desktop.waitForTimeout(2500);
   await shot("placed");
+  assert.equal(await desktop.evaluate(() => localStorage.getItem("tour-layout")), other);
   await desktop.reload({ waitUntil: "domcontentloaded" });
-  await walk.locator(".w3-capture").waitFor();
+  await waitForTour();
+  assert.equal(await (await room()).evaluate(() => Array.isArray(Tour.state.layout)), false);
   assert.deepEqual(await objects(), [after]);
   await walk.locator(".w3-capture").click();
   await pair.locator("input[type=file]").setInputFiles(file);
@@ -118,6 +129,18 @@ try {
   await walk.locator(".ar-del").click();
   await walk.locator(".ar-undo").click();
   assert.equal((await objects()).length, 2);
+  await walk.locator(".ar-panel .dc-done").click();
+  const changed = await (await room()).evaluate(async () => {
+    const items = Tour.P.furnishing.filter(f => f.type !== "art");
+    const first = items.find(f => f.type !== "photoObject");
+    first.rot = ((first.rot || 0) + 90) % 360;
+    await Tour.saveLayout(items);
+    return first;
+  });
+  const saved = await desktop.evaluate(() => JSON.parse(localStorage.getItem("tour-layout")));
+  assert.deepEqual(saved.items[0], changed);
+  assert(!saved.items.some(f => f.type === "photoObject"));
+  assert.deepEqual(errors, []);
   console.log(`${id}: QR transfer, cutout, drag, editing, persistence, direct upload and undo passed`);
 } finally {
   await browser.close();

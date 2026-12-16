@@ -33,25 +33,37 @@
   }
   T.db = db;
 
+  function originalItems(state) {
+    const plan = state?.plan || BASE;
+    let items = plan.furnishing || [];
+    for (const [id, patch] of Object.entries(state?.rooms || {})) {
+      if (Array.isArray(patch.furnishing) && plan.rooms.some(r => r.id === id)) {
+        items = items.filter(f => f.room !== id || f.type === "art").concat(patch.furnishing);
+      }
+    }
+    return items;
+  }
+
   // apply saved changes on top of the original listing
   T.compose = function (state) {
     const P = clone(BASE);
     if (state && state.plan) {
       const pl = state.plan;
-      P.floors = pl.floors; P.rooms = pl.rooms; P.model = pl.model; P.furnishing = pl.furnishing || [];
+      P.floors = pl.floors; P.rooms = pl.rooms; P.model = pl.model;
       P.entryRoom = pl.entryRoom; P.startRoom = pl.startRoom;
     }
     const patches = (state && state.rooms) || {};
     for (const id in patches) {
       const room = P.rooms.find((r) => r.id === id), pt = patches[id];
       if (!room) continue;
-      if (Array.isArray(pt.furnishing)) P.furnishing = P.furnishing.filter((f) => f.room !== id || f.type === "art").concat(pt.furnishing);
       (pt.photos || []).forEach((ph) => room.media.push({ type: "photo", src: "/_blob/" + ph.id, uploaded: true }));
       if (pt.floorClass && P.model && T.setRoomFloor) T.setRoomFloor(P, room, pt.floorClass);
       if (pt.wallColor) room.wallColor = pt.wallColor;
     }
     // furniture rearranged with Arrange furniture: the whole layout (pictures on the walls stay as they are)
-    if (state && Array.isArray(state.layout)) P.furnishing = P.furnishing.filter((f) => f.type === "art").concat(clone(state.layout));
+    const original = originalItems(state);
+    const arranged = Array.isArray(state?.layout) ? original.filter(f => f.type === "art").concat(state.layout) : original;
+    P.furnishing = clone(arranged.concat(state?.photoObjects || []));
     return P;
   };
   // which floor plan a layout saved on this device belongs to
@@ -62,7 +74,7 @@
   T.state = saved || { plan: null, rooms: {} };
   const photoKey = (state) => layoutFp(state) + ":" + JSON.stringify((state.plan || BASE).rooms.map(r => [r.id, r.outline]));
   const isPhoto = (item) => item.type === "photoObject";
-  const sharedState = (state) => state.layout ? { ...state, layout: state.layout.filter(f => !isPhoto(f)) } : state;
+  const sharedState = ({ photoObjects: _local, ...state }) => state;
   if (!Array.isArray(T.state.layout)) {
     try {
       const loc = JSON.parse(localStorage.getItem("tour-layout") || "null");
@@ -72,10 +84,7 @@
   if (T.loadPhotoObjects) {
     try {
       const photos = await T.loadPhotoObjects(photoKey(T.state));
-      if (photos?.length) {
-        const layout = T.state.layout || T.compose(T.state).furnishing.filter(f => f.type !== "art");
-        T.state = { ...T.state, layout: layout.concat(photos) };
-      }
+      if (photos?.length) T.state = { ...T.state, photoObjects: photos };
     } catch { /* private browsing may disable IndexedDB */ }
   }
   let P = T.compose(T.state);
@@ -156,23 +165,31 @@
   };
 
   // furniture layout: saved with the tour where this viewer may write, else on this device
+  function saveLocalLayout(state) {
+    try {
+      localStorage.setItem("tour-layout", JSON.stringify({ fp: layoutFp(state), items: state.layout }));
+      return "local";
+    } catch { return "none"; }
+  }
   T.saveLayout = async function (items) {
-    const hadPhotos = T.state.layout?.some(isPhoto);
-    T.state = Object.assign({}, T.state, { layout: clone(items) });
-    const state = sharedState(T.state), photos = T.state.layout.filter(isPhoto);
-    const local = photos.length || hadPhotos
+    const photos = clone(items.filter(isPhoto)), layout = items.filter(f => !isPhoto(f));
+    const previous = T.state.layout || originalItems(T.state).filter(f => f.type !== "art");
+    const local = photos.length || T.state.photoObjects?.length
       ? T.storePhotoObjects(photoKey(T.state), photos).catch(() => "none")
       : null;
+    T.state = { ...T.state, photoObjects: photos };
+    // A local photo edit is not a manual furniture arrangement.
+    if (JSON.stringify(layout) === JSON.stringify(previous)) return local || "local";
+    T.state.layout = clone(layout);
+    const state = sharedState(T.state);
     if (db) {
       try { await db.doc("tour/state").set(state); return local || "saved"; }
       catch { /* keep it locally */ }
     }
-    try {
-      localStorage.setItem("tour-layout", JSON.stringify({ fp: layoutFp(state), items: state.layout }));
-      return local || "local";
-    } catch { return "none"; }
+    const result = saveLocalLayout(state);
+    return result === "none" ? result : local || result;
   };
-  T.originalFurnishing = () => T.compose(Object.assign({}, T.state, { layout: null })).furnishing.filter((f) => f.type !== "art");
+  T.originalFurnishing = () => clone(originalItems(T.state).filter(f => f.type !== "art"));
 
   // used by Add photos: save the new state, then rebuild and return to a room
   T.applyState = async function (state, roomId) {
@@ -186,11 +203,13 @@
         let items = state.layout;
         for (const id in now) {
           const a = now[id] && now[id].furnishing, b = was[id] && was[id].furnishing;
-          if (Array.isArray(a) && JSON.stringify(a) !== JSON.stringify(b || null)) items = items.filter((f) => f.room !== id || f.type === "photoObject").concat(clone(a).filter((f) => f.type !== "art"));
+          if (Array.isArray(a) && JSON.stringify(a) !== JSON.stringify(b || null)) items = items.filter((f) => f.room !== id).concat(clone(a).filter((f) => f.type !== "art"));
         }
         state.layout = items;
       }
     }
+    // Furnishing may have started before the latest local photo edit.
+    if (photoKey(state) === photoKey(prev)) state = { ...state, photoObjects: prev.photoObjects };
     T.state = state;
     P = T.compose(state);
     if (roomId) lastRoom = roomId;
@@ -202,7 +221,7 @@
       catch (e) { return { saved: false, error: e, prev }; }
       return { saved: true, prev };
     }
-    if (state.layout) await T.saveLayout(state.layout);
+    if (state.layout) saveLocalLayout(state);
     return { saved: false, prev };
   };
 

@@ -694,14 +694,14 @@
       return [x - hw, y - hd, x + hw, y + hd];
     };
     const placed = [], tight = (rx1 - rx0) * (ry1 - ry0) * mpp * mpp < 5.5 ? 0.24 : 0.5;   // a box room has to make do with less space inside its door
-    const fits = (r, own) => {
-      const inset = m(0.04);
+    const fits = (r, own, sure) => {
+      const inset = m(sure ? 0.08 : 0.04);
       if (r[0] < rx0 - m(0.1) || r[1] < ry0 - m(0.1) || r[2] > rx1 + m(0.1) || r[3] > ry1 + m(0.1)) return false;
       for (let y = r[1] + inset; y <= r[3] - inset; y += m(0.08)) for (let x = r[0] + inset; x <= r[2] - inset; x += m(0.08)) if (grid.at(x, y) < 2) return false;
       for (const p of placed) if (p !== own && r[0] < p[2] - m(0.05) && p[0] < r[2] - m(0.05) && r[1] < p[3] - m(0.05) && p[1] < r[3] - m(0.05)) return false;
       // the way in stays clear: nothing across a doorway or in the 0.5 m inside it, though a unit can stand
       // beside the frame (small rooms with doors on several walls would have no wall left otherwise)
-      for (const [dx, dy, nx] of doors) {
+      if (!sure) for (const [dx, dy, nx] of doors) {   // (sure: worked out against the doors already)
         const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
         if ((nx ? ey : ex) < m(0.15) && (nx ? ex : ey) < m(tight)) return false;
       }
@@ -712,7 +712,7 @@
     const keepClear = [];
     const FITTED = new Set(["wardrobe", "counter", "vanity", "wc", "bath", "shower", "island", "dresser"]);
     const frontZone = (it) => {
-      const [x0, y0, x1, y1] = rectOf(it, it.x, it.y, it.rot), c = m(0.6), rot = ((((it.rot || 0) % 360) + 360) % 360);
+      const [x0, y0, x1, y1] = rectOf(it, it.x, it.y, it.rot), c = m(tight < 0.5 ? 0.28 : 0.6), rot = ((((it.rot || 0) % 360) + 360) % 360);
       return rot === 0 ? [x0, y1, x1, y1 + c] : rot === 180 ? [x0, y0 - c, x1, y0] : rot === 90 ? [x1, y0, x1 + c, y1] : [x0 - c, y0, x0, y1];
     };
     const out = [];
@@ -755,7 +755,8 @@
       const lens = [it0.len];
       if (SHORTENS[it0.type]) for (let l = (it0.len || dimsOf(it0)[0]) - 0.3; l >= SHORTENS[it0.type]; l -= 0.3) lens.push(Math.round(l * 100) / 100);
       let spot = null, it = it0;
-      for (const len of lens) {
+      if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
+      if (!spot) for (const len of lens) {
       it = len === it0.len ? it0 : Object.assign({}, it0, { len });
       const rots = [it.rot || 0, (it.rot || 0) + 180, (it.rot || 0) + 90, (it.rot || 0) + 270].map((v) => ((v % 360) + 360) % 360);
       const needWall = WALL_ONLY.has(it.type) || WALL_FIRST.has(it.type);

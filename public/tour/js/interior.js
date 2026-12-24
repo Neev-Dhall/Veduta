@@ -125,6 +125,9 @@
     const longest = (list) => list.reduce((b, q) => (!b || q[1] - q[0] > b[1] - b[0] ? q : b), null), items = [], ROT = [0, 270, 180, 90];
     const api = {
       W, D, walls, items, area: W * D,
+      floor: (r) => { const nu = Math.ceil((r[2] - r[0]) / 0.07), nv = Math.ceil((r[3] - r[1]) / 0.07), i = 0.045; for (let b = 0; b <= nv; b++) for (let a = 0; a <= nu; a++) if (at(r[0] + i + ((r[2] - r[0] - 2 * i) * a) / nu, r[1] + i + ((r[3] - r[1] - 2 * i) * b) / nv) < 2) return false; return true; },
+      // how far a wall stands into the room's outline (measured outlines are often a few centimetres out)
+      proud: (s) => { for (let d = 0; d < 0.24; d += 0.02) { let bad = 0, n = 0; for (const [a, b] of walls[s].solid) for (let t = a + 0.05; t < b; t += 0.1) { const e = d + 0.03; if (t < 0.28 || t > walls[s].len - 0.28) continue; n++; if (at(...(s === 0 ? [t, e] : s === 1 ? [W - e, t] : s === 2 ? [t, D - e] : [e, t])) < 2) bad++; } if (bad <= n * 0.1) return d; } return 0; },
       span: (s, kind = "solid") => longest(walls[s][kind]), across: (s) => (s % 2 ? W : D),
       // stand a piece with its back to wall s: t metres along it, d metres from the wall to the piece's middle
       put(type, s, t, d, o = {}) {
@@ -142,6 +145,50 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mid = (q) => (q[0] + q[1]) / 2, size = (q) => (q ? q[1] - q[0] : 0);
   // the spot in a span nearest to t for something `w` wide
   const within = (q, t, w) => clamp(t, q[0] + w / 2, Math.max(q[0] + w / 2, q[1] - w / 2));
+
+  // The basics a bathroom needs (a bath or shower, a basin, a WC), chosen together so that all of them fit: tried in
+  // every place along the walls, clear of the doors and of the space needed to stand at each one. A room that's nearly
+  // all doorways gets a second try right up to the door frames, then one where the bath may take the edge of a doorway
+  // as long as 0.6 m of it stays open.
+  function suite(S) {
+    let most = null;
+    for (const [side, open] of [[0.17, 0], [0.02, 0], [0.02, 0.6]]) { const q = suiteOf(S, side, open); if (q && q.length === 3) return q; if (q && (!most || q.length > most.length)) most = q; if (S.area < 2.5 && most) break; }
+    return most;
+  }
+  function suiteOf(S, side, open) {
+    const small = S.area < 5.5, door = small ? 0.27 : 0.53, stand = small ? 0.25 : 0.62, E = S.walls.map((w) => 0.02 + S.proud(w.s)), len = (s) => (s % 2 ? S.D : S.W);
+    const rect = (s, t, w, d) => (s === 0 ? [t - w / 2, E[0], t + w / 2, E[0] + d] : s === 2 ? [t - w / 2, S.D - E[2] - d, t + w / 2, S.D - E[2]] : s === 1 ? [S.W - E[1] - d, t - w / 2, S.W - E[1], t + w / 2] : [E[3], t - w / 2, E[3] + d, t + w / 2]);
+    const front = (s, r) => (s === 0 ? [r[0], r[3], r[2], r[3] + stand] : s === 2 ? [r[0], r[1] - stand, r[2], r[1]] : s === 1 ? [r[0] - stand, r[1], r[0], r[3]] : [r[2], r[1], r[2] + stand, r[3]]);
+    const hit = (a, b) => a[0] < b[2] - 0.01 && b[0] < a[2] - 0.01 && a[1] < b[3] - 0.01 && b[1] < a[3] - 0.01;
+    const ways = S.walls.flatMap((w) => w.doors.filter(([a, b]) => b - a > 0.35).map(([a, b]) => { a -= side; b += side; return w.s === 0 ? [a, -1, b, door] : w.s === 2 ? [a, S.D - door, b, S.D + 1] : w.s === 1 ? [S.W - door, a, S.W + 1, b] : [-1, a, door, b]; }));
+    const inDoors = S.walls.flatMap((w) => w.doors.map(([a, b]) => { const m = (a + b) / 2; return w.s === 0 ? [m, 0] : w.s === 2 ? [m, S.D] : w.s === 1 ? [S.W, m] : [0, m]; }));
+    const spots = (type, w, d, corner) => {
+      const out = [];
+      for (let s = 0; s < 4; s++) {
+        const n = len(s), a = w / 2 + E[s % 2 ? 0 : 3], b = n - w / 2 - E[s % 2 ? 2 : 1]; if (b < a - 0.001 || S.across(s) < d + 0.45) continue;
+        const at = corner ? [a, b] : Array.from({ length: Math.floor((b - a) / 0.08) + 1 }, (_, i) => a + i * 0.08).concat(b);
+        for (const t of at) {
+          const r = rect(s, t, w, d), behind = S.walls[s].solid.reduce((k, q) => k + Math.max(0, Math.min(q[1], t + w / 2) - Math.max(q[0], t - w / 2)), 0);
+          const across = ways.filter((q) => hit(r, q)), fine = !across.length || (open && corner && across.every((q) => { const tall = q[0] < 0 || q[2] > S.W, i = tall ? 1 : 0, left = Math.max(Math.min(r[i], q[i + 2]) - q[i], q[i + 2] - Math.max(r[i + 2], q[i])); return left >= open; }));
+          if (behind < w * 0.7 || !fine || !S.floor(r)) continue;
+          const f = front(s, r), c = [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]; out.push({ type, s, t, w, d, e: E[s], r, f, away: Math.min(2.5, ...inDoors.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1]))), facing: S.walls[(s + 2) % 4].doors.some((q) => q[0] < t && q[1] > t) });
+        }
+      }
+      return out;
+    };
+    const ok = (a, b) => !hit(a.r, b.r) && !hit(a.r, b.f) && !hit(a.f, b.r);
+    const wet = S.area < 2.5 ? [] : [[1.7, 0.75, 0.9], [1.6, 0.7, 0.7], [1.5, 0.7, 0.5]].flatMap(([w, d, v]) => spots("bath", w, d, true).map((q) => Object.assign(q, { v: S.area < 3.1 ? 0.2 : v })))
+      .concat([[0.9, 0.9, 0.55], [0.8, 0.8, 0.4]].flatMap(([w, d, v]) => spots("shower", w, d, true).map((q) => Object.assign(q, { v }))));
+    const wcs = spots("wc", 0.42, 0.72), basins = [S.area > 6.5 ? 1.3 : 0, S.area > 3.6 ? 0.9 : 0, 0.62, 0.48].filter(Boolean).flatMap((w) => spots("vanity", w, 0.55));
+    let best = null;
+    const weigh = (list, q) => { if (!best || q > best.q) best = { q, list }; };
+    for (const w of wet.concat(null)) for (const c of wcs) {
+      if (w && !ok(w, c)) continue; const base = (w ? 3 + w.v + w.away * 0.2 : 0) + 2 - (c.facing ? 0.5 : 0) + c.away * 0.1;
+      weigh([w, c], base);
+      if (best.q < base + 2 + 1.1 + 0.5 + 0.35) for (const b of basins) { if ((w && !ok(w, b)) || !ok(c, b)) continue; weigh([w, c, b], base + 2 + b.w * 0.8 + (b.facing ? 0.35 : 0) + (b.s === c.s ? 0.25 : 0)); }
+    }
+    return best && best.list.filter(Boolean);
+  }
 
   const LAY = {
     living(S, L, home) {
@@ -224,6 +271,14 @@
       LAY.greenery(S, 1);
     },
     bathroom(S, L) {
+      const set = suite(S);
+      if (set && (set.length === 3 || (set.length === 2 && S.area < 2.5))) {
+        for (const q of set) S.put(q.type, q.s, q.t, q.d / 2 + q.e, Object.assign({ sure: true }, q.type === "bath" ? { len: q.w, w: q.d } : q.type === "shower" ? { w: q.w, d: q.d } : q.type === "vanity" ? { len: q.w, basins: q.w > 1.2 ? 2 : 1 } : {}));
+        // a towel rail on a bare stretch of wall
+        const bare = [0, 1, 2, 3].flatMap((s) => S.walls[s].solid.flatMap(([a, b]) => { let from = a; const cuts = set.filter((q) => { const n = s === 0 ? q.r[1] < 0.4 : s === 2 ? q.r[3] > S.D - 0.4 : s === 1 ? q.r[2] > S.W - 0.4 : q.r[0] < 0.4; return n; }).map((q) => (s % 2 ? [q.r[1], q.r[3]] : [q.r[0], q.r[2]])).sort((x, y) => x[0] - y[0]), out = []; for (const c of cuts.concat([[b, b]])) { if (Math.min(c[0], b) - from > 0.7) out.push({ s, t: (from + Math.min(c[0], b)) / 2, l: Math.min(c[0], b) - from }); from = Math.max(from, c[1]); } return out; })).sort((x, y) => y.l - x.l)[0];
+        if (bare && S.area > 3) S.put("towels", bare.s, bare.t, 0.06, {});
+        return;
+      }
       // a cloakroom: the WC on the wall away from the door, and a small basin if there's a wall for it
       if (S.area < 1.9) {
         const k = [0, 1, 2, 3].map((s) => ({ s, q: S.span(s, "clear"), d: S.walls[s].doors.length, o: S.walls[(s + 2) % 4].doors.length })).filter((e) => size(e.q) > 0.44).sort((a, b) => a.d - b.d || b.o - a.o || S.across(b.s) - S.across(a.s))[0]; if (!k) return;
@@ -235,8 +290,13 @@
       if (!tub) tub = far.find((e) => size(e.q) >= 1.6 && S.across(e.k) >= 1.75);
       if (tub) S.put("bath", tub.k, mid(tub.q), 0.47, { len: Math.min(1.7, size(tub.q) - 0.14), w: 0.72 });
       else { const c = S.corners().filter((q) => !S.nearDoor(q.u, q.v, 0.75))[0]; if (c && S.area > 2) S.at("shower", c.u < S.W / 2 ? 0.45 : S.W - 0.45, c.v < S.D / 2 ? 0.45 : S.D - 0.45, c.v < S.D / 2 ? 0 : 180, { w: 0.85, d: 0.85 }); }
-      const rest = [0, 1, 2, 3].filter((k) => !tub || k !== tub.k).map((k) => { const back = tub && (k + 2) % 4 !== tub.k ? 0.95 : 0; let q = S.span(k); if (q && back) { const near = (k % 2 === 0 ? (tub.k === 3 ? 0 : 1) : tub.k === 0 ? 0 : 1), len = k % 2 ? S.D : S.W; q = near ? [q[0], Math.min(q[1], len - back)] : [Math.max(q[0], back), q[1]]; } return { k, q }; }).filter((e) => size(e.q) > 0.45).sort((a, b) => size(b.q) - size(a.q));
-      if (rest[0]) { const q = rest[0].q, l = size(q), both = l > 1.5, v = Math.min(l > 2.3 ? 1.4 : 0.9, both ? l - 0.75 : l - 0.05); if (v >= 0.45) S.put("vanity", rest[0].k, both ? q[0] + v / 2 : mid(q), 0.27, { len: v, basins: v > 1.2 ? 2 : 1 }); const w = both ? { k: rest[0].k, t: q[1] - 0.36 } : rest[1] && { k: rest[1].k, t: mid(rest[1].q) }; if (w) S.put("wc", w.k, w.t, 0.37); }
+      // a door on the next wall, right by the corner: keep off the end of this one
+      const clearOf = (k, q) => {
+        const len = k % 2 ? S.D : S.W, near = (w) => S.walls[w].doors.some(([a, b]) => (k === 1 || k === 2 ? b > S.walls[w].len - 0.65 : a < 0.65)), lo = k % 2 ? 0 : 3, hi = k % 2 ? 2 : 1;
+        return [near(lo) ? Math.max(q[0], 0.28) : q[0], near(hi) ? Math.min(q[1], len - 0.28) : q[1]];
+      };
+      const rest = [0, 1, 2, 3].filter((k) => !tub || k !== tub.k).map((k) => { const back = tub && (k + 2) % 4 !== tub.k ? 0.95 : 0; let q = S.span(k); if (q && back) { const near = (k % 2 === 0 ? (tub.k === 3 ? 0 : 1) : tub.k === 0 ? 0 : 1), len = k % 2 ? S.D : S.W; q = near ? [q[0], Math.min(q[1], len - back)] : [Math.max(q[0], back), q[1]]; } return { k, q: q && clearOf(k, q) }; }).filter((e) => size(e.q) > 0.45).sort((a, b) => size(b.q) - size(a.q));
+      if (rest[0]) { const q = rest[0].q, l = size(q), both = l > 1.5 || (l > 0.92 && !(rest[1] && size(rest[1].q) > 0.6)), v = Math.min(l > 2.3 ? 1.4 : 0.9, both ? (l > 1.5 ? l - 0.75 : l - 0.46) : l - 0.05); if (v >= 0.45) S.put("vanity", rest[0].k, both ? q[0] + v / 2 : mid(q), 0.27, { len: v, basins: v > 1.2 ? 2 : 1 }); const w = both ? { k: rest[0].k, t: q[1] - (l > 1.5 ? 0.36 : 0.21) } : rest[1] && { k: rest[1].k, t: mid(rest[1].q) }; if (w) S.put("wc", w.k, w.t, 0.37); }
       if (rest[1] && S.area > 4.5) S.put("towels", rest[1].k, mid(rest[1].q), 0.06, {});
     },
     hall(S, L) {

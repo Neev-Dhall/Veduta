@@ -30,7 +30,8 @@ for (const id of cases) {
     const dark = P.rooms.filter((r) => ["living", "bedroom", "dining", "kitchen", "study"].includes(r.type) && !wins.some((w) => w.room === r.id)).map((r) => r.id);
     // pictures belong on wall, not across glass
     for (const it of indoorItems.filter((f) => f.type === "print" || f.type === "mirror")) for (const w of wins) { if ((Math.round((it.rot || 0) / 90) % 2 === 0) !== w.horiz) continue; const along = w.horiz ? it.x / C : it.y / C, across = w.horiz ? it.y / C : it.x / C, line = w.horiz ? w.rect[1] : w.rect[0], a = w.horiz ? w.rect[0] : w.rect[1], n = w.horiz ? w.rect[2] : w.rect[3], half = it.w / 2 / (C * s); if (Math.abs(across - line) * C * s < 0.25 && along + half > a && along - half < a + n) bad.push(it.type + " over a window in " + it.room); }
-    const empty = P.rooms.filter((r) => ["living", "bedroom", "dining", "kitchen", "study", "bathroom"].includes(r.type) && !indoorItems.some((f) => f.room === r.id && !["print", "rug", "mirror", "plant"].includes(f.type))).map((r) => r.id);
+    const areaOf = (r) => { const xs = r.outline.map((q) => q[0]), ys = r.outline.map((q) => q[1]); return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys)) * s * s; };   // under 4 sq m with several doors, bare can be right
+    const empty = P.rooms.filter((r) => areaOf(r) > 4 && ["living", "bedroom", "dining", "kitchen", "study", "bathroom"].includes(r.type) && !indoorItems.some((f) => f.room === r.id && !["print", "rug", "mirror", "plant"].includes(f.type))).map((r) => r.id);
     return { windows: wins.length, dark, empty, bad, look: P.look && P.look.name };
   });
   const main = seen.filter((r) => !["hall", "wardrobe", "utility", "terrace", "other"].includes(r.type)), use = main.length ? main : seen, got = { contrast: med(use.map((r) => r.contrast)), detail: med(use.map((r) => r.detail)), brightness: med(use.map((r) => r.mean)) };

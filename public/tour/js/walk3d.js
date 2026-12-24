@@ -624,7 +624,7 @@
           const dx = -Math.sin((a / RAYS) * 2 * Math.PI) * 0.15, dz = -Math.cos((a / RAYS) * 2 * Math.PI) * 0.15; let sum = 0;
           for (let k = 1; k < 90; k++) {
             const px = x + dx * k, pz = z + dz * k, p = piece(Math.floor(px / cs), Math.floor(pz / cs));
-            if (cellAt(px, pz) < 2 || p === 2) { if (k < 9) sum -= (9 - k) * 8; else if (cellAt(px, pz) === 0) sum += 70; break; }   // a wall or a wardrobe right beside you spoils the picture
+            if (cellAt(px, pz) < 2 || p === 2) { if (k < 9) sum -= (9 - k) * 8; else if (cellAt(px, pz) === 0) sum += 70; else if (p === 2 && within(px, pz)) sum += room.type === "kitchen" ? 170 : 40; break; }   // a wall or a wardrobe right beside you spoils the picture
             if (within(px, pz)) sum += Math.min(k, 14) * (p === 1 && k > 5 ? 3 : 1);
           }
           return Math.min(sum, 460);   // so a wide view beats a long thin one down a passage

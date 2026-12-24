@@ -852,7 +852,7 @@
 
   T.fromVeduta = async function (project) {
     const U = T.uploadsInternals;
-    T.embedConfig = { mapsKey: project.mapsKey || "", projectId: project.projectId, localOnly: project.localOnly };
+    T.embedConfig = { mapsKey: project.mapsKey || "", apiUrl: project.apiUrl || "", projectId: project.projectId, localOnly: project.localOnly };
     const plan = project.plan;
     const rooms = plan.rooms.map((src) => { const type = typeOf(src.name); return { id: src.id, name: src.name, type, uses: usesOf(src.name, type), src }; });
     let built = null;

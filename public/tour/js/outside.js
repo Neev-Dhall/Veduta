@@ -173,7 +173,7 @@
           for (let j = 0; j < 4; j++) { m4.makeRotationY((j + hash(i, 18)) * Math.PI / 4); m4.multiply(t2.makeRotationX(j === 3 ? -1.1 : 0.12)); m4.scale(new THREE.Vector3(r, r * (0.85 + hash(i, 14) * 0.35), 1)); m4.setPosition(x, GY + ty + (j === 3 ? r * 0.25 : 0), z); crown.setMatrixAt(n, m4); crown.setColorAt(n++, c); }
           m4.makeScale(1, ty, 1); m4.setPosition(x, GY + ty / 2, z); trunk.setMatrixAt(i, m4);
         });
-        crown.userData.trees = true; group.add(crown, trunk);
+        crown.userData.trees = crown.userData.solid = true; trunk.userData.trees = trunk.userData.solid = true; group.add(crown, trunk);
       }
 
       // ---- the city beyond: low rooftops to the horizon, a few towers, softened by distance ----

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Icon } from '../components/Icon'
-import { depthUrlBase, furnishRoom, reimagineRoom } from '../api/client'
+import { apiBase, depthUrlBase, furnishRoom, reimagineRoom } from '../api/client'
 import { resolvedAssignments, useProject } from '../state/ProjectContext'
 
 interface Props {
@@ -74,6 +74,7 @@ export function TourDialog({ title, startRoom, onClose }: Props) {
               mapsKey: (import.meta.env.VITE_GOOGLE_MAPS_KEY as string | undefined) ?? '',
               depthBase: projectId && !localOnly ? depthUrlBase(projectId) : null,
               startRoom,
+              apiUrl: localOnly ? null : apiBase(),
             },
           },
           origin,

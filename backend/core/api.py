@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from .building import Heights
 from .capture import capture_routes
 from .images import normalize_photo, prepare_floor_plan, thumbnail
 from .matching import VisionProviderError
@@ -65,6 +66,7 @@ def create_app(
     depth_fn: DepthFn | None = None,
     reimagine_fn: ReimagineFn | None = None,
     captures=None,
+    building_fn: Callable[[float, float], dict[str, Any] | None] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Photos + floor plan → 3D")
     # The frontend is served from another origin (localhost, Netlify), so allow cross-origin calls.
@@ -74,6 +76,22 @@ def create_app(
     @app.get("/health")
     def health() -> dict:
         return {"ok": True}
+
+    heights = building_fn or Heights()
+
+    @app.get("/building")
+    def building(lat: float, lng: float) -> dict:
+        """The surveyed height of the building at a place, for the view from the walk-through's windows."""
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            raise HTTPException(422, "Not a place on the map.")
+        try:
+            found = heights(lat, lng)
+        except Exception as e:
+            log.warning("building height unavailable: %s", e)
+            raise HTTPException(503, "The height survey isn’t answering just now.") from e
+        if not found:
+            raise HTTPException(404, "No surveyed building here.")
+        return found
 
     @app.post("/match")
     async def match(floorPlan: UploadFile = File(...), photos: list[UploadFile] = File(default=[])) -> dict:

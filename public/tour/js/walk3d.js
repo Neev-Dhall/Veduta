@@ -519,7 +519,7 @@
               c = mix(c, cloud, cl * 0.9);
             }
             c *= gain;
-            if (svOn > 0.0 && svBlind < 0.5) c = mix(c, svLook(vP), svOn * (1.0 - step(0.0005, textureCube(svNear, vP).r)) * smoothstep(-0.02, 0.03, h));   // the photograph's own sky
+            if (svOn * svSky > 0.0 && svBlind < 0.5) c = mix(c, svLook(vP), svOn * (1.0 - step(0.0005, textureCube(svNear, vP).r)) * smoothstep(-0.02, 0.03, h));   // the photograph's own sky
             gl_FragColor = vec4(c, 1.0);
           }`,
       }));

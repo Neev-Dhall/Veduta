@@ -10,6 +10,7 @@ window.PROPERTY_INLINE =
     "lat": 51.50665,
     "lng": -0.1442
   },
+  "north": 314,
   "exteriorPhoto": "img/exterior.jpg",
   "startView": "walk",
   "entryRoom": "hall",

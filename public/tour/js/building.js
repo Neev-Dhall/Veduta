@@ -42,7 +42,8 @@
     const a = String(P.streetAddress || "").trim();
     if (!a) return null;
     if (T.Outlook && T.Outlook.geocode) { try { const g = await T.Outlook.geocode(a); if (g) return Object.assign(g, { exact: true }); } catch (e) { /* no key, or not found */ } }
-    const osm = async (q) => { const r = await get("https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ format: "jsonv2", limit: "1", countrycodes: "gb", q }), 9000); return r[0] ? { lat: +r[0].lat, lng: +r[0].lon, exact: /building|house|apartments|residential/.test(r[0].type + r[0].category + (r[0].addresstype || "")) } : null; };
+    const uk = /\b(uk|united kingdom|england|scotland|wales|london|[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2})\b/i.test(a);
+    const osm = async (q) => { const r = await get("https://nominatim.openstreetmap.org/search?" + new URLSearchParams(Object.assign({ format: "jsonv2", limit: "1", q }, uk ? { countrycodes: "gb" } : {})), 9000); return r[0] ? { lat: +r[0].lat, lng: +r[0].lon, exact: /building|house|apartments|residential/.test(r[0].type + r[0].category + (r[0].addresstype || "")) } : null; };
     // map search trips over flat numbers and building names, so try again without them
     const plain = a.replace(/\b(flat|apartment|apt|unit)\s*\w+\s*,?/i, "").replace(/\b([\w ]+ floor)( flat)?\s*,?/i, "").replace(/^[\s,]+/, "");
     for (const q of [...new Set([a, plain])].slice(0, 2)) { try { const r = await osm(q); if (r) return r; } catch (e) { break; } }
@@ -175,6 +176,25 @@
     },
     // the viewer knows better: remember their floor for this address
     setFloor(P, floor) { try { localStorage.setItem("tour-floor:" + placeKey(P), String(floor)); } catch (e) { /* this visit only */ } return this.lookup(P).then((i) => { if (i.floor !== floor) { const f = i.floor; i.elevation += (floor - f) * i.storey; i.floor = floor; i.sure = true; i.floorName = ordinal(floor); i.eye = i.elevation + EYE; } T.emit("tour:height", { info: i }); return i; }); },
+    // Street View's camera, aimed at this building: from the road, how far to turn, tilt and zoom so the whole height
+    // fits, and where on it the flat is. pano: {lat, lng}; aspect: the view's width / height
+    aim(info, pano, aspect = 1.6) {
+      if (!info || !info.found || !num(info.lat)) return null;
+      const kx = 111320 * Math.cos((info.lat * Math.PI) / 180), e = (pano.lng - info.lng) * kx, n = (pano.lat - info.lat) * 110574, CAM = 2.5;
+      // the face of the building nearest the camera (its middle, or as near to the middle as a long face allows)
+      let spot = [0, 0], best = Infinity; const p = info.footprint || [];
+      for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+        const [ax, ay] = p[j], dx = p[i][0] - ax, dy = p[i][1] - ay, l2 = dx * dx + dy * dy || 1, t0 = Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / l2)), d0 = Math.hypot(ax + dx * t0 - e, ay + dy * t0 - n);
+        if (d0 < best) { best = d0; const reach2 = Math.min(0.5, (d0 * 0.9) / Math.sqrt(l2)), t = Math.max(t0 - reach2, Math.min(t0 + reach2, 0.5)); spot = [ax + dx * t, ay + dy * t]; }
+      }
+      const dx = spot[0] - e, dy = spot[1] - n, d = Math.max(3, Math.hypot(dx, dy)), deg = 180 / Math.PI;
+      const top = Math.atan2(info.heightNow - CAM, d) * deg, base = -Math.atan2(CAM, d) * deg, flat = Math.atan2(Math.max(1.2, info.elevation + 1.4) - CAM, d) * deg;
+      // room above and below; if it's too tall to fit from here, keep the flat's floor in the picture
+      const fit = Math.min(100, (top - base) * 1.15), hfov = 2 * Math.atan(Math.tan((fit / 2) / deg) * aspect) * deg, zoom = Math.max(0.4, Math.min(2.4, Math.log2(180 / Math.max(20, hfov))));
+      const seen = 2 * Math.atan(Math.tan((180 / Math.pow(2, zoom) / 2) / deg) / aspect) * deg;
+      let pitch = (top + base) / 2; if (flat > pitch + seen * 0.4) pitch = flat - seen * 0.4;
+      return { heading: ((Math.atan2(dx, dy) * deg) + 360) % 360, pitch: Math.max(-20, Math.min(75, pitch)), zoom, flat, distance: d };
+    },
     // one line for people: where you are and how it's known
     describe(i) {
       const how = { surveyed: "laser survey", recorded: "OpenStreetMap", storeys: `${i.storeys} storeys on OpenStreetMap`, estimated: "estimated from its surroundings" }[i.basis];

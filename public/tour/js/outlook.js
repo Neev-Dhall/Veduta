@@ -20,7 +20,7 @@
 
   // Street View's six pictures in one 3 x 2 sheet, looked up by direction (east, north, up) from where it was taken
   const PARS = `
-    uniform sampler2D svSheet; uniform samplerCube svNear; uniform vec3 svFrom; uniform vec2 svTurn; uniform float svOn; uniform float svBlind; uniform float svGain;
+    uniform sampler2D svSheet; uniform samplerCube svNear; uniform vec3 svFrom; uniform vec2 svTurn; uniform float svOn; uniform float svBlind; uniform float svSky; uniform float svGain;
     vec3 svLook(vec3 d) {
       vec3 w = vec3(d.x * svTurn.x - d.z * svTurn.y, -d.x * svTurn.y - d.z * svTurn.x, d.y), a = abs(w); vec2 uv; vec2 cell;
       if (a.z >= a.x && a.z >= a.y) { uv = w.z > 0.0 ? vec2(w.x, -w.y) / a.z : vec2(w.x, w.y) / a.z; cell = w.z > 0.0 ? vec2(1.0, 0.0) : vec2(2.0, 0.0); }
@@ -34,7 +34,7 @@
     float svSees(vec3 p, vec3 n) {
       vec3 d = p - svFrom; float l = length(d);
       float open = 1.0 - smoothstep(1.02, 1.07, (l - 0.6) * textureCube(svNear, d).r);
-      return svOn * mix(open * smoothstep(0.02, 0.10, dot(n, -d / l)), 1.0, svBlind);
+      return svOn * mix(open * smoothstep(0.05, 0.14, dot(n, -d / l)), 1.0, svBlind);   // seen too edge-on, a pixel smears for metres
     }`;
   const CELLS = [[0, 1], [1, 1], [2, 1], [0, 0], [1, 0], [2, 0]];   // where FACES go in the sheet
 
@@ -119,7 +119,7 @@
     // shared by every surface outside (and the sky): switched on once the photographs are in
     uniforms(THREE) {
       const blank = new THREE.DataTexture(new Uint8Array(4), 1, 1); blank.needsUpdate = true;
-      return { svSheet: { value: blank }, svNear: { value: null }, svFrom: { value: new THREE.Vector3() }, svTurn: { value: new THREE.Vector2(1, 0) }, svOn: { value: 0 }, svBlind: { value: 0 }, svGain: { value: 1.55 } };
+      return { svSheet: { value: blank }, svNear: { value: null }, svFrom: { value: new THREE.Vector3() }, svTurn: { value: new THREE.Vector2(1, 0) }, svOn: { value: 0 }, svBlind: { value: 0 }, svSky: { value: 0 }, svGain: { value: 1.55 } };
     },
     PARS,
     // lets a drawn outside surface show the photograph where the camera could see it
@@ -182,7 +182,8 @@
         const kx = 111320 * Math.cos((ref.lat * Math.PI) / 180), e = (pano.at.lng - ref.lng) * kx, n = (pano.at.lat - ref.lat) * 110574, [x, z] = outside.at([e, n]);
         uni.svFrom.value.set(x, outside.ground + CAMERA, z);
         const N = (where.north * Math.PI) / 180; uni.svTurn.value.set(Math.cos(N), Math.sin(N));
-        uni.svBlind.value = outside.real ? 0 : 1; uni.svSheet.value = sheet;
+        uni.svBlind.value = outside.real ? 0 : 1; uni.svSky.value = info.elevation < 4.5 ? 1 : 0;   // higher up, treetops and lamp posts in the photograph's sky would hang in mid-air
+         uni.svSheet.value = sheet;
         if (near) near.dispose();
         near = new THREE.WebGLCubeRenderTarget(512, { type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
         const cam = new THREE.CubeCamera(0.2, 3000, near), stage = new THREE.Scene(), home = outside.group.parent, hidden = [];

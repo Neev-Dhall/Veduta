@@ -93,7 +93,7 @@
     attach(o) {
       const { root, THREE, scene, camera, renderer, canvas, wallMesh, F, P, s, cs, GW, GH, aniso, alive, cellAt, unstick } = o;
       const furnBtn = root.querySelector(".w3-furn");
-      const shadows = () => (renderer.shadowMap.needsUpdate = true);
+      const shadows = () => { renderer.shadowMap.needsUpdate = true; if (T.__w3 && T.__w3.settle) T.__w3.settle(); };
       const roomOf = (x, y) => T.roomAtPoint(P, x, y);
       const walkable = (x, z) => cellAt(x, z) >= 2;
 
@@ -178,11 +178,12 @@
       const swapIn = (built) => {
         const vis = F.group ? F.group.visible : true;
         if (F.group) { scene.remove(F.group); dispose(F.group); }
-        F.group = built.group; F.blocked = built.blocked; F.group.visible = vis;
+        F.group = built.group; F.blocked = built.blocked; F.lamps = built.lamps; F.group.visible = vis;
         scene.add(F.group); shadows();
       };
-      const goLive = () => { live = T.buildFurniture(THREE, P, { s, cs, GW, GH, aniso, live: true }); swapIn(live); };
-      const goMerged = () => { live = null; swapIn(T.buildFurniture(THREE, P, { s, cs, GW, GH, aniso })); unstick(); };
+      const H = P.model && P.model.wallHeight;
+      const goLive = () => { live = T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso, live: true }); swapIn(live); };
+      const goMerged = () => { live = null; swapIn(T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso })); unstick(); if (T.__w3 && T.__w3.rebake) T.__w3.rebake(); };
       const reblock = () => { if (live) { F.blocked = live.blockedFrom(live.nodes); unstick(); } };
       const pieces = () => P.furnishing.filter((f) => f.type !== "art");
 

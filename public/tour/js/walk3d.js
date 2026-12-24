@@ -96,6 +96,10 @@
       camera.rotation.order = "YXZ";
       const FX = T.Realism ? T.Realism.create({ THREE, renderer, scene, camera }) : null;
       const still = FX ? FX.reduceMotion : window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const baked = !!(FX && FX.hdr && T.GI && T.GI.supported(renderer));   // light worked out for this flat (gi.js), not a constant ambient
+      const settle = () => { if (FX && FX.reset) FX.reset(); };              // the picture has changed: start averaging afresh
+      const surfaces = T.Surfaces.create({ THREE, renderer, onLoad: () => { settle(); if (FX && FX.hdr) probeDue = performance.now() + 50; } });
+      T.surf = surfaces;
       const fxTime = { value: 0 };   // seconds, for everything that moves (clouds, curtains, dust)
 
       const W = GW * cs, D = GH * cs;
@@ -118,114 +122,26 @@
       scene.add(new THREE.HemisphereLight(lin("#f6f1ea"), lin("#b3a797"), 0.42));
       // late-afternoon sun, low enough to come in through the windows: from the south-west (north-west south of
       // the equator), turned to match the plan using property.north (the compass bearing of "up" on the plan)
-      const sun = new THREE.DirectionalLight(lin("#ffe2b8"), 3.0);
+      const sun = new THREE.DirectionalLight(lin("#ffe6c4"), 3.3);
       const sunBearing = (P.location && P.location.lat < 0 ? 298.4 : 241.6) - (Number.isFinite(P.north) ? P.north : 0);
       const sunA = (sunBearing * Math.PI) / 180;
       sun.position.set(W / 2 + Math.sin(sunA) * 27.3, 15, D / 2 - Math.cos(sunA) * 27.3);
       sun.target.position.set(W / 2, 0, D / 2);
       sun.castShadow = true;
       sun.shadow.mapSize.set(4096, 4096);
-      const sc = sun.shadow.camera, ext = Math.hypot(W, D) * 0.56; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 90;
-      sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4;
+      const sc = sun.shadow.camera, ext = Math.hypot(W, D) * 0.56; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = Math.max(1, 30 - ext); sc.far = 36 + ext;
+      sun.shadow.bias = -0.00012; sun.shadow.normalBias = 0.012; sun.shadow.radius = 4;
       scene.add(sun, sun.target, new THREE.AmbientLight(lin("#ffffff"), 0.08));
       const anis = renderer.capabilities.getMaxAnisotropy();
 
-      // Floor: textured per floor type, generated from the model grid
-      // ambient occlusion: how enclosed each spot is by nearby walls (corners and wall bases darker)
-      const AO = (function () {
-        const wall = new Float32Array(GW * GH);
-        for (let i = 0; i < G.length; i++) wall[i] = G[i] === 1 ? 1 : 0;
-        const blur = (src, r) => {
-          const tmp = new Float32Array(src.length), out = new Float32Array(src.length), n = 2 * r + 1;
-          for (let y = 0; y < GH; y++) {
-            let acc = 0; const row = y * GW;
-            for (let x = -r; x <= r; x++) acc += src[row + Math.min(GW - 1, Math.max(0, x))];
-            for (let x = 0; x < GW; x++) { tmp[row + x] = acc / n; acc += src[row + Math.min(GW - 1, x + r + 1)] - src[row + Math.max(0, x - r)]; }
-          }
-          for (let x = 0; x < GW; x++) {
-            let acc = 0;
-            for (let y = -r; y <= r; y++) acc += tmp[Math.min(GH - 1, Math.max(0, y)) * GW + x];
-            for (let y = 0; y < GH; y++) { out[y * GW + x] = acc / n; acc += tmp[Math.min(GH - 1, y + r + 1) * GW + x] - tmp[Math.max(0, y - r) * GW + x]; }
-          }
-          return out;
-        };
-        const near = blur(wall, Math.max(2, Math.round(0.25 / cs))), far = blur(wall, Math.max(4, Math.round(0.8 / cs)));
-        const ao = new Float32Array(GW * GH);
-        for (let i = 0; i < ao.length; i++) ao[i] = Math.max(0.42, Math.min(1, 1 - 0.75 * near[i] - 0.6 * far[i]));
-        return (fx, fy) => {   // bilinear sample in cell units
-          const x = Math.max(0, Math.min(GW - 1.001, fx - 0.5)), y = Math.max(0, Math.min(GH - 1.001, fy - 0.5));
-          const x0 = x | 0, y0 = y | 0, tx = x - x0, ty = y - y0, i = y0 * GW + x0;
-          return (ao[i] * (1 - tx) + ao[i + 1] * tx) * (1 - ty) + (ao[i + GW] * (1 - tx) + ao[i + GW + 1] * tx) * ty;
-        };
-      })();
-
-      (function floor() {
-        const K = Math.max(1, Math.min(FX?.tier === "high" ? 7 : 4, Math.floor(3072 / Math.max(GW, GH))));
-        const cw = GW * K, ch = GH * K;
-        const c = document.createElement("canvas");
-        c.width = cw; c.height = ch;
-        const ctx = c.getContext("2d");
-        const img = ctx.createImageData(cw, ch), d = img.data;
-        // bump (red: grooves and grout sit lower) and roughness (green: per plank and tile sheen)
-        const sc2 = document.createElement("canvas"); sc2.width = cw; sc2.height = ch;
-        const sctx = sc2.getContext("2d"), simg = sctx.createImageData(cw, ch), sd = simg.data;
-        const px = cs / K;
-        for (let y = 0; y < ch; y++) {
-          const wz = y * px;
-          for (let x = 0; x < cw; x++) {
-            const cls = G[((y / K) | 0) * GW + ((x / K) | 0)];
-            const o = (y * cw + x) * 4;
-            if (cls < 2) { d[o + 3] = 0; continue; }
-            const wx = x * px;
-            let r, g, b, k = 1, bump = 1, rough = 0.5;
-            if (cls === 2 || cls === 7) {
-              // herringbone-style oak: alternating plank directions in 0.6 m blocks
-              const bx = Math.floor(wx / 0.6), bz = Math.floor(wz / 0.6);
-              const along = (bx + bz) % 2 === 0;
-              const u = along ? wx : wz, v = along ? wz : wx;
-              const pi = Math.floor(v / 0.1), seg = Math.floor((u + hash(pi, 3) * 0.6) / 0.6);
-              const phase = hash(pi, seg) * 17;
-              const grain = Math.sin(v * 310 + phase + Math.sin(u * 9 + phase) * 1.5);
-              k = 0.86 + 0.2 * hash(pi, seg) + 0.028 * grain + 0.03 * (hash(x, y) - 0.5);
-              rough = 0.32 + 0.22 * hash(seg, pi) + 0.06 * Math.sin(u * 47 + hash(pi, seg) * 9);
-              if ((v / 0.1) % 1 < 0.06 || ((u + hash(pi, 3) * 0.6) / 0.6) % 1 < 0.012) { k *= 0.8; bump = 0.55; rough = 0.8; }
-              [r, g, b] = cls === 2 ? [172, 122, 78] : [98, 70, 48];
-            } else if (cls === 3) {
-              k = 0.95 + 0.06 * hash(x, y);
-              bump = 0.85 + 0.15 * hash(y, x); rough = 1;
-              [r, g, b] = [214, 205, 192];
-            } else {
-              const t = cls === 5 ? 0.6 : 0.6;
-              const ti = Math.floor(wx / t), tj = Math.floor(wz / t);
-              const gx = (wx / t) % 1, gz = (wz / t) % 1;
-              k = 0.93 + 0.1 * hash(ti, tj);
-              if (cls === 4) k *= 0.97 + 0.04 * Math.sin(wz * 38 + hash(ti, tj) * 20);
-              rough = cls === 5 ? 0.6 : 0.16 + 0.12 * hash(tj, ti);
-              if (gx < 0.012 || gz < 0.012) { k *= 0.82; bump = 0.5; rough = 0.9; }
-              [r, g, b] = cls === 4 ? [226, 210, 182] : cls === 5 ? [168, 168, 162] : [230, 226, 218];
-            }
-            if (cls !== 5) k *= AO(x / K, y / K);
-            d[o] = Math.min(255, r * k); d[o + 1] = Math.min(255, g * k); d[o + 2] = Math.min(255, b * k); d[o + 3] = 255;
-            sd[o] = bump * 255; sd[o + 1] = Math.max(0, Math.min(1, rough)) * 255; sd[o + 2] = 0; sd[o + 3] = 255;
-          }
-        }
-        ctx.putImageData(img, 0, 0);
-        sctx.putImageData(simg, 0, 0);
-        const tex = new THREE.CanvasTexture(c);
-        tex.anisotropy = anis; tex.encoding = THREE.sRGBEncoding;
-        const surf = new THREE.CanvasTexture(sc2);
-        surf.anisotropy = anis;
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({
-          map: tex, alphaTest: 0.5, roughness: 1, roughnessMap: surf, bumpMap: surf, bumpScale: 0.012, envMapIntensity: FX && FX.hdr ? 0.9 : 0.45,
-        }));
-        mesh.receiveShadow = true;
-        mesh.rotation.x = -Math.PI / 2;
-        mesh.position.set(W / 2, 0, D / 2);
-        mesh.name = "floor";
-        scene.add(mesh);
-        floorMesh = mesh;
-      })();
-      var floorMesh;
+      // Walls, floors, skirting and doorways (shell3d.js). The flat plane underneath is only for picking a spot to walk to.
+      const punched = M.windows === "punched", SILL = 0.9, HEAD = Math.min(2.1, H - 0.3);
+      const shell = T.Shell3D.build({ THREE, G, GW, GH, cs, H, M, P, s, surfaces, hdr: !!(FX && FX.hdr), punched });
+      scene.add(shell.group);
+      const wallMesh = shell.wallMesh;
+      const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({ visible: false }));
+      floorMesh.rotation.x = -Math.PI / 2; floorMesh.position.set(W / 2, 0, D / 2); floorMesh.name = "floor";
+      scene.add(floorMesh);
 
       // Ceiling over indoor areas only (terraces stay open to the sky)
       (function ceiling() {
@@ -237,25 +153,29 @@
         for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
           const i = ((y / K) | 0) * GW + ((x / K) | 0), o = (y * cw + x) * 4;
           const v = INDOOR.has(G[i]) || G[i] === 1 ? 255 : 0;
-          const a = 0.35 + 0.65 * AO(x / K, y / K);
+          const a = 1;
           img.data[o] = 246 * a; img.data[o + 1] = 243 * a; img.data[o + 2] = 236 * a; img.data[o + 3] = v;
         }
         ctx.putImageData(img, 0, 0);
         const tex = new THREE.CanvasTexture(c);
         tex.flipY = false; tex.encoding = THREE.sRGBEncoding;
         const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), FX && FX.hdr
-          ? new THREE.MeshStandardMaterial({ map: tex, color: lin("#f3f6fb"), alphaTest: 0.5, roughness: 0.95, envMapIntensity: 1.4 })   // lit by the room's bounce light
+          ? new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, roughness: 0.96, envMapIntensity: baked ? 0.3 : 1.4 })   // lit by the room's bounce light
           : new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5 }));
         mesh.rotation.x = Math.PI / 2;
         mesh.position.set(W / 2, H, D / 2);
-        mesh.castShadow = true;
+        mesh.castShadow = true; mesh.receiveShadow = true;
         mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
         scene.add(mesh);
+        // the slab above it: unseen, but it keeps the sun from creeping in along the tops of the walls
+        const slab = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+        slab.rotation.copy(mesh.rotation); slab.position.set(W / 2, H + 0.14, D / 2); slab.castShadow = true; slab.customDepthMaterial = mesh.customDepthMaterial; slab.raycast = () => {};
+        scene.add(slab);
       })();
 
       // Walls, skirting, glass, railings as instanced boxes
       const box = new THREE.BoxGeometry(1, 1, 1);
-      const cylGeoSmall = new THREE.CylinderGeometry(0.05, 0.05, 0.01, 12);
+      const cylGeoSmall = new THREE.CylinderGeometry(0.038, 0.038, 0.008, 24);
       const m4 = new THREE.Matrix4();
       function instanced(rects, material, height, y0, grow) {
         const mesh = new THREE.InstancedMesh(box, material, rects.length);
@@ -267,28 +187,9 @@
         scene.add(mesh);
         return mesh;
       }
-      const plaster = (() => {
-        const c = document.createElement("canvas"); c.width = 64; c.height = 256;
-        const g = c.getContext("2d"), img = g.createImageData(64, 256);
-        for (let y = 0; y < 256; y++) {
-          const t = 1 - y / 255;   // canvas top = wall top
-          const ao = Math.min(1, 0.7 + t * 2.2) * Math.min(1, 0.86 + (1 - t) * 1.6);
-          for (let x = 0; x < 64; x++) {
-            const o = (y * 64 + x) * 4, n = 1 + (hash(x, y) - 0.5) * 0.025;
-            img.data[o] = 236 * ao * n; img.data[o + 1] = 231 * ao * n; img.data[o + 2] = 222 * ao * n; img.data[o + 3] = 255;
-          }
-        }
-        g.putImageData(img, 0, 0);
-        const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
-      })();
-      const wallMesh = instanced(M.walls, new THREE.MeshStandardMaterial({ map: plaster, roughness: 0.92, envMapIntensity: 0.2 }), H, 0, 0.012);   // grown a touch so neighbouring blocks overlap: no light leaks at the seams
-      wallMesh.receiveShadow = true; wallMesh.castShadow = true;
-      wallMesh.material.shadowSide = THREE.DoubleSide;   // both faces block the sun, so it can't leak along inside corners
-      instanced(M.walls, new THREE.MeshStandardMaterial({ color: lin("#2e231c"), roughness: 0.45, envMapIntensity: 0.5 }), 0.14, 0, 0.02).receiveShadow = true;
-      const glassMat = new THREE.MeshPhysicalMaterial({ color: lin("#c9dbe3"), roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, depthWrite: false, envMapIntensity: 1.2 });
+      const glassMat = new THREE.MeshPhysicalMaterial({ color: lin("#dfeaec"), roughness: 0.02, metalness: 0, transparent: true, opacity: 0.075, depthWrite: false, envMapIntensity: 1.4 });
       // model.windows "punched": ordinary windows with wall below the sill and above the head (uploaded flats);
       // otherwise floor-to-ceiling glazing with a transom bar, as in the sample flat
-      const punched = M.windows === "punched", SILL = 0.9, HEAD = Math.min(2.1, H - 0.3);
       if (punched) {
         instanced(M.glass, glassMat, HEAD - SILL, SILL, 0);
         // the wall under and over each window, in the colour of the room it belongs to
@@ -301,15 +202,15 @@
           }
           return "#ece7de";
         };
-        const infillMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, envMapIntensity: 0.2 });
+        const infillMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, envMapIntensity: 0.5 });
         const tint = new THREE.Color();
         [[SILL, 0], [H - HEAD, HEAD]].forEach(([height, y0]) => {
           const im = instanced(M.glass, infillMat, height, y0, 0);
           im.castShadow = true; im.receiveShadow = true; im.material.shadowSide = THREE.DoubleSide;
           M.glass.forEach((rc, i) => im.setColorAt(i, tint.set(roomColour(rc)).convertSRGBToLinear()));
         });
-        instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#2e231c"), roughness: 0.45, envMapIntensity: 0.5 }), 0.14, 0, 0.02).receiveShadow = true;
-        instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#f4f1ec"), roughness: 0.5 }), 0.04, SILL - 0.04, 0.07);   // sill board
+        instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#f1eee8"), roughness: 0.42, envMapIntensity: 0.8 }), 0.12, 0, 0.032).receiveShadow = true;
+        instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#f4f1ec"), roughness: 0.38 }), 0.032, SILL - 0.032, 0.09).castShadow = true;   // sill board
       } else {
         instanced(M.glass, glassMat, H, 0, 0);
         instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#4b3a2c"), metalness: 0.7, roughness: 0.4 }), 0.05, 1.05, 0.01);
@@ -321,7 +222,7 @@
       const finishes = new THREE.Group();
       scene.add(finishes);
       const bronze = new THREE.MeshStandardMaterial({ color: lin("#4a3a2c"), metalness: 0.75, roughness: 0.38, envMapIntensity: 0.9 });
-      const curtainMat = new THREE.MeshStandardMaterial({ color: lin("#d6c8b0"), roughness: 0.95, side: THREE.DoubleSide, envMapIntensity: 0.2 });
+      const curtainMat = surfaces.apply(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, envMapIntensity: 0.3 }), "linen", { color: "#cdbfa9" });
       // a slow draught: the hem moves more than the top
       if (!still) curtainMat.onBeforeCompile = (sh) => {
         sh.uniforms.uTime = fxTime;
@@ -331,16 +232,23 @@
           transformed.z += hem * hem * (sin(uTime * 0.8 + ph + position.x * 9.0) * 0.022 + sin(uTime * 1.9 + ph * 2.0) * 0.008);`);
       };
       // pleated curtain panel: a plane folded into soft waves
-      const pleatGeo = (() => {
-        const g = new THREE.PlaneGeometry(0.42, H - 0.12, 48, 1), p = g.attributes.position;
-        for (let i = 0; i < p.count; i++) { const x = p.getX(i); p.setZ(i, Math.sin(x * 62) * 0.035 + Math.sin(x * 23) * 0.012); }
-        g.computeVertexNormals(); g.translate(0, (H - 0.12) / 2 + 0.02, 0);
-        return g;
-      })();
+      // hung cloth: pinched into even pleats at the top, opening into deeper, less regular folds towards the floor
+      const CW = 0.5, pleats = [0, 1, 2].map((v) => {
+        const nu = 90, nv = 14, L = H - 0.1, g = new THREE.PlaneGeometry(CW, L, nu, nv), p = g.attributes.position, uv = g.attributes.uv;
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i) + L / 2, q = 1 - y / L, a = (x / CW) * Math.PI * 2;
+          const deep = 0.026 + 0.03 * Math.pow(Math.max(0, q), 0.6), wander = Math.sin(a * 1.3 + v * 2.1 + q * 1.4) * 0.5 * q;
+          const z = Math.sin(a * 6 + wander * 2.2) * deep + Math.sin(a * 2.4 + v * 1.7) * 0.014 * q + Math.sin(a * 12 + v) * 0.004;
+          p.setXYZ(i, x + Math.cos(a * 6 + wander * 2.2) * 0.012 * q, y + 0.015, z);
+          uv.setXY(i, x * 2.1 + v, y);   // the cloth is about twice as wide as it hangs
+        }
+        g.computeVertexNormals(); return g;
+      });
       const addBox = (parent, material, w, h, d, x, y, z) => {
         const m = new THREE.Mesh(box, material); m.scale.set(w, h, d); m.position.set(x, y + h / 2, z); parent.add(m); return m;
       };
       const isIndoor = (cx, cz) => cx >= 0 && cz >= 0 && cx < GW && cz < GH && INDOOR.has(G[cz * GW + cx]);
+      const frameMat = new THREE.MeshStandardMaterial({ color: lin("#f2efe9"), roughness: 0.4, envMapIntensity: 0.8 });
       // window frames, mullions and curtains along each glazed opening
       M.glass.forEach(([x, y, w, h]) => {
         const horiz = w >= h, len = (horiz ? w : h) * cs;
@@ -349,7 +257,7 @@
         const along = (t) => (horiz ? [x * cs + t, cz] : [cx, y * cs + t]);
         if (punched) {
           // a plain white frame: head, sill and a centre bar on wider windows
-          const frame = new THREE.MeshStandardMaterial({ color: lin("#f2efe9"), roughness: 0.55 });
+          const frame = frameMat;
           [SILL, HEAD - 0.06].forEach((y) => addBox(finishes, frame, horiz ? len : 0.08, 0.06, horiz ? 0.08 : len, cx, y, cz));
           [0.03, len - 0.03].concat(len > 1.4 ? [len / 2] : []).forEach((t) => { const [px, pz] = along(t); addBox(finishes, frame, 0.06, HEAD - SILL, 0.06, px, SILL, pz); });
           return;
@@ -364,10 +272,10 @@
           addBox(finishes, bronze, 0.06, H, 0.06, px, 0, pz);
         }
         if (!side || len < 0.6) return;
-        [0.12, len - 0.12].forEach((t) => {
+        [0.1, len - 0.1].forEach((t) => {
           const [px, pz] = along(t);
-          const off = side * 0.16;
-          const c = new THREE.Mesh(pleatGeo, curtainMat);
+          const off = side * 0.17;
+          const c = new THREE.Mesh(pleats[Math.floor(hash(Math.round(px * 50), Math.round(pz * 50)) * 3) % 3], curtainMat);
           c.position.set(horiz ? px : px + off, 0, horiz ? pz + off : pz);
           c.rotation.y = horiz ? 0 : Math.PI / 2;
           c.castShadow = true; c.receiveShadow = true;
@@ -471,20 +379,37 @@
       }
       // (the sample flat only: an uploaded flat's bathroom keeps the wall colour seen in its photos)
       if (lining.length && !punched) {
-        const lm = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, envMapIntensity: 0.6 }), lining.length);
+        const on = new Set(lining.map(([x, z]) => z * GW + x)), pos = [], nor = [], uv = [], idx = [], T0 = 0.02;
+        const at = (x, z) => G[z * GW + x];
+        const face = (a, b, nx, nz) => {   // a, b: left and right foot of the slab, seen from the room
+          const q = pos.length / 3, l = Math.hypot(b[0] - a[0], b[1] - a[1]), u0 = nx ? a[1] * -nx : a[0] * nz;
+          pos.push(a[0], 0, a[1], b[0], 0, b[1], b[0], H, b[1], a[0], H, a[1]); for (let k = 0; k < 4; k++) nor.push(nx, 0, nz);
+          uv.push(u0, 0, u0 + l, 0, u0 + l, H, u0, H); idx.push(q, q + 1, q + 2, q, q + 2, q + 3);
+        };
+        const sweep = (alongX, side) => {   // runs of stone floor cells with wall on one side
+          for (let b = 1; b < (alongX ? GH : GW) - 1; b++) { let s0 = -1; const n = alongX ? GW : GH; for (let a = 1; a <= n; a++) {
+            const x = alongX ? a : b, z = alongX ? b : a, ok = a < n && on.has(z * GW + x) && (alongX ? at(x, z + side) === 1 : at(x + side, z) === 1);
+            if (ok && s0 < 0) s0 = a;
+            if (!ok && s0 >= 0) {
+              const c = ((side < 0 ? b : b + 1) * cs) - side * T0, p0 = s0 * cs, p1 = a * cs, n1 = -side;
+              if (alongX) face(...(n1 > 0 ? [[p0, c], [p1, c]] : [[p1, c], [p0, c]]), 0, n1); else face(...(n1 > 0 ? [[c, p1], [c, p0]] : [[c, p0], [c, p1]]), n1, 0);
+              s0 = -1;
+            }
+          } }
+        };
+        sweep(true, -1); sweep(true, 1); sweep(false, -1); sweep(false, 1);
+        const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); lg.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); lg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); lg.setIndex(idx);
+        const lm = new THREE.Mesh(lg, surfaces.apply(new THREE.MeshStandardMaterial({ envMapIntensity: 1 }), "travertine"));
         lm.receiveShadow = true;
-        const col = new THREE.Color();
-        lining.forEach(([x, z], i) => {
-          m4.makeScale(cs * 1.02, H, cs * 1.02); m4.setPosition((x + 0.5) * cs, H / 2, (z + 0.5) * cs); lm.setMatrixAt(i, m4);
-          // one even tone: shading each column differently reads as vertical stripes, not stone
-          col.setRGB(226 / 255, 206 / 255, 172 / 255).convertSRGBToLinear(); lm.setColorAt(i, col);
-        });
         finishes.add(lm);
       }
       // coffered ceilings with warm cove lighting, downlights, and a warm light in each room
-      const cove = new THREE.MeshStandardMaterial({ color: lin("#fff2d8"), emissive: lin("#f3c98a"), emissiveIntensity: 2.2 });
-      const soffit = new THREE.MeshStandardMaterial({ color: lin("#efece6"), roughness: 0.95 });
-      const downlight = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.85, 2.6) });
+      const lamps = [];   // every fitting, for the light bake: position, colour and strength, reach, beam
+      const warm = (k) => ({ r: k, g: 0.66 * k, b: 0.36 * k });
+      const cove = new THREE.MeshStandardMaterial({ color: lin("#fff2d8"), emissive: lin(baked ? "#ffc27a" : "#f3c98a"), emissiveIntensity: baked ? 3.2 : 2.2 });
+      const soffit = new THREE.MeshStandardMaterial({ color: lin("#f3f1ec"), roughness: 0.95, envMapIntensity: 0.3 });
+      const downlight = new THREE.MeshBasicMaterial({ color: baked ? new THREE.Color(7, 5.9, 4.4) : new THREE.Color(3, 2.85, 2.6) });
+      const trim = new THREE.MeshStandardMaterial({ color: lin("#f4f2ee"), roughness: 0.35 }), trimGeo = new THREE.TorusGeometry(0.043, 0.007, 8, 28);
       const gradTex = (radial) => {
         const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
         const grd = radial ? g.createRadialGradient(64, 64, 2, 64, 64, 64) : g.createLinearGradient(0, 0, 0, 128);
@@ -497,6 +422,11 @@
       const halos = [];
       // glowing strip on the ceiling running inward from a cove: a = edge direction angle, (x, z) its centre
       const wash = (len, x, z, a) => {
+        if (baked) {   // the strip as a row of small sources, shining up and in across the ceiling
+          const n = Math.max(1, Math.round(len / 0.33)), k = (0.9 * len) / n / 0.33, ux = Math.cos(a), uz = -Math.sin(a), ix = -Math.sin(a), iz = -Math.cos(a);
+          for (let i = 0; i < n; i++) { const t = ((i + 0.5) / n - 0.5) * len; lamps.push(Object.assign(warm(k), { x: x + ux * t + ix * 0.05, y: H - 0.14, z: z + uz * t + iz * 0.05, reach: 3.6, pow: 1, cove: true, ax: ix * 0.8, ay: 0.6, az: iz * 0.8 })); }
+          return;
+        }
         const g = new THREE.Group(); g.position.set(x, H - 0.004, z); g.rotation.y = a;
         const m = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.75), washMat);
         m.rotation.x = Math.PI / 2; m.position.z = -0.375; g.add(m); finishes.add(g);
@@ -530,7 +460,9 @@
             const d = new THREE.Mesh(cylGeoSmall, downlight);
             d.position.set(x, inTray ? H - 0.205 : H - 0.006, z);
             finishes.add(d);
-            halos.push([x, inTray ? H - 0.207 : H - 0.008, z]);
+            const ring = new THREE.Mesh(trimGeo, trim); ring.rotation.x = Math.PI / 2; ring.position.set(x, inTray ? H - 0.203 : H - 0.003, z); ring.userData.noGI = true; finishes.add(ring);
+            if (baked) lamps.push({ x, y: (inTray ? H - 0.2 : H) - 0.05, z, r: 1.25, g: 1.08, b: 0.86, reach: 4.6, pow: 2.2, ax: 0, ay: -1, az: 0 });
+            else halos.push([x, inTray ? H - 0.207 : H - 0.008, z]);
           }
       });
 
@@ -544,10 +476,24 @@
       // F holds the furniture now in the scene; Arrange swaps in a live, movable copy while you rearrange
       const F = { group: null, blocked: null };
       if (T.buildFurniture && P.furnishing) {
-        const built = T.buildFurniture(THREE, P, { s, cs, GW, GH, aniso: anis });
-        F.group = built.group; F.blocked = built.blocked;
+        const built = T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso: anis });
+        F.group = built.group; F.blocked = built.blocked; F.lamps = built.lamps;
         scene.add(F.group);
       }
+
+      // ---- Light: worked out for this flat, its windows, fittings and furniture ----
+      const sunDir = sun.position.clone().sub(sun.target.position).normalize(), SUN = 3.3;
+      const gi = baked ? T.GI.create({
+        THREE, G, GW, GH, cs, H, M, P, s, sunDir, sunCol: [sun.color.r * SUN, sun.color.g * SUN, sun.color.b * SUN],
+        sky: { horizon: [5.0, 5.35, 5.8], zenith: [3.0, 3.7, 4.9], ground: [1.0, 1.05, 0.9] },
+        coarse, punched, SILL, HEAD, alive, lintels: shell.lintels,
+      }) : null;
+      if (gi) {
+        FX.gi = gi;
+        gi.onUpdate = (m) => { settle(); FX.detail(scene); if (m.pass === 0 || m.done || m.pass === 3) probeDue = performance.now() + 30; };
+        gi.bake([finishes, F.group], lamps.concat(F.lamps || []));
+      }
+      const rebake = () => { if (gi) gi.bake([finishes, F.group], lamps.concat((F.group && F.group.visible && F.lamps) || [])); settle(); };
 
       // Surroundings: park below and a loose skyline, so windows look out onto something. How high up the flat is
       // decides the view: property.elevation (metres), else the floor's name ("Seventh floor", "2nd floor"), else a
@@ -568,7 +514,7 @@
       const GY = -Math.max(0.15, elev), low = elev < 12;
       const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, fog: false,
-        uniforms: { top: { value: lin("#6f98c6") }, mid: { value: lin("#bcd2e4") }, hor: { value: lin("#efe3cf") }, uTime: fxTime, gain: { value: FX && FX.hdr ? 2.3 : 1 } },
+        uniforms: { top: { value: lin("#6f98c6") }, mid: { value: lin("#bcd2e4") }, hor: { value: lin("#efe3cf") }, uTime: fxTime, gain: { value: FX && FX.hdr ? 1.75 : 1 } },
         vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
         // drifting clouds (value-noise fbm projected onto a sky dome)
         fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 hor; uniform float uTime; uniform float gain; varying vec3 vP;
@@ -593,7 +539,7 @@
       scene.add(sky);
       scene.background = null;
       // outside is several stops brighter than the room, so (as in a photo) the view out is bright and hazy
-      scene.fog = FX && FX.hdr ? new THREE.Fog(lin("#e4e9ee").multiplyScalar(2.1), 25, 300) : new THREE.Fog(lin("#e6ddd0"), 60, 330);
+      scene.fog = FX && FX.hdr ? new THREE.Fog(lin("#d3dee8").multiplyScalar(1.5), 60, 620) : new THREE.Fog(lin("#e6ddd0"), 60, 330);
       const grass = (() => {
         const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d"), img = g.createImageData(256, 256);
         for (let i = 0; i < 256 * 256; i++) { const n = 0.85 + hash(i, 9) * 0.3; img.data[i * 4] = 98 * n; img.data[i * 4 + 1] = 128 * n; img.data[i * 4 + 2] = 74 * n; img.data[i * 4 + 3] = 255; }
@@ -839,6 +785,7 @@
         furnBtn.setAttribute("aria-pressed", String(F.group.visible));
         furnBtn.textContent = F.group.visible ? "Furniture on" : "Furniture off";
         renderer.shadowMap.needsUpdate = true;
+        rebake();
         if (F.group.visible && !free(pos.x, pos.z)) { const r = roomAt(); if (r) goToRoom(r); }
       });
       // step out of a piece that has just been put where you are standing
@@ -942,9 +889,34 @@
         camera.updateProjectionMatrix();
       }
       window.addEventListener("resize", () => alive() && resize());
-      let last = performance.now(), lastTrack = 0, lastPos = "";
+      let last = performance.now(), lastTrack = 0, lastPos = "", restAt = performance.now(), swayT = 0, sunMoved = false;
+      const fovNow = () => Math.max(40, Math.min(90, roomFov + fovZoom));
+      // the sun is a disc (and thin cloud spreads it), so shadows soften with distance from what casts them: while the
+      // view is held, each averaged frame lights the scene from a different point on that disc
+      const sunHome = sun.position.clone(), sunR = sun.position.distanceTo(sun.target.position) * 0.011;
+      function softSun(i) {
+        if (coarse || i >= (FX.maxHeld || 0)) return;
+        if (i <= 0) { if (sunMoved) { sun.position.copy(sunHome); sunMoved = false; renderer.shadowMap.needsUpdate = true; } if (i < 0) return; }
+        const r = Math.sqrt(FX.halton(i + 1, 7)) * sunR, a = FX.halton(i + 1, 11) * Math.PI * 2, side = new THREE.Vector3(-sunDir.z, 0, sunDir.x).normalize(), up = new THREE.Vector3().crossVectors(sunDir, side);
+        sun.position.copy(sunHome).addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r); sunMoved = true; renderer.shadowMap.needsUpdate = true;
+      }
+      // reflections are taken where you stand, and remember the room's walls so they line up as you walk about
+      function takeProbe() {
+        const r = roomAt(), pad = 0.02;
+        if (gi && r) {
+          const xs = r.outline.map((p) => p[0] * s), zs = r.outline.map((p) => p[1] * s);
+          gi.setProbe(camera.position, new THREE.Vector3(Math.min(...xs) - pad, 0, Math.min(...zs) - pad), new THREE.Vector3(Math.max(...xs) + pad, H, Math.max(...zs) + pad));
+        }
+        FX.probe(camera.position, probes++ ? 1 : 2);
+      }
+      // a finished still of the current view: n averaged frames (Reimagine, and tools/checks)
+      function photo(n = 24) {
+        if (!FX || !FX.hdr) { renderer.render(scene, camera); return; }
+        FX.reset(); let guard = 0;
+        while (FX.held() < n && guard++ < n + 40) { softSun(FX.held()); FX.render(performance.now() / 1000 + guard, true); }
+      }
       function frame(now) {
-        if (!alive()) { if (FX) FX.dispose(); renderer.dispose(); return; }
+        if (!alive()) { if (gi) gi.dispose(); surfaces.dispose(); if (FX) FX.dispose(); renderer.dispose(); return; }
         requestAnimationFrame(frame);
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first rAF time can be before `last`
         last = now;
@@ -990,26 +962,31 @@
         stride += moved;
         gait += (Math.min(1, moved / Math.max(dt, 1e-3) / 1.7) - gait) * (1 - Math.exp(-dt * 6));
         const ph = (stride * Math.PI) / 0.7;
-        const bobY = still ? 0 : gait * (Math.abs(Math.sin(ph)) - 0.64) * 0.03 + Math.sin(t * 1.3) * 0.003;
+        // Nothing pressed, nothing moving: hold the view still and let the picture settle (FX.render averages frames)
+        const active = fwd || side || turn || glide || target || keys.size || joyVec.x || joyVec.y || moved > 1e-5 || Math.hypot(vel.x, vel.z) > 0.01 || Math.abs(Math.atan2(Math.sin(yaw - viewYaw), Math.cos(yaw - viewYaw))) > 4e-4 || Math.abs(pitch - viewPitch) > 4e-4 || Math.abs(camera.fov - fovNow()) > 0.02 || gate.look() || /is-(arranging|decorating)/.test(root.className);
+        if (active || !FX || !FX.hdr) restAt = now;
+        const resting = FX && FX.hdr && now - restAt > 350;
+        if (!resting) swayT += dt;
+        const bobY = still ? 0 : gait * (Math.abs(Math.sin(ph)) - 0.64) * 0.03 + Math.sin(swayT * 1.3) * 0.003;
         const roll = still ? 0 : gait * Math.sin(ph) * 0.0045;
         let dYaw = Math.atan2(Math.sin(yaw - viewYaw), Math.cos(yaw - viewYaw));
         const kl = still || glide || Math.abs(dYaw) > 1.2 ? 1 : 1 - Math.exp(-dt * 16);
         viewYaw += dYaw * kl; viewPitch += (pitch - viewPitch) * kl;
         camera.position.set(pos.x, 1.6 + bobY, pos.z);
-        camera.rotation.set(viewPitch + (still ? 0 : Math.sin(t * 0.83) * 0.0016), viewYaw, roll);
+        camera.rotation.set(viewPitch + (still ? 0 : Math.sin(swayT * 0.83) * 0.0016), viewYaw, roll);
         if (outlook) outlook.update(camera.position);
-        const fovWant = Math.max(40, Math.min(90, roomFov + fovZoom));
+        const fovWant = fovNow();
         if (Math.abs(camera.fov - fovWant) > 0.01) { camera.fov += (fovWant - camera.fov) * (still ? 1 : 1 - Math.exp(-dt * 4)); camera.updateProjectionMatrix(); }
         // clouds passing the sun
-        if (!still) fxTime.value = t;
-        if (!still) {
-          const cloud = 0.86 + 0.14 * Math.sin(t * 0.07) * Math.sin(t * 0.031 + 1.3);
-          sun.intensity = 3.0 * cloud;
+        if (!still && !resting) fxTime.value = swayT;
+        if (!still && !resting) {
+          const cloud = 0.97 + 0.03 * Math.sin(swayT * 0.07) * Math.sin(swayT * 0.031 + 1.3);
+          sun.intensity = SUN * cloud;
           if (beams) beams.uni.uK.value = Math.pow(cloud, 3);
         }
         if (beams && beams.dustMat) beams.dustMat.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan((camera.fov * Math.PI) / 360));
-        if (FX) { FX.render(t); FX.update(dt, () => { reducedResolution = true; resize(); }); } else renderer.render(scene, camera);
-        if (probeDue && now >= probeDue && FX) { probeDue = 0; FX.probe(camera.position, probes++ ? 1 : 2); }
+        if (FX) { if (resting) softSun(FX.held()); else if (sunMoved) softSun(-1); FX.render(t, resting); if (!resting) FX.update(dt, () => { reducedResolution = true; resize(); }); } else renderer.render(scene, camera);
+        if (probeDue && now >= probeDue && FX) { probeDue = 0; takeProbe(); }
 
         if (now - lastTrack > 150) {
           lastTrack = now;
@@ -1035,7 +1012,8 @@
       T.__w3 = {
         renderer, scene, camera, THREE, fx: FX, get furniture() { return F.group; },
         render: () => (FX ? FX.render(performance.now() / 1000) : renderer.render(scene, camera)),
-        refreshProbe: () => { if (FX && FX.hdr) probeDue = performance.now() + 100; },
+        photo, gi, shell, settle, rebake,
+        refreshProbe: () => { rebake(); if (FX && FX.hdr) probeDue = performance.now() + 100; },
       };
       // the real view out of the windows from Google Street View, when there's a key; the drawn scenery otherwise
       const outlook = T.Outlook ? T.Outlook.attach({ THREE, scene, root, P, alive, drawn: [sky, ground, canopy, cityMesh].concat(trunks || []) }) : null;

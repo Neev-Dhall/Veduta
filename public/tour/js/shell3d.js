@@ -1,0 +1,164 @@
+/* The fabric of the flat for the 3D walk, built from the plan's cells: walls as unbroken surfaces (no joins between
+   blocks), floors laid in the material the plan or photos show, moulded skirting, and doorways with a wall above
+   and a frame round them. Everything has UVs in metres for the scanned surfaces (surfaces.js). */
+(function () {
+  const T = window.Tour;
+  const INDOOR = (v) => v === 2 || v === 3 || v === 4 || v === 6 || v === 7;
+
+  // quads -> one geometry. q: { p: [4 corners, anticlockwise from the front], n: [normal], uv: [4 pairs] }
+  function geometry(THREE, quads) {
+    const pos = new Float32Array(quads.length * 12), nor = new Float32Array(quads.length * 12), uv = new Float32Array(quads.length * 8), idx = new Uint32Array(quads.length * 6);
+    quads.forEach((q, i) => {
+      for (let k = 0; k < 4; k++) { pos.set(q.p[k], (i * 4 + k) * 3); nor.set(q.n[k] && q.n[k].length ? q.n[k] : q.n, (i * 4 + k) * 3); uv.set(q.uv[k], (i * 4 + k) * 2); }
+      idx.set([0, 1, 2, 0, 2, 3].map((v) => v + i * 4), i * 6);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeBoundingSphere(); return g;
+  }
+
+  // doorways: door-width gaps in a wall. Returns [{x0, x1, z0, z1, along: "x"|"z"}] in cells (z1, x1 exclusive)
+  function doorways(G, GW, GH, cs, skip) {
+    const at = (x, z) => (x < 0 || z < 0 || x >= GW || z >= GH ? 0 : G[z * GW + x]);
+    const lo = Math.max(2, Math.round(0.6 / cs)), hi = Math.round(1.75 / cs), deep = Math.round(0.5 / cs), out = [];
+    const scan = (alongX) => {
+      const A = alongX ? GW : GH, B = alongX ? GH : GW, get = alongX ? (a, b) => at(a, b) : (a, b) => at(b, a);
+      const open = [];   // gaps carried on from the row before
+      for (let b = 0; b <= B; b++) {
+        const row = [];
+        if (b < B) for (let a = 1; a < A; a++) {
+          if (!INDOOR(get(a, b)) || get(a - 1, b) !== 1) continue;
+          let e = a; while (e < A && INDOOR(get(e, b))) e++;
+          if (get(e, b) === 1 && e - a >= lo && e - a <= hi) row.push([a, e]);
+          a = e;
+        }
+        for (let i = open.length - 1; i >= 0; i--) {
+          const o = open[i], m = row.find((r) => Math.abs(r[0] - o.a) <= 1 && Math.abs(r[1] - o.e) <= 1 && !r.used);
+          if (m) { m.used = true; o.b1 = b + 1; o.a = Math.max(o.a, m[0]); o.e = Math.min(o.e, m[1]); } else { open.splice(i, 1); if (o.b1 - o.b0 <= deep && o.b1 - o.b0 >= 1 && o.e - o.a >= lo) out.push(alongX ? { x0: o.a, x1: o.e, z0: o.b0, z1: o.b1, along: "x" } : { x0: o.b0, x1: o.b1, z0: o.a, z1: o.e, along: "z" }); }
+        }
+        row.filter((r) => !r.used).forEach((r) => open.push({ a: r[0], e: r[1], b0: b, b1: b + 1 }));
+      }
+    };
+    scan(true); scan(false);
+    // floor must carry on on both sides, and a door isn't a shower, a cupboard end or a gap beside a window
+    return out.filter((d) => {
+      const mx = (d.x0 + d.x1) >> 1, mz = (d.z0 + d.z1) >> 1, far = Math.max(2, Math.round(0.35 / cs));
+      const a = d.along === "x" ? at(mx, d.z0 - far) : at(d.x0 - far, mz), b = d.along === "x" ? at(mx, d.z1 - 1 + far) : at(d.x1 - 1 + far, mz);
+      return INDOOR(a) && INDOOR(b) && !(skip && skip(d));
+    });
+  }
+
+  T.Shell3D = {
+    doorways,
+    build(o) {
+      const { THREE, G, GW, GH, cs, H, M, P, s, surfaces, hdr, punched } = o;
+      const at = (x, z) => (x < 0 || z < 0 || x >= GW || z >= GH ? 0 : G[z * GW + x]);
+      const lin = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+      const group = new THREE.Group();
+      const std = (opts) => new THREE.MeshStandardMaterial(opts);
+
+      // ---- walls ----
+      const quads = [], skirt = [];
+      const SK = punched ? 0.12 : 0.14, prof = [[0.016, 0], [0.016, SK - 0.03], [0.011, SK - 0.016], [0.005, SK - 0.006], [0, SK]];
+      // a run of wall facing (nx, nz): from a to e (cells) along the wall, at line `c`
+      const run = (alongX, c, a, e, nx, nz, indoor) => {
+        const P3 = (t, y, off) => (alongX ? [t, y, c * cs + nz * off] : [c * cs + nx * off, y, t]);
+        const x0 = a * cs, x1 = e * cs, flip = alongX ? nz > 0 : nx < 0;   // which way round the corners go
+        const [l, r] = flip ? [x0, x1] : [x1, x0];
+        quads.push({ p: [P3(l, 0, 0), P3(r, 0, 0), P3(r, H, 0), P3(l, H, 0)], n: [nx, 0, nz], uv: [[l, 0], [r, 0], [r, H], [l, H]] });
+        if (!indoor || e - a < 2) return;
+        // skirting: carried round outside corners so the mouldings meet
+        const g0 = alongX ? at(a - 1, nz > 0 ? c : c - 1) : at(nx > 0 ? c : c - 1, a - 1), g1 = alongX ? at(e, nz > 0 ? c : c - 1) : at(nx > 0 ? c : c - 1, e);
+        const s0 = x0 - (g0 !== 1 ? 0.016 : 0), s1 = x1 + (g1 !== 1 ? 0.016 : 0), [sl, sr] = flip ? [s0, s1] : [s1, s0];
+        for (let i = 0; i < prof.length - 1; i++) {
+          const [d0, y0] = prof[i], [d1, y1] = prof[i + 1], ln = Math.hypot(y1 - y0, d0 - d1), up = (d0 - d1) / ln, outw = (y1 - y0) / ln;
+          skirt.push({ p: [P3(sl, y0, d0), P3(sr, y0, d0), P3(sr, y1, d1), P3(sl, y1, d1)], n: [nx * outw, up, nz * outw], uv: [[sl, y0], [sr, y0], [sr, y1], [sl, y1]] });
+        }
+      };
+      for (let z = 0; z <= GH; z++) for (const nz of [-1, 1]) {   // faces looking up and down the plan
+        let a = -1, ind = false;
+        for (let x = 0; x <= GW; x++) {
+          const wall = x < GW && (nz > 0 ? at(x, z - 1) === 1 && at(x, z) !== 1 : at(x, z) === 1 && at(x, z - 1) !== 1), v = wall ? INDOOR(nz > 0 ? at(x, z) : at(x, z - 1)) : false;
+          if (a >= 0 && (!wall || v !== ind)) { run(true, z, a, x, 0, nz, ind); a = -1; }
+          if (wall && a < 0) { a = x; ind = v; }
+        }
+      }
+      for (let x = 0; x <= GW; x++) for (const nx of [-1, 1]) {
+        let a = -1, ind = false;
+        for (let z = 0; z <= GH; z++) {
+          const wall = z < GH && (nx > 0 ? at(x - 1, z) === 1 && at(x, z) !== 1 : at(x, z) === 1 && at(x - 1, z) !== 1), v = wall ? INDOOR(nx > 0 ? at(x, z) : at(x - 1, z)) : false;
+          if (a >= 0 && (!wall || v !== ind)) { run(false, x, a, z, nx, 0, ind); a = -1; }
+          if (wall && a < 0) { a = z; ind = v; }
+        }
+      }
+      const wallMat = std({ envMapIntensity: 0.5 });
+      surfaces.apply(wallMat, "plaster", { color: o.wallColour || "#ece7de" });
+      const wallMesh = new THREE.Mesh(geometry(THREE, quads), wallMat);
+      wallMesh.name = "walls"; wallMesh.receiveShadow = true; wallMesh.castShadow = true; wallMat.shadowSide = THREE.DoubleSide;
+      group.add(wallMesh);
+      const skMat = std({ color: lin(punched ? "#f1eee8" : "#2b211b"), roughness: punched ? 0.42 : 0.5, envMapIntensity: punched ? 0.8 : 0.45 });
+      const sk = new THREE.Mesh(geometry(THREE, skirt), skMat); sk.receiveShadow = true; sk.userData.noGI = true; group.add(sk);
+
+      // ---- doorways: wall above, lining and architraves ----
+      const HEAD = Math.min(2.1, H - 0.2), doors = doorways(G, GW, GH, cs), lintels = [], over = new Map(), frame = [];
+      const boxQuads = (list, x0, x1, y0, y1, z0, z1) => {
+        const f = (p, n, uv) => list.push({ p, n, uv });
+        f([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+        f([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [0, 0, -1], [[x1, y0], [x0, y0], [x0, y1], [x1, y1]]);
+        f([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1, 0, 0], [[z1, y0], [z0, y0], [z0, y1], [z1, y1]]);
+        f([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0], [[z0, y0], [z1, y0], [z1, y1], [z0, y1]]);
+        f([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0, 1, 0], [[x0, z1], [x1, z1], [x1, z0], [x0, z0]]);
+        f([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+      };
+      const colourAt = (cx, cz) => { const r = T.roomAtPoint(P, (cx + 0.5) * M.cell, (cz + 0.5) * M.cell); return (r && r.wallColor) || o.wallColour || "#ece7de"; };
+      doors.forEach((d) => {
+        const x0 = d.x0 * cs, x1 = d.x1 * cs, z0 = d.z0 * cs, z1 = d.z1 * cs, AR = 0.07, TH = 0.018, LI = 0.028;
+        lintels.push({ x0, x1, z0, z1, y: HEAD });
+        const face = (hex, q) => { if (!over.has(hex)) over.set(hex, []); over.get(hex).push(q); };
+        if (d.along === "x") {
+          const mx = (d.x0 + d.x1) >> 1;
+          face(colourAt(mx, d.z1 + 1), { p: [[x0, HEAD, z1], [x1, HEAD, z1], [x1, H, z1], [x0, H, z1]], n: [0, 0, 1], uv: [[x0, HEAD], [x1, HEAD], [x1, H], [x0, H]] });
+          face(colourAt(mx, d.z0 - 2), { p: [[x1, HEAD, z0], [x0, HEAD, z0], [x0, H, z0], [x1, H, z0]], n: [0, 0, -1], uv: [[x1, HEAD], [x0, HEAD], [x0, H], [x1, H]] });
+          boxQuads(frame, x0, x0 + LI, 0, HEAD, z0 - 0.002, z1 + 0.002); boxQuads(frame, x1 - LI, x1, 0, HEAD, z0 - 0.002, z1 + 0.002); boxQuads(frame, x0, x1, HEAD - LI, HEAD, z0 - 0.002, z1 + 0.002);
+          [[z1, z1 + TH], [z0 - TH, z0]].forEach(([a, b]) => { boxQuads(frame, x0 - AR + 0.012, x0 + 0.012, 0, HEAD + AR - 0.012, a, b); boxQuads(frame, x1 - 0.012, x1 + AR - 0.012, 0, HEAD + AR - 0.012, a, b); boxQuads(frame, x0 + 0.012, x1 - 0.012, HEAD - 0.012, HEAD + AR - 0.012, a, b); });
+        } else {
+          const mz = (d.z0 + d.z1) >> 1;
+          face(colourAt(d.x1 + 1, mz), { p: [[x1, HEAD, z1], [x1, HEAD, z0], [x1, H, z0], [x1, H, z1]], n: [1, 0, 0], uv: [[z1, HEAD], [z0, HEAD], [z0, H], [z1, H]] });
+          face(colourAt(d.x0 - 2, mz), { p: [[x0, HEAD, z0], [x0, HEAD, z1], [x0, H, z1], [x0, H, z0]], n: [-1, 0, 0], uv: [[z0, HEAD], [z1, HEAD], [z1, H], [z0, H]] });
+          boxQuads(frame, x0 - 0.002, x1 + 0.002, 0, HEAD, z0, z0 + LI); boxQuads(frame, x0 - 0.002, x1 + 0.002, 0, HEAD, z1 - LI, z1); boxQuads(frame, x0 - 0.002, x1 + 0.002, HEAD - LI, HEAD, z0, z1);
+          [[x1, x1 + TH], [x0 - TH, x0]].forEach(([a, b]) => { boxQuads(frame, a, b, 0, HEAD + AR - 0.012, z0 - AR + 0.012, z0 + 0.012); boxQuads(frame, a, b, 0, HEAD + AR - 0.012, z1 - 0.012, z1 + AR - 0.012); boxQuads(frame, a, b, HEAD - 0.012, HEAD + AR - 0.012, z0 + 0.012, z1 - 0.012); });
+        }
+      });
+      over.forEach((qs, hex) => { const m = std({ envMapIntensity: 0.5, shadowSide: THREE.DoubleSide }); surfaces.apply(m, "plaster", { color: hex }); const me = new THREE.Mesh(geometry(THREE, qs), m); me.receiveShadow = me.castShadow = true; me.userData.noGI = true; group.add(me); });
+      if (frame.length) {
+        const m = std({ envMapIntensity: 0.8 });
+        if (punched) { m.color = lin("#f1eee8"); m.roughness = 0.4; } else surfaces.apply(m, "timber-dark", { color: "#3a2a21", rough: 0.36 });
+        const me = new THREE.Mesh(geometry(THREE, frame), m); me.receiveShadow = me.castShadow = true; me.userData.noGI = true; group.add(me);
+      }
+
+      // ---- floors: one surface per material ----
+      const oak = P.oakFloor || (punched ? "oak-boards" : "oak-herringbone");
+      const KIND = { 2: [oak, oak === "oak-herringbone" ? Math.PI / 4 : 0], 3: ["carpet", 0], 4: ["travertine", 0], 5: ["paving", 0], 6: ["porcelain", 0], 7: ["walnut-boards", 0] };
+      const long = GW >= GH ? 0 : Math.PI / 2, seen = new Uint8Array(GW * GH), byKind = {};
+      for (let z = 0; z < GH; z++) for (let x = 0; x < GW; x++) {
+        const v = G[z * GW + x]; if (v < 2 || seen[z * GW + x]) continue;
+        let w = 1; while (x + w < GW && G[z * GW + x + w] === v && !seen[z * GW + x + w]) w++;
+        let d = 1; grow: while (z + d < GH) { for (let i = 0; i < w; i++) if (G[(z + d) * GW + x + i] !== v || seen[(z + d) * GW + x + i]) break grow; d++; }
+        for (let b = 0; b < d; b++) seen.fill(1, (z + b) * GW + x, (z + b) * GW + x + w);
+        (byKind[v] ||= []).push([x, z, w, d]);
+      }
+      // thresholds under windows: carry the nearest floor in under the glass
+      M.glass.forEach(([x, y, w, d]) => { const v = [at(x + (w >> 1), y - 1), at(x + (w >> 1), y + d), at(x - 1, y + (d >> 1)), at(x + w, y + (d >> 1))].find((q) => q >= 2); if (v) (byKind[v] ||= []).push([x, y, w, d]); });
+      const e = 0.004;
+      Object.entries(byKind).forEach(([v, rects]) => {
+        const [name, turn] = KIND[v] || KIND[2], a = turn + (/boards/.test(name) ? long : 0), c = Math.cos(a), sn = Math.sin(a), uv = (x, z) => [x * c + z * sn, -x * sn + z * c];
+        const qs = rects.map(([x, z, w, d]) => { const x0 = x * cs - e, x1 = (x + w) * cs + e, z0 = z * cs - e, z1 = (z + d) * cs + e; return { p: [[x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [x0, 0, z0]], n: [0, 1, 0], uv: [uv(x0, z1), uv(x1, z1), uv(x1, z0), uv(x0, z0)] }; });
+        const m = std({ envMapIntensity: 1 });
+        surfaces.apply(m, name, { color: name === "carpet" ? "#d8d0c4" : undefined });
+        const me = new THREE.Mesh(geometry(THREE, qs), m); me.receiveShadow = true; me.name = "floor-" + name; me.userData.noGI = true; group.add(me);
+      });
+
+      return { group, wallMesh, doors, lintels, skirtingHeight: SK, door: HEAD };
+    },
+  };
+})();

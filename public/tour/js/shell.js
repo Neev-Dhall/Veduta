@@ -257,6 +257,8 @@
   let saw = null;
   try { saw = localStorage.getItem("tour-plan"); } catch (e) {}
   showPlan(saw ? saw === "shown" : !window.matchMedia("(max-width: 760px)").matches);
+  // the scanned models are small; wait briefly so the first furniture is built with them
+  if (T.Models) await Promise.race([T.Models.load(), new Promise((r) => setTimeout(r, 4000))]);
   mountAll();
 
   T.on("tour:room", ({ roomId }) => {

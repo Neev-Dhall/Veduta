@@ -637,7 +637,7 @@
       node.position.set(it.x * s, elev, it.y * s);
       return node;
     }
-    // plan cells covered by solid pieces
+    // plan cells covered by solid pieces: 1 for something you see over, 2 for something tall like a wardrobe
     function blockedFrom(nodes) {
       const b = new Uint8Array(GW * GH), bb = new THREE.Box3();
       for (const node of nodes) {
@@ -646,7 +646,7 @@
         bb.setFromObject(node.children[0]);
         const x0 = Math.floor(bb.min.x / cs), x1 = Math.floor(bb.max.x / cs), z0 = Math.floor(bb.min.z / cs), z1 = Math.floor(bb.max.z / cs);
         for (let z = Math.max(0, z0); z <= Math.min(GH - 1, z1); z++)
-          for (let x = Math.max(0, x0); x <= Math.min(GW - 1, x1); x++) b[z * GW + x] = 1;
+          for (let x = Math.max(0, x0); x <= Math.min(GW - 1, x1); x++) b[z * GW + x] = Math.max(b[z * GW + x], bb.max.y > 1.5 ? 2 : 1);
       }
       return b;
     }

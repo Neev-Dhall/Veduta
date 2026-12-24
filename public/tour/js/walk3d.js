@@ -604,7 +604,67 @@
         while (t < 12 && cellAt(x + dx * t, z + dz * t) >= 2) t += 0.1;
         return t;
       }
-      function goToRoom(room) {
+      // Going somewhere: walk there through the doorways. Where there's no way on foot (another floor, a room with no
+      // door drawn), or motion is turned off on the device, the picture dips to dark and comes back there instead.
+      const veil = document.createElement("div"); veil.className = "w3-veil"; root.append(veil);
+      let shownFrom = 0, cutToken = 0, skippedAt = 0;
+      function place(to) { glide = target = null; vel.x = vel.z = 0; pos.x = to.x; pos.z = to.z; yaw = to.yaw; pitch = to.pitch; }
+      function cut(to) {
+        const my = ++cutToken; glide = target = null; veil.classList.add("is-on");
+        setTimeout(() => { if (my !== cutToken || !alive()) return; place(to); viewYaw = yaw; viewPitch = pitch; requestAnimationFrame(() => requestAnimationFrame(() => veil.classList.remove("is-on"))); }, 200);
+      }
+      const piece = (i, j) => (F.blocked && F.group && F.group.visible ? F.blocked[j * GW + i] : 0);   // furniture there: 1 low, 2 tall
+      const findWay = (from, to) => {
+        const go = (solid) => T.Route.find({ gw: GW, gh: GH, cell: cs, from, to, kind: (i, j) => (G[j * GW + i] < 2 || piece(i, j) >= solid ? 0 : piece(i, j) ? 1 : 2) });
+        return go(2) || go(3);   // through a wardrobe only if there's no other way
+      };
+      function travel(to) {
+        if (!visible() || !shownFrom || performance.now() - shownFrom < 400) return place(to);   // nobody is looking yet
+        if (still) return cut(to);
+        const way = findWay(pos, to);
+        if (!way) return cut(to);
+        dismissHelp();
+        cutToken++; veil.classList.remove("is-on"); target = null; vel.x = vel.z = 0;
+        glide = T.Route.trip(way, { yaw, pitch }, to); glide.to = to;
+      }
+      let pressed = null;
+      canvas.addEventListener("pointerdown", (e) => { pressed = glide ? [e.clientX, e.clientY] : null; });
+      canvas.addEventListener("click", (e) => { if (glide && pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 12) { skippedAt = performance.now(); cut(glide.to); } });   // tap to skip the walk
+
+      // Where to stand to take a room in: arrive at its first viewpoint, unless that shows much less of the room than
+      // another spot would (some are in an entrance passage or face a wardrobe). Then stand at the spot that shows the most.
+      const best = new Map();
+      function lookout(room) {
+        const known = best.get(room.id); if (known && known.blocked === F.blocked) return known;
+        const xs = room.outline.map((p) => p[0] * s), zs = room.outline.map((p) => p[1] * s), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+        const w = Math.ceil((x1 - x0) / 0.15) + 1, inside = new Int8Array(w * (Math.ceil((z1 - z0) / 0.15) + 1)).fill(-1), RAYS = 36;
+        const within = (x, z) => { if (x < x0 || x > x1 || z < z0 || z > z1) return 0; const q = Math.floor((z - z0) / 0.15) * w + Math.floor((x - x0) / 0.15); if (inside[q] < 0) inside[q] = T.roomAtPoint(P, x / s, z / s) === room ? 1 : 0; return inside[q]; };
+        const fan = (x, z) => Array.from({ length: RAYS }, (_, a) => {   // what each direction shows: the room's floor, and more for its furniture
+          const dx = -Math.sin((a / RAYS) * 2 * Math.PI) * 0.15, dz = -Math.cos((a / RAYS) * 2 * Math.PI) * 0.15; let sum = 0;
+          for (let k = 1; k < 90; k++) {
+            const px = x + dx * k, pz = z + dz * k, p = piece(Math.floor(px / cs), Math.floor(pz / cs));
+            if (cellAt(px, pz) < 2 || p === 2) { if (k < 9) sum -= (9 - k) * 8; break; }   // a wall or a wardrobe right beside you spoils the picture
+            if (within(px, pz)) sum += Math.min(k, 14) * (p === 1 && k > 5 ? 3 : 1);
+          }
+          return Math.min(sum, 420);   // so a wide view beats a long thin one down a passage
+        });
+        const sees = (f, a) => { let v = 0; for (let k = -3; k <= 3; k++) v += f[(a + k + RAYS) % RAYS]; return v; };
+        const top = { blocked: F.blocked, score: 0, x: 0, z: 0, yaw: 0 }, step = Math.max(0.35, Math.sqrt(((x1 - x0) * (z1 - z0)) / 140));
+        for (let z = z0 + step / 2; z < z1; z += step) for (let x = x0 + step / 2; x < x1; x += step) {
+          if (!free(x, z) || !within(x, z)) continue;
+          const f = fan(x, z); for (let a = 0; a < RAYS; a++) { const v = sees(f, a); if (v > top.score) Object.assign(top, { score: v, x, z, yaw: (a / RAYS) * 2 * Math.PI }); }
+        }
+        top.rate = (x, z, yaw) => (top.score ? sees(fan(x, z), ((Math.round((yaw / (2 * Math.PI)) * RAYS) % RAYS) + RAYS) % RAYS) / top.score : 1);
+        best.set(room.id, top); return top;
+      }
+      function enter(room, walk) {
+        const v = (room.views || []).find((v) => T.roomAtPoint(P, v.x, v.y) === room), top = lookout(room);
+        const spot = v && standAt(v.x, v.y, v.deg, v.pitch != null ? v.pitch : -4), to = spot && (!top.score || top.rate(spot.x, spot.z, spot.yaw) > 0.6) ? spot : top.score ? { x: top.x, z: top.z, yaw: top.yaw, pitch: -0.07 } : null;
+        if (!to) return goToRoom(room, walk);
+        if (walk) travel(to); else place(to);
+        currentRoom = room.id; showRoom(room);
+      }
+      function goToRoom(room, walk) {
         let [cx, cy] = room.outline.reduce((a, p) => [a[0] + p[0] / room.outline.length, a[1] + p[1] / room.outline.length], [0, 0]);
         let best = null;
         for (let r = 0; r < 120 && !best; r += 2) {
@@ -633,14 +693,13 @@
           }
         }
         if (!best) return;
-        glide = null;
-        pos.x = best[0]; pos.z = best[1]; target = null; vel.x = vel.z = 0;
         let bestA = 0, bestL = -1;
         for (let a = 0; a < 24; a++) {
-          const ang = (a * Math.PI) / 12, l = rayLength(pos.x, pos.z, ang);
+          const ang = (a * Math.PI) / 12, l = rayLength(best[0], best[1], ang);
           if (l > bestL) { bestL = l; bestA = ang; }
         }
-        yaw = bestA; pitch = -0.05;
+        const to = { x: best[0], z: best[1], yaw: bestA, pitch: -0.05 };
+        if (walk) travel(to); else place(to);
         currentRoom = room.id;
         showRoom(room);
       }
@@ -662,7 +721,7 @@
       // double-click / double-tap the floor to walk there
       const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
       canvas.addEventListener("dblclick", (e) => {
-        if (gate.busy(e)) return;
+        if (gate.busy(e) || performance.now() - skippedAt < 600) return;
         const r = canvas.getBoundingClientRect();
         ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
         ray.setFromCamera(ndc, camera);
@@ -849,16 +908,17 @@
       function frame(now) {
         if (!alive()) { if (gi) gi.dispose(); surfaces.dispose(); if (outlook) outlook.dispose(); if (outside) outside.dispose(); if (FX) FX.dispose(); renderer.dispose(); renderer.forceContextLoss(); return; }   // browsers allow only so many 3D views at once: give this one back now
         requestAnimationFrame(frame);
-        const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first rAF time can be before `last`
+        const real = Math.max(0, Math.min(0.12, (now - last) / 1000)), dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first rAF time can be before `last`
         last = now;
-        if (!visible() || root.querySelector(".object-dialog[open]")) return;
+        if (!visible()) { shownFrom = 0; return; }
+        if (!shownFrom) shownFrom = now;
+        if (root.querySelector(".object-dialog[open]")) return;
         if (glide) {
           if (keys.size || drag || joyVec.x || joyVec.y) glide = null;
           else {
-            const k = Math.min(1, (now - glide.t0) / glide.dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-            pos.x = glide.from.x + (glide.to.x - glide.from.x) * e; pos.z = glide.from.z + (glide.to.z - glide.from.z) * e;
-            yaw = glide.from.yaw + (glide.to.yaw - glide.from.yaw) * e; pitch = glide.from.pitch + (glide.to.pitch - glide.from.pitch) * e;
-            if (k === 1) glide = null;
+            const g = glide.step(real);
+            pos.x = g.x; pos.z = g.z; yaw = g.yaw; pitch = g.pitch;
+            if (g.done) { glide = null; if (probeDue) probeDue = now + 120; }
           }
         }
         const run = keys.has("shift") ? 2 : 1;
@@ -891,7 +951,7 @@
         // a step every 0.7 m: the eye rises and falls a little and rolls with each step; standing, it breathes
         const t = now / 1000, moved = Math.hypot(pos.x - px0, pos.z - pz0);
         stride += moved;
-        gait += (Math.min(1, moved / Math.max(dt, 1e-3) / 1.7) - gait) * (1 - Math.exp(-dt * 6));
+        gait += ((glide ? 0 : Math.min(1, moved / Math.max(dt, 1e-3) / 1.7)) - gait) * (1 - Math.exp(-dt * 6));
         const ph = (stride * Math.PI) / 0.7;
         // Nothing pressed, nothing moving: hold the view still and let the picture settle (FX.render averages frames)
         const active = fwd || side || turn || glide || target || keys.size || joyVec.x || joyVec.y || moved > 1e-5 || Math.hypot(vel.x, vel.z) > 0.01 || Math.abs(Math.atan2(Math.sin(yaw - viewYaw), Math.cos(yaw - viewYaw))) > 4e-4 || Math.abs(pitch - viewPitch) > 4e-4 || Math.abs(camera.fov - fovNow()) > 0.02 || gate.look() || /is-(arranging|decorating)/.test(root.className);
@@ -906,7 +966,7 @@
         camera.position.set(pos.x, 1.6 + bobY, pos.z);
         camera.rotation.set(viewPitch + (still ? 0 : Math.sin(swayT * 0.83) * 0.0016), viewYaw, roll);
         const fovWant = fovNow();
-        if (Math.abs(camera.fov - fovWant) > 0.01) { camera.fov += (fovWant - camera.fov) * (still ? 1 : 1 - Math.exp(-dt * 4)); camera.updateProjectionMatrix(); }
+        if (Math.abs(camera.fov - fovWant) > 0.01) { camera.fov += (fovWant - camera.fov) * (still ? 1 : 1 - Math.exp(-dt * (glide ? 1.5 : 4))); camera.updateProjectionMatrix(); }
         // clouds passing the sun
         if (!still && !resting) fxTime.value = swayT;
         if (!still && !resting) {
@@ -916,13 +976,13 @@
         }
         if (beams && beams.dustMat) beams.dustMat.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan((camera.fov * Math.PI) / 360));
         if (FX) { if (resting) softSun(FX.held()); else if (sunMoved) softSun(-1); FX.render(t, resting); if (!resting) FX.update(dt, () => { reducedResolution = true; resize(); }); } else renderer.render(scene, camera);
-        if (probeDue && now >= probeDue && FX) { probeDue = 0; takeProbe(); }
+        if (probeDue && now >= probeDue && FX && !glide) { probeDue = 0; takeProbe(); }
 
         if (now - lastTrack > 150) {
           lastTrack = now;
           const r = roomAt();
           const id = r ? r.id : null;
-          if (id !== currentRoom) {
+          if (id !== currentRoom && !glide && !veil.classList.contains("is-on")) {   // rooms passed on the way don't count
             currentRoom = id;
             showRoom(r);
             if (r) T.emit("tour:room", { roomId: r.id, source: "walk" });
@@ -935,14 +995,14 @@
       T.on("tour:room", ({ roomId, source }) => {
         if (source === "walk") return;
         const r = T.roomById(P, roomId);
-        if (r) goToRoom(r);
+        if (r) enter(r, true);
       });
       // stand at a spot on the plan (pixels) facing a direction (degrees, 0 = up the plan)
       let glide = null;
       T.__w3 = {
         renderer, scene, camera, THREE, fx: FX, get furniture() { return F.group; },
         render: () => (FX ? FX.render(performance.now() / 1000) : renderer.render(scene, camera)),
-        photo, gi, shell, settle, rebake, sun, get outside() { return outside; }, get place() { return placeInfo; },
+        photo, gi, shell, settle, rebake, sun, findWay, cellAt, lookout, get trip() { return glide; }, get at() { return { x: pos.x, z: pos.z, yaw }; }, get outside() { return outside; }, get place() { return placeInfo; },
         refreshProbe: () => { rebake(); if (FX && FX.hdr) probeDue = performance.now() + 100; },
       };
       // the real view out of the windows from Google Street View, when there's a key; the drawn scenery otherwise
@@ -974,7 +1034,7 @@
         },
       }) || gate;
       if (T.Designer && F.group) T.Designer.attach({ root, renderer, scene, camera, canvas, P, alive, THREE, furniture: () => F.group, roomAt: () => roomAt() });
-      T.walkTo = (x, y, deg = 0, pitchDeg = -4, smooth = false) => {
+      function standAt(x, y, deg, pitchDeg) {
         const to = { x: x * s, z: y * s, yaw: (deg * Math.PI) / 180, pitch: (pitchDeg * Math.PI) / 180 };
         // Viewpoints are worked out before the room is furnished, so one can land in furniture or right behind
         // a wardrobe. Stand where you're clear and can see at least a couple of metres ahead, as near as possible.
@@ -983,7 +1043,8 @@
         if (!free(to.x, to.z) || ahead(to.x, to.z) < Math.min(2.2, want)) {
           let bestSpot = null, bestScore = -Infinity;
           const home = T.roomAtPoint(P, x, y);
-          const reachable = (nx, nz) => { const n = Math.ceil(Math.hypot(nx - to.x, nz - to.z) / 0.05); for (let k = 0; k <= n; k++) if (cellAt(to.x + ((nx - to.x) * k) / n, to.z + ((nz - to.z) * k) / n) < 2) return false; return true; };
+          // (a viewpoint can itself be a little way inside a wall: then only what lies past the wall counts)
+          const reachable = (nx, nz) => { const l = Math.hypot(nx - to.x, nz - to.z), n = Math.ceil(l / 0.05), from = cellAt(to.x, to.z) < 2 ? Math.ceil((n * 0.4) / l) : 0; for (let k = from; k <= n; k++) if (cellAt(to.x + ((nx - to.x) * k) / n, to.z + ((nz - to.z) * k) / n) < 2) return false; return true; };
           for (let r = 0.1; r < 1.6; r += 0.1) for (let a = 0; a < 16; a++) {
             const nx = to.x + Math.cos((a * Math.PI) / 8) * r, nz = to.z + Math.sin((a * Math.PI) / 8) * r;
             if (!free(nx, nz) || !reachable(nx, nz) || (home && T.roomAtPoint(P, nx / s, nz / s) !== home)) continue;
@@ -992,15 +1053,12 @@
           }
           if (bestSpot && (!free(to.x, to.z) || bestScore > ahead(to.x, to.z))) { to.x = bestSpot[0]; to.z = bestSpot[1]; }
         }
-        target = null;
-        if (smooth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-          let dy = to.yaw - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-          glide = { from: { x: pos.x, z: pos.z, yaw, pitch }, to: { ...to, yaw: yaw + dy }, t0: performance.now(), dur: 1400 };
-        } else { pos.x = to.x; pos.z = to.z; yaw = to.yaw; pitch = to.pitch; glide = null; }
-      };
+        return to;
+      }
+      T.walkTo = (x, y, deg = 0, pitchDeg = -4, smooth = false) => { const to = standAt(x, y, deg, pitchDeg); if (smooth) travel(to); else place(to); };
       T.on("tour:mode", ({ mode }) => { if (mode === "walk") { resize(); canvas.focus({ preventScroll: true }); } });
       resize();
-      goToRoom(T.roomById(P, P.startRoom || P.entryRoom) || P.rooms[0]);
+      enter(T.roomById(P, P.startRoom || P.entryRoom) || P.rooms[0], false);
       requestAnimationFrame(frame);
     },
   };

@@ -618,29 +618,32 @@
       function lookout(room) {
         const known = best.get(room.id); if (known && known.blocked === F.blocked) return known;
         const xs = room.outline.map((p) => p[0] * s), zs = room.outline.map((p) => p[1] * s), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
-        const w = Math.ceil((x1 - x0) / 0.15) + 1, inside = new Int8Array(w * (Math.ceil((z1 - z0) / 0.15) + 1)).fill(-1), RAYS = 36;
+        const w = Math.ceil((x1 - x0) / 0.15) + 1, inside = new Int8Array(w * (Math.ceil((z1 - z0) / 0.15) + 1)).fill(-1), RAYS = 36, near = P.look ? 12 : 9, lift = P.look ? 180 : 0, cook = room.type === "kitchen";   // (lift: so the best spot in a tiny room still scores above nothing)
         const within = (x, z) => { if (x < x0 || x > x1 || z < z0 || z > z1) return 0; const q = Math.floor((z - z0) / 0.15) * w + Math.floor((x - x0) / 0.15); if (inside[q] < 0) inside[q] = T.roomAtPoint(P, x / s, z / s) === room ? 1 : 0; return inside[q]; };
         const fan = (x, z) => Array.from({ length: RAYS }, (_, a) => {   // what each direction shows: the room's floor, and more for its furniture
           const dx = -Math.sin((a / RAYS) * 2 * Math.PI) * 0.15, dz = -Math.cos((a / RAYS) * 2 * Math.PI) * 0.15; let sum = 0;
           for (let k = 1; k < 90; k++) {
             const px = x + dx * k, pz = z + dz * k, p = piece(Math.floor(px / cs), Math.floor(pz / cs));
-            if (cellAt(px, pz) < 2 || p === 2) { if (k < 9) sum -= (9 - k) * 8; else if (cellAt(px, pz) === 0) sum += 70; else if (p === 2 && within(px, pz)) sum += room.type === "kitchen" ? 170 : 40; break; }   // a wall or a wardrobe right beside you spoils the picture
+            if (cellAt(px, pz) < 2 || p === 2) { if (P.look && p === 2 && cook && k > 5 && within(px, pz)) sum += 170; else if (k < near) sum -= (near - k) * (P.look ? (p === 2 && !cook ? 16 : 11) : 8); else if (cellAt(px, pz) === 0) sum += 70; else if (p === 2 && within(px, pz)) sum += room.type === "kitchen" ? 170 : 40; break; }   // a wall or a wardrobe right beside you spoils the picture
+            if (P.look && !within(px, pz) && !within(px + dx * 2, pz + dz * 2)) { if (k < near) sum -= (near - k) * 11; break; }   // out through a doorway: that's the next room's picture
             if (within(px, pz)) sum += Math.min(k, 14) * (p === 1 && k > 5 ? 3 : 1);
           }
-          return Math.min(sum, 460);   // so a wide view beats a long thin one down a passage
+          return Math.min(sum, 460) + lift;   // so a wide view beats a long thin one down a passage
         });
-        const sees = (f, a) => { let v = 0; for (let k = -3; k <= 3; k++) v += f[(a + k + RAYS) % RAYS]; return v; };
+        const sees = (f, a) => { let v = 0; for (let k = -4; k <= 4; k++) v += f[(a + k + RAYS) % RAYS] * (k === -4 || k === 4 ? (P.look ? 0.6 : 0) : 1); return v; };
+        const wet = P.look ? P.furnishing.filter((q) => q.room === room.id && q.type === "shower") : [];
         const top = { blocked: F.blocked, score: 0, x: 0, z: 0, yaw: 0 }, step = Math.max(0.35, Math.sqrt(((x1 - x0) * (z1 - z0)) / 140));
         for (let z = z0 + step / 2; z < z1; z += step) for (let x = x0 + step / 2; x < x1; x += step) {
-          if (!free(x, z) || !within(x, z)) continue;
+          if (!free(x, z) || !within(x, z) || wet.some((q) => Math.abs(q.x * s - x) < 0.6 && Math.abs(q.y * s - z) < 0.6)) continue;   // (not from inside the shower)
           const f = fan(x, z); for (let a = 0; a < RAYS; a++) { const v = sees(f, a); if (v > top.score) Object.assign(top, { score: v, x, z, yaw: (a / RAYS) * 2 * Math.PI }); }
         }
-        top.rate = (x, z, yaw) => (top.score ? sees(fan(x, z), ((Math.round((yaw / (2 * Math.PI)) * RAYS) % RAYS) + RAYS) % RAYS) / top.score : 1);
+        const floor = lift * 8.2;
+        top.rate = (x, z, yaw) => (top.score > floor ? (sees(fan(x, z), ((Math.round((yaw / (2 * Math.PI)) * RAYS) % RAYS) + RAYS) % RAYS) - floor) / (top.score - floor) : top.score ? 0 : 1);
         best.set(room.id, top); return top;
       }
       function enter(room, walk) {
         const v = (room.views || []).find((v) => T.roomAtPoint(P, v.x, v.y) === room), top = lookout(room);
-        const spot = v && standAt(v.x, v.y, v.deg, v.pitch != null ? v.pitch : -4), to = spot && (!top.score || top.rate(spot.x, spot.z, spot.yaw) > 0.6) ? spot : top.score ? { x: top.x, z: top.z, yaw: top.yaw, pitch: -0.07 } : null;
+        const spot = v && standAt(v.x, v.y, v.deg, v.pitch != null ? v.pitch : -4), to = spot && (!top.score || top.rate(spot.x, spot.z, spot.yaw) > (P.look ? 0.8 : 0.6)) ? spot : top.score ? { x: top.x, z: top.z, yaw: top.yaw, pitch: -0.07 } : null;
         if (!to) return goToRoom(room, walk);
         if (walk) travel(to); else place(to);
         currentRoom = room.id; showRoom(room);

@@ -256,6 +256,16 @@
     return { saved: false, prev };
   };
 
+  // open a different home in place: a project as the website sends it (fromVeduta), or null for the sample flat
+  T.openHome = async function (project) {
+    if (!project) T.embedConfig = null;
+    BASE = project ? await T.fromVeduta(project) : await T.loadProperty();
+    T.state = { plan: null, rooms: {} };
+    P = T.compose(T.state); lastRoom = P.startRoom || P.entryRoom;
+    mountAll(); setMode("walk", true);
+    T.emit("tour:room", { roomId: lastRoom });
+  };
+
   let saw = null;
   try { saw = localStorage.getItem("tour-plan"); } catch (e) {}
   showPlan(saw ? saw === "shown" : !window.matchMedia("(max-width: 760px)").matches);

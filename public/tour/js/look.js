@@ -96,7 +96,8 @@
   function make({ seed, scheme, rooms = [], measured = {}, said = {} }) {
     const styles = Object.values(said).filter(Boolean), vote = (key, ok) => { const t = {}; styles.forEach((s) => { const v = ok(s[key]); if (v) t[v] = (t[v] || 0) + 1; }); return Object.entries(t).sort((a, b) => b[1] - a[1]).map(([v]) => v)[0] || null; };
     const word = (...list) => (v) => (list.includes(v) ? v : null);
-    const accents = Object.values(measured).filter(Boolean).flatMap((m) => m.accents || []);
+    // furniture colours the vision model named say most about the scheme; colours measured from pixels fill in
+    const named = styles.flatMap((s) => s.accents || []).filter(hex), accents = named.length > 1 ? named : named.concat(Object.values(measured).filter(Boolean).flatMap((m) => m.accents || []));
     // the scheme nearest to what the photos show; with nothing to go on, one picked by the property itself
     let name = NAMES.includes(scheme) ? scheme : null;
     if (!name && accents.length) { const d = (a, b) => { const p = lab(...rgb(a)), q = lab(...rgb(b)); return Math.hypot((p[0] - q[0]) * 0.4, p[1] - q[1], p[2] - q[2]); }; name = NAMES.map((n) => [n, accents.reduce((s, a) => s + Math.min(...[SCHEMES[n].accent, SCHEMES[n].sofa, SCHEMES[n].headboard, SCHEMES[n].lacquer, ...SCHEMES[n].cushions].map((c) => d(a, c))), 0)]).sort((a, b) => a[1] - b[1])[0][0]; }
@@ -109,6 +110,11 @@
     if (wood) { L.wood = wood; L.tableWood = lum(wood) < 0.3 ? mix(wood, "#b98d62", 0.6) : wood; }
     if (ceiling) L.ceiling = ceiling;
     const pattern = vote("floor_pattern", word("boards", "herringbone")); if (pattern) L.oak = pattern === "herringbone" ? "oak-herringbone" : "oak-boards";
+    const units = vote("cabinet_color", hex), island = vote("island_color", hex), tiles = vote("tiles", word("travertine", "marble", "porcelain", "metro", "none")), tileColor = vote("tile_color", hex), cloth = vote("curtain_color", hex);
+    if (units) { L.cabinet = units; L.island = island || units; } else if (island) L.island = island;
+    if (tiles && tiles !== "none") L.tile = tiles === "travertine" ? "travertine" : "porcelain"; if (tiles === "metro" || tiles === "marble") L.tileColor = tileColor || "#eeece7"; else if (tileColor) L.tileColor = tileColor;
+    const worktop = vote("worktop_color", hex); if (worktop) L.worktop = worktop;
+    if (cloth) L.curtain = cloth;
     // room by room
     L.rooms = {};
     const house = { floorColor: {} };
@@ -116,7 +122,7 @@
       const m = measured[r.id], s = said[r.id] || {}, o = (L.rooms[r.id] = {});
       o.wall = hex(s.walls) || (m && asPaint(m.walls)) || null;
       if (m && r.type === "bathroom" && m.floor) m.floor = null;   // a bathroom photo rarely shows enough floor to tell
-      const fl = FLOOR_CLASS[s.floor] ? s.floor : m && m.floor ? (/oak/.test(m.floor) ? m.floor : r.type === "bedroom" ? "carpet" : ["kitchen", "utility"].includes(r.type) ? "tile" : m.floor === "pale" && m.votes > 1 ? "carpet" : null) : null;   // a rug or a white table can pass for a pale floor, so other rooms need two photos to agree
+      const fl = FLOOR_CLASS[s.floor] ? s.floor : m && m.floor ? (/oak/.test(m.floor) ? m.floor : r.type === "bedroom" ? "carpet" : ["kitchen", "utility"].includes(r.type) && !(r.uses || []).length ? "tile" : m.floor === "pale" && m.votes > 1 ? "carpet" : null) : null;   // a rug or a white table can pass for a pale floor, so other rooms need two photos to agree
       if (fl) { o.floor = fl; o.floorClass = FLOOR_CLASS[fl]; const c = hex(s.floor_color) || (m && m.floorColor); if (c) house.floorColor[fl] ||= c; }
       ["curtains", "curtain_color", "window_type", "ceiling", "tiles", "tile_color", "cabinet_color", "island_color", "worktop_color", "accent"].forEach((k) => { if (s[k] != null) o[k] = s[k]; });
     });

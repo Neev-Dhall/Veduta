@@ -10,7 +10,7 @@
 (function () {
   const T = window.Tour;
   T.isEmbed = new URLSearchParams(location.search).has("embed");
-  if (!T.isEmbed) return;
+  // (outside the website nothing here runs by itself: it builds a home when asked to, through T.openHome)
 
   // ---- talking to the website (same origin only) ----
   const origin = location.origin;
@@ -693,7 +693,7 @@
       const [a, b] = dimsOf(it), turned = (((rot || 0) % 180) + 180) % 180 === 90, hw = m(turned ? b : a) / 2, hd = m(turned ? a : b) / 2;
       return [x - hw, y - hd, x + hw, y + hd];
     };
-    const placed = [];
+    const placed = [], tight = (rx1 - rx0) * (ry1 - ry0) * mpp * mpp < 5.5 ? 0.24 : 0.5;   // a box room has to make do with less space inside its door
     const fits = (r, own) => {
       const inset = m(0.04);
       if (r[0] < rx0 - m(0.1) || r[1] < ry0 - m(0.1) || r[2] > rx1 + m(0.1) || r[3] > ry1 + m(0.1)) return false;
@@ -703,7 +703,7 @@
       // beside the frame (small rooms with doors on several walls would have no wall left otherwise)
       for (const [dx, dy, nx] of doors) {
         const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
-        if ((nx ? ey : ex) < m(0.15) && (nx ? ex : ey) < m(0.5)) return false;
+        if ((nx ? ey : ex) < m(0.15) && (nx ? ex : ey) < m(tight)) return false;
       }
       for (const c of keepClear) if (r[0] < c[2] && c[0] < r[2] && r[1] < c[3] && c[1] < r[3]) return false;
       return true;
@@ -856,7 +856,11 @@
     const grid = gridOf(model), home = homeOf(rooms, look), out = [];
     for (const r of rooms) {
       if (keep[r.id]) { out.push(...keep[r.id]); continue; }
-      out.push(...furnishRoom(r, fixtures && fixtures[r.id], T.Interior.layout(r, grid, look, home), grid));
+      const fit = (room) => furnishRoom(room, fixtures && fixtures[r.id], T.Interior.layout(room, grid, look, home), grid);
+      let got = fit(r);
+      // a box room too tight for a bed becomes a small study, not a bedside table on its own
+      if (r.type === "bedroom" && !got.some((it) => it.type === "bed")) got = fit(Object.assign({}, r, { type: "study", uses: [] }));
+      out.push(...got);
     }
     const bare = rooms.filter((r) => !(keep[r.id] && keep[r.id].some((it) => it.type === "art")));
     const fake = { model };
@@ -877,6 +881,7 @@
 
   T.fromVeduta = async function (project) {
     const U = T.uploadsInternals;
+    autoStarted = false; T.vedutaFixtures = null;
     T.embedConfig = { mapsKey: project.mapsKey || "", apiUrl: project.apiUrl || "", projectId: project.projectId, localOnly: project.localOnly };
     const plan = project.plan;
     const rooms = plan.rooms.map((src) => { const type = typeOf(src.name); return { id: src.id, name: src.name, type, uses: usesOf(src.name, type), src }; });
@@ -909,7 +914,7 @@
         project.depthBase ? { depth: `${project.depthBase}/${encodeURIComponent(p.id)}.png`, depthRange: [1.3, far], hfov: 70, depthAuto: true } : {}));
       if (panos[r.id]) media.push({ type: "pano", src: panos[r.id], label: "AI-generated 360° view" });
       return {
-        id: r.id, name: r.name, floor: "plan", type: r.type,
+        id: r.id, name: r.name, floor: "plan", type: r.type, uses: r.uses,
         outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], media,
         links: rooms.filter((o) => o !== r && near(r, o)).map((o) => ({ to: o.id })),
         big,
@@ -1225,7 +1230,7 @@
   const say = (text) => { lastNote = text; showNote(); };
   const SOFT = new Set(["rug", "floorLamp", "sideTable", "plant", "towels"]);
   // what the vision model said about a room's finishes, with the floor and paint alongside
-  const styleOf = (res) => Object.assign({}, res.style || {}, { floor: res.floor, walls: res.walls });
+  const styleOf = (res) => Object.assign({}, res.style || {}, { floor: res.floor, walls: res.walls, accents: (res.items || []).filter((it) => ["sofa", "armchair", "sideboard", "ottoman", "bed", "rug"].includes(it.type)).map((it) => it.color).filter(T.Look.hex).slice(0, 5) });
   async function autoFurnish() {
     if (autoStarted || !T.P || T.embedConfig.localOnly) return;
     autoStarted = true;
@@ -1288,5 +1293,5 @@
     if (pos && T.walkTo) T.walkTo(pos.x, pos.y, (pos.heading * 180) / Math.PI);   // stay where you were standing
     say(`Furnished ${rooms} room${rooms > 1 ? "s" : ""} from your photos: ${pieces} pieces${pictures ? ` and ${pictures} picture${pictures > 1 ? "s" : ""}` : ""}, placed approximately. Use Arrange furniture to move them.`);
   }
-  T.on("tour:built", () => { setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
+  T.on("tour:built", () => { if (!T.embedConfig) return; setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
 })();

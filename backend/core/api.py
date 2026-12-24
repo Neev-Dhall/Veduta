@@ -184,7 +184,8 @@ def create_app(
             raise HTTPException(404, "That room isn't in this project.")
         ids = [_safe_id(p, "") for p in req.photoIds][:MAX_FURNISH_PHOTOS]
         # The same photos give the same answer: keep it, so reopening the walk-through costs nothing.
-        cache = project / "furnish" / f"{_safe_id(req.roomId, 'room')}.json"
+        # (v2: answers now describe the finishes too, so rooms read before that are looked at once more)
+        cache = project / "furnish" / f"{_safe_id(req.roomId, 'room')}-v2.json"
         if cache.exists():
             cached = store.read_json(cache)
             if cached.get("photoIds") == ids:

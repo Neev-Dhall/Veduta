@@ -123,6 +123,8 @@ export interface FurnishResponse {
   floor: 'oak' | 'dark-oak' | 'carpet' | 'stone' | 'tile' | null
   /** Main wall colour seen in the photos, #rrggbb */
   walls?: string | null
+  /** Finishes seen in the photos (backend/core/furnish.py lists them): words such as ceiling: 'tray', colours as #rrggbb */
+  style?: Record<string, string>
   items: FurnishItem[]
   art?: FurnishArt[]
 }

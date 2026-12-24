@@ -95,7 +95,8 @@
     return out.map((r) => {
       const [x, y, w, h] = r, horiz = w >= h, len = Math.max(w, h) * cs, mx = x + (w >> 1), my = y + (h >> 1);
       let side = 0, room = null, onto = 0;
-      for (const sd of [-1, 1]) for (let e = 1; e <= 5; e++) { const cx = horiz ? mx : sd < 0 ? x - e : x + w - 1 + e, cy = horiz ? (sd < 0 ? y - e : y + h - 1 + e) : my, v = at(cx, cy); if (INDOOR(v)) { if (!side) { side = sd; room = T.roomAtPoint(P, (cx + 0.5) * M.cell, (cy + 0.5) * M.cell); } break; } if (v === 5) { onto = sd; break; } if (v === 1) break; }
+      for (const sd of [-1, 1]) for (let e = 1; e <= 5; e++) { const cx = horiz ? mx : sd < 0 ? x - e : x + w - 1 + e, cy = horiz ? (sd < 0 ? y - e : y + h - 1 + e) : my, v = at(cx, cy); if (INDOOR(v)) { let real = true; for (let g = 1; g <= Math.ceil(0.4 / cs) && real; g++) real = INDOOR(at(horiz ? cx : cx + sd * g, horiz ? cy + sd * g : cy)); if (!real) break;   // a sliver of stray floor outside the wall isn't a room
+          if (!side) { side = sd; room = T.roomAtPoint(P, (cx + 0.5) * M.cell, (cy + 0.5) * M.cell); } break; } if (v === 5) { onto = sd; break; } if (v === 1) break; }
       // how deep the wall is here, from the wall either side of the opening
       let deep = 0; for (const e of [horiz ? x - 2 : y - 2, horiz ? x + w + 1 : y + h + 1]) { let d = 0; for (let q = 0; q < Math.ceil(0.5 / cs); q++) { const c = horiz ? at(e, side < 0 ? y + q : y + h - 1 - q) : at(side < 0 ? x + q : x + w - 1 - q, e); if (c !== 1) break; d++; } deep = Math.max(deep, d); }
       const type = room ? room.type : "other", st = (room && look.rooms && look.rooms[room.id]) || {}, wt = st.window_type;
@@ -175,9 +176,9 @@
       if (S.area > 20) S.put("ottoman", s, t, Math.min(gap - 0.75, front + 1.0), { w: 0.75, d: 0.6, color: L.accent });
     },
     bedroom(S, L, home, room) {
-      const small = Math.min(S.W, S.D) < 2.45 || S.area < 7.5, bw = small ? 0.95 : S.area < 11 ? 1.4 : S.area < 15 ? 1.6 : 1.85, bl = small ? 1.95 : 2.1; let best = null;
+      const small = Math.min(S.W, S.D) < 2.45 || S.area < 7.5, bw = small ? 0.95 : S.area < 11 ? 1.4 : S.area < 15 ? 1.6 : 1.85, bl = small ? clamp(Math.max(S.W, S.D) - 0.22, 1.72, 1.95) : 2.1; let best = null;
       for (let s = 0; s < 4; s++) for (const kind of ["solid", "clear"]) {
-        const q = S.span(s, kind), wide = s % 2 ? S.D : S.W, gap = S.across(s); if (size(q) < bw + 0.12 || gap < bl + (small ? 0.12 : 0.55) || (gap < bl + 0.5 && wide < bw + 0.6)) continue;
+        const q = S.span(s, kind), wide = s % 2 ? S.D : S.W, gap = S.across(s); if (size(q) < bw + 0.12 || gap < bl + (small ? 0.18 : 0.55) || (gap < bl + 0.5 && wide < bw + 0.6)) continue;
         const t = within(q, wide / 2, Math.min(size(q), bw + (small ? 0.1 : 1.3))), o = (s + 2) % 4, v = Math.min(size(q), bw + 1.4) * 1.2 - Math.abs(t - wide / 2) * 1.3 + Math.min(2, gap - bl) * 0.7 + S.walls[o].windows.length * 0.25 - (kind === "clear" ? 1.6 : 0) + (S.walls[(s + 1) % 4].windows.length + S.walls[(s + 3) % 4].windows.length) * 0.5;
         if (!best || v > best.v) best = { v, s, q, t: small ? within(q, q[0] < 0.2 ? 0 : wide, bw + 0.1) : t, wide, gap };
       }
@@ -223,6 +224,12 @@
       LAY.greenery(S, 1);
     },
     bathroom(S, L) {
+      // a cloakroom: the WC on the wall away from the door, and a small basin if there's a wall for it
+      if (S.area < 1.9) {
+        const k = [0, 1, 2, 3].map((s) => ({ s, q: S.span(s, "clear"), d: S.walls[s].doors.length, o: S.walls[(s + 2) % 4].doors.length })).filter((e) => size(e.q) > 0.44).sort((a, b) => a.d - b.d || b.o - a.o || S.across(b.s) - S.across(a.s))[0]; if (!k) return;
+        S.put("wc", k.s, mid(k.q), 0.37, { fromPlan: true });
+        const n = [(k.s + 1) % 4, (k.s + 3) % 4].map((s) => ({ s, q: S.span(s) })).filter((e) => size(e.q) > 1.3 && S.across(e.s) > 1.0)[0]; if (n) S.put("vanity", n.s, k.s === 0 || k.s === 3 ? n.q[1] - 0.3 : n.q[0] + 0.3, 0.25, { len: 0.45, basins: 1 }); return;
+      }
       const far = [0, 1, 2, 3].map((k) => ({ k, q: S.span(k, "clear"), d: S.walls[k].doors.length })).sort((a, b) => a.d - b.d || size(a.q) - size(b.q)); let tub = null;
       for (const e of far) { const l = size(e.q); if (l >= 1.55 && S.across(e.k) >= 1.75 && l <= 2.6) { tub = e; break; } }
       if (!tub) tub = far.find((e) => size(e.q) >= 1.6 && S.across(e.k) >= 1.75);
@@ -269,8 +276,11 @@
   // one room's furniture; an open-plan space is split along its length and each part arranged as its own kind of room
   function layout(room, grid, look, home) {
     const parts = [], [x0, y0, x1, y1] = room.px, W = (x1 - x0) * grid.mpp, D = (y1 - y0) * grid.mpp, kinds = [room.type, ...(room.uses || [])];
-    if (kinds.length > 1 && W * D >= 18 && Math.max(W, D) >= 5) {
-      const n = Math.min(kinds.length, 3, Math.max(2, Math.floor(Math.max(W, D) / 3.2))), share = { living: 1.25, kitchen: 1, dining: 0.9, bedroom: 1, study: 0.8 }, use = kinds.slice(0, n), sum = use.reduce((s, k) => s + (share[k] || 1), 0); let a = 0;
+    // a very large living space is furnished as several: a table, a second place to sit, a corner to work in
+    const long = Math.max(W, D), room4 = Math.min(5, Math.floor(long / 4.3));
+    if (["living", "kitchen", "dining"].includes(room.type) && W * D > 42 && Math.min(W, D) > 3) for (const extra of [kinds.includes("living") ? null : "living", kinds.includes("dining") || home.has.dining ? null : "dining", "study", "living"]) if (extra && kinds.length < room4) kinds.push(extra);
+    if (kinds.length > 1 && W * D >= 18 && long >= 5) {
+      const n = Math.min(kinds.length, W * D > 42 ? 5 : 3, Math.max(2, Math.floor(long / 3.2))), share = { living: 1.25, kitchen: 1, dining: 0.9, bedroom: 1, study: 0.8 }, use = kinds.slice(0, n), sum = use.reduce((s, k) => s + (share[k] || 1), 0); let a = 0;
       use.forEach((type) => { const b = a + (share[type] || 1) / sum; parts.push({ type, px: W >= D ? [x0 + (x1 - x0) * a, y0, x0 + (x1 - x0) * b, y1] : [x0, y0 + (y1 - y0) * a, x1, y0 + (y1 - y0) * b] }); a = b; });
     } else parts.push({ type: room.type, px: room.px });
     return parts.flatMap((p) => {
@@ -313,11 +323,13 @@
     // the last step before the flat is built in 3D (shell.js): each room's paint, floor and ceiling, and its windows
     finish(P) {
       const L = P.look, s = P.model.metresPerPx;
-      L.tileMean = { travertine: "#e6dac5", porcelain: "#d3cfc7" }[L.tile] || "#dedad2";
+      L.tileMean = L.tileColor || { travertine: "#e6dac5", porcelain: "#d3cfc7" }[L.tile] || "#dedad2";
       for (const r of P.rooms) {
         const o = L.rooms[r.id] || {}, xs = r.outline.map((p) => p[0]), ys = r.outline.map((p) => p[1]), W = (Math.max(...xs) - Math.min(...xs)) * s, D = (Math.max(...ys) - Math.min(...ys)) * s;
+        if (o.tiles === "none") r.tiles = "none";
         if (r.type !== "terrace" && !r.wallColor) r.wallColor = T.Look.wallOf(L, r);
-        const cls = o.floorClass || (["living", "hall", "dining", "study", "other"].includes(r.type) && L.houseFloor && T.Look.FLOOR_CLASS[L.houseFloor]);
+        const open = r.type === "kitchen" && (r.uses || []).some((u) => u === "living" || u === "dining");   // one floor runs through an open-plan space
+        const cls = o.floorClass || (open && (T.Look.FLOOR_CLASS[L.houseFloor] || 2)) || (["living", "hall", "dining", "study", "other"].includes(r.type) && L.houseFloor && T.Look.FLOOR_CLASS[L.houseFloor]);
         if (cls && r.type !== "terrace" && T.setRoomFloor) T.setRoomFloor(P, r, cls);
         const ceiling = o.ceiling || L.ceiling; r.ceiling = ceiling === "tray" && W > 3.3 && D > 3.3 && ["living", "bedroom", "dining"].includes(r.type) ? "tray" : undefined;
       }

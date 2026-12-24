@@ -115,10 +115,21 @@ export async function planImageFor(c) {
   return cv.toDataURL("image/png");
 }
 
-// what the backend's furnish call would say it saw, by room type
+// what the backend's furnish call would say it saw in the Mayfair photos, by room type
+const HOUSE = { trim: "#2b211b", window_frame: "#4b3a2c", wood: "#3d2c21", metal: "brass" };
 export const FURNISH = {
-  living: { floor: "oak", walls: "#d9d4c7", items: [{ type: "rug", x: 0.5, y: 0.5, faces: "down", w: 2.6, d: 1.8, color: "#d9d2c4" }, { type: "sofa", x: 0.5, y: 0.8, faces: "up", len: 2.2, color: "#7d8a99" }, { type: "armchair", x: 0.2, y: 0.4, faces: "right", color: "#c9b79c" }, { type: "coffee", x: 0.5, y: 0.5, faces: "down", w: 1.1, d: 0.6 }, { type: "plant", x: 0.9, y: 0.12, faces: "down" }] },
-  bedroom: { floor: "carpet", walls: "#c9d3cc", items: [{ type: "bed", x: 0.45, y: 0.4, faces: "down", w: 1.6, d: 2.1, color: "#a9b4a3" }, { type: "nightstand", x: 0.15, y: 0.1, faces: "down" }, { type: "wardrobe", x: 0.92, y: 0.5, faces: "left", len: 1.6 }] },
-  bathroom: { floor: "stone", items: [{ type: "bath", x: 0.5, y: 0.15, faces: "down", len: 1.6 }, { type: "vanity", x: 0.5, y: 0.9, faces: "up", len: 1.0 }] },
+  living: {
+    floor: "oak", walls: "#ece7dd", style: { ...HOUSE, floor_pattern: "herringbone", ceiling: "tray", window_type: "full", curtains: "curtains", curtain_color: "#b9ab97" },
+    items: [
+      { type: "rug", x: 0.5, y: 0.52, faces: "down", w: 3.2, d: 2.4, color: "#e2dcd1" }, { type: "sofa", x: 0.5, y: 0.82, faces: "up", len: 2.5, color: "#e0d8ca", accent: ["#8a7560", "#2c3550", "#d8cdbd"] },
+      { type: "coffeeRound", x: 0.5, y: 0.52, faces: "down", r: 0.55 }, { type: "armchair", x: 0.2, y: 0.45, faces: "right", color: "#d6cbbb", accent: ["#2c3550"] }, { type: "armchair", x: 0.8, y: 0.45, faces: "left", color: "#d6cbbb", accent: ["#2c3550"] },
+      { type: "sideboard", x: 0.5, y: 0.06, faces: "down", len: 2, color: "#1d4f86" }, { type: "ottoman", x: 0.7, y: 0.2, faces: "down", w: 0.8, d: 0.7, color: "#1f6b78" },
+    ],
+  },
+  bedroom: {
+    floor: "carpet", walls: "#e6dfd4", style: { ...HOUSE, ceiling: "tray", curtains: "curtains", curtain_color: "#b9ab97", window_type: "full" },
+    items: [{ type: "bed", x: 0.45, y: 0.35, faces: "down", w: 1.8, d: 2.1, color: "#b9ad9b", accent: ["#6b5038"] }, { type: "nightstand", x: 0.15, y: 0.1, faces: "down" }, { type: "nightstand", x: 0.75, y: 0.1, faces: "down" }, { type: "bench", x: 0.45, y: 0.72, faces: "down", len: 1.4, color: "#d8cdb9" }, { type: "wardrobe", x: 0.92, y: 0.5, faces: "left", len: 1.6 }],
+  },
+  bathroom: { floor: "stone", walls: "#e6d9c4", style: { ...HOUSE, tiles: "travertine", metal: "chrome" }, items: [{ type: "bath", x: 0.5, y: 0.15, faces: "down", len: 1.6 }, { type: "vanity", x: 0.5, y: 0.9, faces: "up", len: 1.0 }] },
   kitchen: { floor: "tile", walls: "#eef0ec", items: [{ type: "counter", x: 0.5, y: 0.08, faces: "down", len: 3 }, { type: "table", x: 0.5, y: 0.62, faces: "down", w: 1.4, d: 0.8 }] },
 };

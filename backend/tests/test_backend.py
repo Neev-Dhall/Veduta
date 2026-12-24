@@ -296,6 +296,24 @@ def _jpeg(color=(200, 180, 160)) -> bytes:
     return buf.getvalue()
 
 
+def test_furnish_style_keeps_only_what_the_tour_understands():
+    raw = {
+        "floor": "oak", "items": [],
+        "style": {"floor_pattern": "herringbone", "ceiling": "vaulted", "trim": "#2B211B", "window_frame": "bronze", "metal": "brass", "mood": "calm"},
+    }
+    assert normalize_furniture(raw)["style"] == {"floor_pattern": "herringbone", "metal": "brass", "trim": "#2b211b"}
+    assert normalize_furniture({"floor": None, "items": [], "style": "nice"})["style"] == {}
+
+
+def test_every_style_word_is_used_by_the_walk_through():
+    from core.furnish import STYLE_COLOURS, STYLE_WORDS
+
+    js = (Path(__file__).resolve().parents[2] / "public" / "tour" / "js")
+    source = (js / "look.js").read_text() + (js / "interior.js").read_text()
+    for key in [*STYLE_WORDS, *STYLE_COLOURS]:
+        assert key in source, f"{key} is asked for but never used"
+
+
 def test_furnish_endpoint(tmp_path):
     from fastapi.testclient import TestClient
 

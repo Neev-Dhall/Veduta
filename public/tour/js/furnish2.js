@@ -562,7 +562,7 @@
       island(g, o) {
         const w = o.w || 1.3, d = o.d || 2.4;
         RB(g, w - 0.08, 0.86, d - 0.08, 0.01, lacquer(o.color || "#3c3a37"), 0, 0, 0);
-        RB(g, w, 0.04, d, 0.008, stone(marble, 0.2), 0, 0.86, 0);
+        RB(g, w, 0.04, d, 0.008, LK.worktop && LK.worktop !== "marble" ? gloss(LK.worktop) : stone(marble, 0.2), 0, 0.86, 0);
         for (let i = 0; i < 3; i++) { const st = new THREE.Group(); st.position.set(w / 2 + 0.32, 0, -d / 3 + (i * d) / 3); st.rotation.y = -Math.PI / 2;
           if (o.color) SB(st, 0.38, 0.2, 0.05, 0.02, fabric(o.seat || "#cfc4b2", 0.8), 0, 0.78, -0.17, { crown: 0.008, crease: 0.001, seed: i });
           RB(st, 0.4, 0.06, 0.4, 0.03, fabric(o.seat || "#cfc4b2", 0.8), 0, 0.68, 0); CY(st, 0.02, 0.02, 0.68, brassy(0.3), 0, 0, 0, 10); CY(st, 0.18, 0.2, 0.015, brassy(0.3)); g.add(st); }
@@ -579,7 +579,8 @@
         g = (() => { const q = new THREE.Group(); q.position.x = (-tw / 2) * (o.tallAt || 1); g.add(q); return q; })();
         RB(g, L, 0.82, D, 0.006, lac, 0, 0.06, 0);
         RB(g, L, 0.06, D - 0.06, 0.005, matte("#2a2724", 0.6), 0, 0, -0.03);
-        RB(g, L + 0.02, 0.035, D + 0.02, 0.006, stone(marble, 0.2), 0, 0.88, 0);
+        const top = LK.worktop && LK.worktop !== "marble" ? gloss(LK.worktop) : stone(marble, 0.2);
+        RB(g, L + 0.02, 0.035, D + 0.02, 0.006, top, 0, 0.88, 0);
         const upper = o.upper !== false;   // false under a window: no splashback or wall cupboards over the glass
         if (upper) { RB(g, L, 0.62, 0.01, 0.002, stone(marble, 0.25), 0, 0.915, -D / 2 + 0.005); RB(g, L, 0.72, 0.36, 0.006, lac, 0, 1.55, -D / 2 + 0.18); }
         const n = Math.round(L / 0.6);

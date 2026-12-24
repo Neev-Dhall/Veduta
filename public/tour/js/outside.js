@@ -157,9 +157,15 @@
       // cars along the kerbs
       const cars = []; lines.filter((r) => !r.foot && r.w >= 5.5).forEach((r, ri) => { const p = r.p.map(at); for (let a = 0; a + 1 < p.length; a++) { const dx = p[a + 1][0] - p[a][0], dz = p[a + 1][1] - p[a][1], l = Math.hypot(dx, dz); for (let t = 4; t < l - 4 && cars.length < 360; t += 5.6) for (const sd of [-1, 1]) if (hash(ri * 31 + a, Math.round(t) * sd) > 0.5) cars.push([p[a][0] + (dx * t) / l - (dz / l) * sd * (r.w / 2 - 1), p[a][1] + (dz * t) / l + (dx / l) * sd * (r.w / 2 - 1), Math.atan2(dz, dx), hash(ri + a, Math.round(t * 3) + sd)]); } });
       if (cars.length) {
-        const body = (w, h, d, y, mat) => { const m = new THREE.InstancedMesh(new THREE.BoxGeometry(w, h, d), mat, cars.length), c = new THREE.Color(); cars.forEach(([x, z, a, k2], i) => { m4.compose(new THREE.Vector3(x, GY + y, z), qt.setFromAxisAngle(up, -a), new THREE.Vector3(1, 1, 1)); m.setMatrixAt(i, m4); m.setColorAt(i, c.set(mat.userData.glass ? "#1c2024" : ["#d9dadb", "#1e2023", "#6d7378", "#2c4668", "#7c2421", "#b9bcbe"][Math.floor(k2 * 6)]).convertSRGBToLinear()); }); m.userData.car = true; group.add(m); };
+        const body = (geo, y, mat, hex) => { const m = new THREE.InstancedMesh(geo, mat, cars.length), c = new THREE.Color(); cars.forEach(([x, z, a, k2], i) => { m4.compose(new THREE.Vector3(x, GY + y, z), qt.setFromAxisAngle(up, -a), new THREE.Vector3(1, 1, 1)); m.setMatrixAt(i, m4); m.setColorAt(i, c.set(hex || ["#d9dadb", "#1e2023", "#6d7378", "#2c4668", "#7c2421", "#b9bcbe"][Math.floor(k2 * 6)]).convertSRGBToLinear()); }); m.userData.car = true; group.add(m); };
         const paint = outMat({ color: 0xffffff }), glass = outMat({ color: 0xffffff }); glass.userData.glass = true;
-        body(4.2, 0.62, 1.75, 0.6, paint); body(2.3, 0.5, 1.55, 1.12, glass); body(2.0, 0.06, 1.5, 1.4, paint);
+        // side profiles pushed out to the car's width: bodywork with wheel arches, a raked glass cabin, a roof, and wheels
+        const profile = (pts, wide, bevel, arches) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); if (arches) { s.lineTo(1.72, 0.2); s.absarc(1.32, 0.2, 0.36, 0, Math.PI, false); s.lineTo(-0.96, 0.2); s.absarc(-1.32, 0.2, 0.36, 0, Math.PI, false); } s.closePath(); const g = new THREE.ExtrudeGeometry(s, { depth: wide - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelSegments: 2, curveSegments: 7, steps: 1 }); g.translate(0, 0, -(wide - bevel * 2) / 2); return g; };
+        body(profile([[-2.05, 0.24], [-2.1, 0.62], [-1.95, 0.84], [-1.2, 0.92], [0.95, 0.9], [1.75, 0.76], [2.06, 0.6], [2.08, 0.24]], 1.74, 0.09, true), 0, paint);
+        body(profile([[-1.72, 0.9], [-1.2, 1.36], [0.12, 1.38], [0.92, 0.9]], 1.5, 0.1), 0, glass, "#20262c");
+        body(profile([[-1.2, 1.36], [-0.95, 1.44], [-0.05, 1.45], [0.14, 1.37]], 1.42, 0.07), 0, paint);
+        const wheel = new THREE.CylinderGeometry(0.31, 0.31, 1.7, 18); wheel.rotateX(Math.PI / 2); const back = wheel.clone(); wheel.translate(1.32, 0.31, 0); back.translate(-1.32, 0.31, 0);
+        body(wheel, 0, glass, "#17181a"); body(back, 0, glass, "#17181a");
       }
 
       // ---- trees: mapped ones, and planting through parks and gardens ----

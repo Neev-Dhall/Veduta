@@ -187,7 +187,7 @@
       const [x0, y0, x1, y1] = r.px.map((v) => Math.round(v));
       const big = (x1 - x0) * mpp > 3.5 && (y1 - y0) * mpp > 3.5;
       return {
-        id: r.id, name: r.name, floor: "plan", type: r.type,
+        id: r.id, name: r.name, floor: "plan", type: r.type, uses: r.uses,
         outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], media: [],
         links: rooms.filter((o) => o !== r && near(r, o)).map((o) => ({ to: o.id })),
         big,

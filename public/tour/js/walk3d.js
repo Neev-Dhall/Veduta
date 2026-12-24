@@ -92,7 +92,7 @@
       const lin = (hex) => new THREE.Color(hex).convertSRGBToLinear();
       const scene = new THREE.Scene();
       scene.background = lin("#cddbe4");
-      const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 400);
+      const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 3000);
       camera.rotation.order = "YXZ";
       const FX = T.Realism ? T.Realism.create({ THREE, renderer, scene, camera }) : null;
       const still = FX ? FX.reduceMotion : window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -476,7 +476,7 @@
       // F holds the furniture now in the scene; Arrange swaps in a live, movable copy while you rearrange
       const F = { group: null, blocked: null };
       if (T.buildFurniture && P.furnishing) {
-        const built = T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso: anis });
+        const built = T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso: anis, baked });
         F.group = built.group; F.blocked = built.blocked; F.lamps = built.lamps;
         scene.add(F.group);
       }
@@ -495,29 +495,15 @@
       }
       const rebake = () => { if (gi) gi.bake([finishes, F.group], lamps.concat((F.group && F.group.visible && F.lamps) || [])); settle(); };
 
-      // Surroundings: park below and a loose skyline, so windows look out onto something. How high up the flat is
-      // decides the view: property.elevation (metres), else the floor's name ("Seventh floor", "2nd floor"), else a
-      // garden or conservatory means the ground floor; unknown is taken as a first floor. Near the ground the
-      // outlook is street trees and two- to four-storey buildings rather than a city seen from above.
-      const elev = (() => {
-        if (Number.isFinite(P.elevation)) return P.elevation;
-        const fl = (P.floors || []).map((f) => f.name || "").join(" ").toLowerCase();
-        const num = /(\d+)\s*(?:st|nd|rd|th)?\s*floor/.exec(fl);
-        if (num) return +num[1] * 3.4;
-        const word = ["ground", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"].findIndex((w) => fl.includes(w + " floor"));
-        if (word >= 0) return word * 3.4;
-        const names = P.rooms.map((r) => r.name).join(" ");
-        if (/penthouse|roof/i.test([names, P.address, P.subtitle].join(" "))) return 24;   // before "garden": a roof garden is up high
-        if (/garden|patio|conservatory|orangery/i.test(names)) return 0;
-        return 3.4;
-      })();
-      const GY = -Math.max(0.15, elev), low = elev < 12;
+      // Surroundings: the real buildings round the property once building.js has looked them up; until then, or with no
+      // address, a street of terraces. The floor the flat is on sets how far above the street it all sits.
+      const uni = T.Outlook.uniforms(THREE);
       const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, fog: false,
-        uniforms: { top: { value: lin("#6f98c6") }, mid: { value: lin("#bcd2e4") }, hor: { value: lin("#efe3cf") }, uTime: fxTime, gain: { value: FX && FX.hdr ? 1.75 : 1 } },
+        uniforms: Object.assign({ top: { value: lin("#6f98c6") }, mid: { value: lin("#bcd2e4") }, hor: { value: lin("#efe3cf") }, uTime: fxTime, gain: { value: FX && FX.hdr ? 1.75 : 1 } }, uni),
         vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
         // drifting clouds (value-noise fbm projected onto a sky dome)
-        fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 hor; uniform float uTime; uniform float gain; varying vec3 vP;
+        fragmentShader: T.Outlook.PARS + `uniform vec3 top; uniform vec3 mid; uniform vec3 hor; uniform float uTime; uniform float gain; varying vec3 vP;
           float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
           float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
             return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + 1.0), f.x), f.y); }
@@ -532,24 +518,16 @@
               vec3 cloud = mix(vec3(0.80, 0.80, 0.82), vec3(1.05, 1.02, 0.98), smoothstep(0.5, 0.9, fbm(uv + vec2(0.07, 0.11))));
               c = mix(c, cloud, cl * 0.9);
             }
-            gl_FragColor = vec4(c * gain, 1.0);
+            c *= gain;
+            if (svOn > 0.0 && svBlind < 0.5) c = mix(c, svLook(vP), svOn * (1.0 - step(0.0005, textureCube(svNear, vP).r)) * smoothstep(-0.02, 0.03, h));   // the photograph's own sky
+            gl_FragColor = vec4(c, 1.0);
           }`,
       }));
       sky.position.set(W / 2, 0, D / 2); sky.renderOrder = -1;
       scene.add(sky);
       scene.background = null;
       // outside is several stops brighter than the room, so (as in a photo) the view out is bright and hazy
-      scene.fog = FX && FX.hdr ? new THREE.Fog(lin("#d3dee8").multiplyScalar(1.5), 60, 620) : new THREE.Fog(lin("#e6ddd0"), 60, 330);
-      const grass = (() => {
-        const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d"), img = g.createImageData(256, 256);
-        for (let i = 0; i < 256 * 256; i++) { const n = 0.85 + hash(i, 9) * 0.3; img.data[i * 4] = 98 * n; img.data[i * 4 + 1] = 128 * n; img.data[i * 4 + 2] = 74 * n; img.data[i * 4 + 3] = 255; }
-        g.putImageData(img, 0, 0);
-        const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(160, 160); t.encoding = THREE.sRGBEncoding; return t;
-      })();
-      const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ map: grass, roughness: 1 }));
-      ground.rotation.x = -Math.PI / 2;
-      ground.position.set(W / 2, GY, D / 2);
-      scene.add(ground);
+      scene.fog = FX && FX.hdr ? new THREE.Fog(lin("#cfdbe6").multiplyScalar(1.45), 90, 1700) : new THREE.Fog(lin("#e6ddd0"), 60, 330);
       // A shared crown with gaps between twigs and dappled light across leaf clusters.
       const foliage = (() => {
         const c = document.createElement("canvas"); c.width = c.height = 512;
@@ -577,66 +555,18 @@
         const map = new THREE.CanvasTexture(c); map.encoding = THREE.sRGBEncoding;
         return new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, alphaTest: 0.42 });
       })();
-      const nTrees = low ? 260 : 420;
-      const canopy = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2), foliage, nTrees * 3);
-      const crownScale = new THREE.Vector3(), tilt = new THREE.Matrix4();
-      let crowns = 0;
-      const tc = new THREE.Color();
-      const trunks = low ? new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.26, 1, 7), new THREE.MeshStandardMaterial({ color: lin("#5b4a3b"), roughness: 1 }), nTrees) : null;
-      for (let i = 0; i < nTrees; i++) {
-        let x = W / 2 - 160 + hash(i, 11) * 190, z = D / 2 + 25 + hash(i, 12) * 170, r = 4 + hash(i, 13) * 4;
-        if (low) {   // street and garden trees all round, none against the house itself
-          const a = hash(i, 11) * Math.PI * 2, dist = Math.hypot(W, D) / 2 + 9 + Math.pow(hash(i, 12), 1.5) * 130;
-          x = W / 2 + Math.cos(a) * dist; z = D / 2 + Math.sin(a) * dist; r = 2.2 + hash(i, 13) * 2.8;
-        } else if (x > W / 2 - 15 && z < D / 2 + 40) continue;
-        const ty = low ? r * 0.9 + 1.2 : r * 1.3;
-        crownScale.set(r, r * (0.8 + hash(i, 14) * 0.4), 1);
-        tc.setHSL(0.20 + hash(i, 15) * 0.1, 0.25 + hash(i, 17) * 0.25, 0.42 + hash(i, 16) * 0.24).convertSRGBToLinear();
-        for (let j = 0; j < 3; j++) {
-          m4.makeRotationY((j + hash(i, 18)) * Math.PI / 3);
-          m4.multiply(tilt.makeRotationX(j === 2 ? -0.9 : 0.24));
-          m4.scale(crownScale); m4.setPosition(x, GY + ty + j * r * 0.08, z);
-          canopy.setMatrixAt(crowns, m4); canopy.setColorAt(crowns++, tc);
-        }
-        if (trunks) { m4.makeScale(1, ty, 1); m4.setPosition(x, GY + ty / 2, z); trunks.setMatrixAt(i, m4); }
+      let outside = null, outlook = null, placeInfo = null;
+      function setOutside(info) {
+        placeInfo = info;
+        const north = Number.isFinite(P.north) ? P.north : info.square || 0;
+        const next = T.Outside.build({ THREE, W, D, elev: info.elevation, north, data: info.found ? info : null, hdr: !!(FX && FX.hdr), coarse, foliage, uni });
+        if (outside) { scene.remove(outside.group); outside.dispose(); }
+        outside = next; scene.add(outside.group);
+        if (outlook) outlook.placed(info, outside, north);
+        renderer.shadowMap.needsUpdate = true; settle(); if (FX && FX.hdr) probeDue = performance.now() + 120;
+        if (placeChip) placeChip(info);
       }
-      canopy.count = crowns;
-      scene.add(canopy);
-      if (trunks) scene.add(trunks);
-      // skyline: stone, brick and glass blocks with window grids, further out
-      const facade = (() => {
-        const c = document.createElement("canvas"); c.width = c.height = 512; const g = c.getContext("2d");
-        g.fillStyle = "#e4dccd"; g.fillRect(0, 0, 512, 512);
-        const cols = low ? 6 : 12, rows = low ? 3 : 10, w = 512 / cols, h = 488 / rows;
-        for (let j = 0; j < rows; j++) {
-          const y = j * h + 24;
-          g.fillStyle = "#988d82"; g.fillRect(0, y, 512, 4);
-          for (let i = 0; i < cols; i++) {
-            const x = (i + 0.2) * w;
-            g.fillStyle = "#494942"; g.fillRect(x, y + h * 0.17, w * 0.6, h * 0.65);
-            g.fillStyle = hash(i, j) > 0.84 ? "#cfbd97" : hash(j, i) > 0.5 ? "#55606a" : "#84909b";
-            g.fillRect(x + 2, y + h * 0.21, w * 0.6 - 4, h * 0.6);
-            g.fillStyle = "#fff5df"; g.fillRect(x - 3, y + h * 0.82, w * 0.6 + 6, 3);
-            g.fillRect(x + w * 0.3, y + h * 0.17, 2, h * 0.65);
-          }
-        }
-        const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
-      })();
-      const city = [];
-      for (let i = 0; i < 140; i++) {
-        const a = hash(i, 1) * Math.PI * 2, dist = (low ? 50 : 110) + hash(i, 2) * 170;
-        if (!low && Math.cos(a) < -0.2 && Math.sin(a) > 0.1 && dist < 230) continue;   // keep the park open
-        const w = low ? 9 + hash(i, 3) * 10 : 14 + hash(i, 3) * 26;
-        const h = low ? 6.5 + hash(i, 4) * (hash(i, 6) > 0.9 ? 14 : 6) : 12 + hash(i, 4) * (hash(i, 6) > 0.93 ? 110 : 34);
-        city.push([W / 2 + Math.cos(a) * dist, D / 2 + Math.sin(a) * dist, w, h, hash(i, 7)]);
-      }
-      const cityMesh = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ map: facade, color: 0xffffff, roughness: 0.85 }), city.length);
-      const bc = new THREE.Color();
-      city.forEach(([x, z, w, h, k], i) => {
-        m4.makeScale(w, h, w * 0.8); m4.setPosition(x, GY + h / 2, z); cityMesh.setMatrixAt(i, m4);
-        bc.set(k < 0.45 ? "#efe6d6" : k < 0.75 ? "#c99a7d" : k < 0.9 ? "#d6dadc" : "#b8c6cf").convertSRGBToLinear(); cityMesh.setColorAt(i, bc);
-      });
-      scene.add(cityMesh);
+      let placeChip = null;
 
       // ---- Movement and collision ----
       const R = 0.22;
@@ -916,7 +846,7 @@
         while (FX.held() < n && guard++ < n + 40) { softSun(FX.held()); FX.render(performance.now() / 1000 + guard, true); }
       }
       function frame(now) {
-        if (!alive()) { if (gi) gi.dispose(); surfaces.dispose(); if (FX) FX.dispose(); renderer.dispose(); return; }
+        if (!alive()) { if (gi) gi.dispose(); surfaces.dispose(); if (outlook) outlook.dispose(); if (outside) outside.dispose(); if (FX) FX.dispose(); renderer.dispose(); return; }
         requestAnimationFrame(frame);
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first rAF time can be before `last`
         last = now;
@@ -974,7 +904,6 @@
         viewYaw += dYaw * kl; viewPitch += (pitch - viewPitch) * kl;
         camera.position.set(pos.x, 1.6 + bobY, pos.z);
         camera.rotation.set(viewPitch + (still ? 0 : Math.sin(swayT * 0.83) * 0.0016), viewYaw, roll);
-        if (outlook) outlook.update(camera.position);
         const fovWant = fovNow();
         if (Math.abs(camera.fov - fovWant) > 0.01) { camera.fov += (fovWant - camera.fov) * (still ? 1 : 1 - Math.exp(-dt * 4)); camera.updateProjectionMatrix(); }
         // clouds passing the sun
@@ -1012,11 +941,27 @@
       T.__w3 = {
         renderer, scene, camera, THREE, fx: FX, get furniture() { return F.group; },
         render: () => (FX ? FX.render(performance.now() / 1000) : renderer.render(scene, camera)),
-        photo, gi, shell, settle, rebake,
+        photo, gi, shell, settle, rebake, sun, get outside() { return outside; }, get place() { return placeInfo; },
         refreshProbe: () => { rebake(); if (FX && FX.hdr) probeDue = performance.now() + 100; },
       };
       // the real view out of the windows from Google Street View, when there's a key; the drawn scenery otherwise
-      const outlook = T.Outlook ? T.Outlook.attach({ THREE, scene, root, P, alive, drawn: [sky, ground, canopy, cityMesh].concat(trunks || []) }) : null;
+      outlook = T.Outlook.attach({ THREE, renderer, root, P, alive, uni, onChange: () => { settle(); if (FX && FX.hdr) probeDue = performance.now() + 60; } });
+      // how high up the flat is, how that's known, and a way to correct it
+      placeChip = (() => {
+        const el = document.createElement("div"); el.className = "w3-height"; el.setAttribute("role", "group"); el.setAttribute("aria-label", "Floor the flat is on");
+        el.innerHTML = `<button type="button" class="w3-floor-down" aria-label="One floor down">−</button><span aria-live="polite"></span><button type="button" class="w3-floor-up" aria-label="One floor up">+</button>`;
+        const line = el.querySelector("span"), note = document.createElement("p"); note.className = "w3-height-note";
+        const step = (d) => placeInfo && T.Building.setFloor(P, Math.max(-1, Math.min(60, placeInfo.floor + d))).then((i) => alive() && setOutside(i));
+        el.querySelector(".w3-floor-down").addEventListener("click", () => step(-1)); el.querySelector(".w3-floor-up").addEventListener("click", () => step(1));
+        const style = root.querySelector(".w3-style"); if (style) style.append(el, note);
+        return (i) => {
+          line.textContent = `${i.floorName} · ${Math.max(0, Math.round(i.eye))} m up`;
+          el.title = T.Building.describe(i); note.textContent = i.found ? `Building about ${Math.round(i.heightNow)} m tall. Map © OpenStreetMap contributors${i.basis === "surveyed" ? "; height: Environment Agency survey" : ""}.` : "";
+          note.hidden = !note.textContent;
+        };
+      })();
+      setOutside(T.Building.place(P, { found: false, buildings: [] }));
+      T.Building.lookup(P).then((info) => { if (alive() && (info.found || info.buildings.length)) setOutside(Object.assign(info, { found: info.found || info.buildings.length > 0 })); });
       if (T.Decorate) T.Decorate.attach({ root, THREE, scene, camera, renderer, canvas, wallMesh, M, G, GW, GH, cs, H, s, P, alive });
       if (T.Arrange && F.group) gate = T.Arrange.attach({
         root, THREE, scene, camera, renderer, canvas, wallMesh, F, P, s, cs, GW, GH, aniso: anis, alive, visible: () => visible(),

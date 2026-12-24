@@ -70,6 +70,8 @@
     const glow = (hex, glowHex, k = 0.8) => M("glow" + hex + glowHex, () => new THREE.MeshStandardMaterial({ color: lin(hex), emissive: lin(glowHex), emissiveIntensity: k, roughness: 0.9, side: THREE.DoubleSide }));
     const mirror = () => M("mir", () => new THREE.MeshStandardMaterial({ color: lin("#dfe6e8"), metalness: 1, roughness: 0.03, envMapIntensity: 1.2 }));
     const water = () => M("water", () => new THREE.MeshStandardMaterial({ color: lin("#1f8f94"), roughness: 0.06, metalness: 0, envMapIntensity: 0.35, emissive: lin("#0b4a4c"), emissiveIntensity: 0.55 }));
+    // a spray of small leaves on a card
+    const spray = (hex) => M("spray" + hex, () => { const tx = srgb(canvasTex(128, 128, (g, w, h) => { g.clearRect(0, 0, w, h); for (let i = 0; i < 46; i++) { const a = rnd() * 6.3, r = Math.sqrt(rnd()) * 50, l = 150 + rnd() * 105; g.save(); g.translate(64 + Math.cos(a) * r, 64 + Math.sin(a) * r); g.rotate(rnd() * 6.3); g.fillStyle = `rgb(${l},${l},${l * 0.9})`; g.beginPath(); g.ellipse(0, 0, 9, 4.5, 0, 0, 6.3); g.fill(); g.restore(); } })); const m = new THREE.MeshStandardMaterial({ map: tx, color: lin(hex), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.75, envMapIntensity: 0.3 }); const c = lin(hex); m.userData.albedo = [c.r * 0.6, c.g * 0.6, c.b * 0.6]; return m; });
     const leaf = (hex) => M("leaf" + hex, () => new THREE.MeshStandardMaterial({ color: lin(hex), roughness: 0.8, envMapIntensity: 0.3 }));
 
     // ---- geometry ----
@@ -544,13 +546,19 @@
       planter(g, o) {
         const L = o.len || 3, W = o.w || 0.5;
         RB(g, L, 0.55, W, 0.01, metal("#5a4636", 0.6), 0, 0, 0);
-        const n = Math.max(1, Math.round(L / 0.38));
-        for (let i = 0; i < n; i++) {
-          const x = -L / 2 + ((i + 0.5) * L) / n;
-          SP(g, 0.22, leaf(i % 3 === 1 ? "#3f6431" : "#4f7a3c"), x, 0.72, (rnd() - 0.5) * 0.08, 1, 0.85, 1);
-          SP(g, 0.13, leaf("#5d8a45"), x + 0.1, 0.84, 0.05);
-          if (i % 2 === 0) for (let k = 0; k < 4; k++) CY(g, 0.012, 0.016, 0.16, matte("#6c5aa8", 0.8), x - 0.08 + k * 0.05, 0.86, 0.12, 8);
+        // clipped box hedge with lavender showing through: a dark core under a skin of small leaf sprays
+        RB(g, L - 0.12, 0.3, W - 0.12, 0.08, matte("#26331c", 1), 0, 0.5, 0);
+        const n = Math.round(L * 95), key = `hedge${L.toFixed(2)},${W.toFixed(2)}`;
+        if (!geoCache.has(key)) {
+          const make = (count, size, fy) => { const pos = [], nor = [], uv = [], idx = []; const e = new THREE.Euler(), q = new THREE.Quaternion(), v = new THREE.Vector3();
+            for (let i = 0; i < count; i++) { const side = rnd(), x = (rnd() - 0.5) * (L - 0.06), top = side < 0.5, z = top ? (rnd() - 0.5) * (W - 0.06) : (side < 0.75 ? 1 : -1) * (W / 2 - 0.05), y = top ? fy + rnd() * 0.05 : 0.52 + rnd() * (fy - 0.52), s2 = size * (0.7 + rnd() * 0.6), o = pos.length / 3;
+              e.set(rnd() * 6.3, rnd() * 6.3, rnd() * 6.3); q.setFromEuler(e); const nm = new THREE.Vector3(0, top ? 1 : 0.5, top ? z * 2 : Math.sign(z)).normalize();
+              [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, c]) => { v.set(a * s2, c * s2, 0).applyQuaternion(q); pos.push(x + v.x, y + v.y, z + v.z); nor.push(nm.x, nm.y, nm.z); uv.push(a * 0.5 + 0.5, c * 0.5 + 0.5); }); idx.push(o, o + 1, o + 2, o, o + 2, o + 3); }
+            const ge = new THREE.BufferGeometry(); ge.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); ge.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); ge.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); ge.setIndex(idx); return ge; };
+          geoCache.set(key, [make(n * 4, 0.05, 0.82), make(Math.round(n * 0.5), 0.045, 0.94)]);
         }
+        const [leaves, flowers] = geoCache.get(key);
+        mesh(g, leaves, spray("#5d7a3c"), 0, 0, 0); mesh(g, flowers, spray("#7d72a8"), 0, 0, 0);
       },
       lounger(g) {
         const wd = wood(midOak, 0.6);
@@ -593,7 +601,7 @@
       grd.addColorStop(0, "rgba(0,0,0,0.55)"); grd.addColorStop(0.6, "rgba(0,0,0,0.22)"); grd.addColorStop(1, "rgba(0,0,0,0)");
       g2.fillStyle = grd; g2.fillRect(0, 0, w, h);
     });
-    const blobMat = new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false, opacity: 0.55, toneMapped: false });
+    const blobMat = new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false, opacity: opts.baked ? 0.2 : 0.55, toneMapped: false });
 
     // one node per item: node sits at the item's spot, its first child is the rotated piece, then its contact shadow
     function makeNode(it) {
@@ -691,6 +699,7 @@
       const mm = new THREE.Mesh(g, mat);
       mm.castShadow = cast; mm.receiveShadow = !mat.transparent;
       if (mat === blobMat) mm.renderOrder = 1;
+      if (mat.alphaTest > 0 && mat.map) mm.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: mat.map, alphaTest: mat.alphaTest });
       merged.add(mm);
     });
     return { group: merged, blocked, lamps };

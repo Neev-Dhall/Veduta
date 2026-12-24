@@ -510,3 +510,13 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
   .app-sub { display: none; }
   .w3-style { top: 104px; }
 }
+
+/* which floor the flat is on: sets how high the window view is taken from */
+.w3-height { display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: var(--radius-pill); background: var(--glass); color: var(--on-glass); font-size: 12px; white-space: nowrap; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.w3-height span { padding: 0 4px; font-variant-numeric: tabular-nums; }
+.w3-height button { width: 28px; height: 28px; border: 1px solid var(--hairline); border-radius: 50%; background: none; color: var(--on-glass); font-size: 15px; line-height: 1; cursor: pointer; }
+.w3-height button:hover { background: var(--glass-strong); }
+.w3-style p.w3-height-note { font-size: 11px; }
+.is-arranging .w3-height, .is-decorating .w3-height { display: none; }
+@media (pointer: coarse) { .w3-height button { width: 40px; height: 40px; } }
+@media (max-width: 760px) { .w3-style p.w3-height-note { display: none; } }

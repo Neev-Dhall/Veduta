@@ -182,8 +182,8 @@
         scene.add(F.group); shadows();
       };
       const H = P.model && P.model.wallHeight;
-      const goLive = () => { live = T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso, live: true }); swapIn(live); };
-      const goMerged = () => { live = null; swapIn(T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso })); unstick(); if (T.__w3 && T.__w3.rebake) T.__w3.rebake(); };
+      const goLive = () => { live = T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso, live: true, baked: !!(T.__w3 && T.__w3.gi) }); swapIn(live); };
+      const goMerged = () => { live = null; swapIn(T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso, baked: !!(T.__w3 && T.__w3.gi) })); unstick(); if (T.__w3 && T.__w3.rebake) T.__w3.rebake(); };
       const reblock = () => { if (live) { F.blocked = live.blockedFrom(live.nodes); unstick(); } };
       const pieces = () => P.furnishing.filter((f) => f.type !== "art");
 

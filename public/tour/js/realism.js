@@ -282,7 +282,7 @@
       const KEY = 0.36, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
       let adapt = 1, meterTarget = 1, lastT = null, meterN = 0, meterLog = null;
       // white balance, also as a camera does it: a room lit by warm lamps is corrected most of the way to neutral
-      const wbNow = new THREE.Vector3(1, 1, 1), wbWant = new THREE.Vector3(1, 1, 1), WB = 0.6;
+      const wbNow = new THREE.Vector3(1, 1, 1), wbWant = new THREE.Vector3(1, 1, 1), WB = 0.72;
       const meter = (hdr, t) => {
         if (!(meterN++ % 4)) {
           meterMat.uniforms.tHDR.value = hdr.texture;
@@ -291,7 +291,7 @@
           let acc = 0, wr = 0, wb = 0, wn = 0;
           for (let i = 0; i < MW * MH; i++) {
             const L = (meterPx[i * 4] / 255) * 14 - 10; acc += L * meterW[i];
-            const r = meterPx[i * 4 + 1] / 255, bl = meterPx[i * 4 + 2] / 255, near = Math.max(0, 1 - Math.hypot(r - 0.36, bl - 0.3) * 6) * Math.min(1.5, Math.max(0, L - (meterLog === null ? -3 : meterLog) + 0.3)) * (L < 1.6 ? 1 : 0);   // judged on pale surfaces, not the floor, strong colours or the windows
+            const r = meterPx[i * 4 + 1] / 255, bl = meterPx[i * 4 + 2] / 255, near = Math.max(0, 1 - Math.hypot(r - 0.38, bl - 0.28) * 3.4) * Math.min(1.5, Math.max(0, L - (meterLog === null ? -3 : meterLog) + 0.3)) * (L < 1.6 ? 1 : 0);   // judged on pale surfaces, not the floor, strong colours or the windows
             wr += r * near; wb += bl * near; wn += near;
           }
           if (wn > 20) {

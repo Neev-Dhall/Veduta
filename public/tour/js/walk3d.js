@@ -119,7 +119,8 @@
         scene.environment = pm.fromScene(env, 0.04).texture;
         pm.dispose();
       })();
-      scene.add(new THREE.HemisphereLight(lin("#f6f1ea"), lin("#b3a797"), 0.42));
+      // (with baked light only the surroundings outside use this: open shade under a bright sky)
+      scene.add(baked ? new THREE.HemisphereLight(lin("#e3ebf4"), lin("#b9b0a2"), 1.25) : new THREE.HemisphereLight(lin("#f6f1ea"), lin("#b3a797"), 0.42));
       // late-afternoon sun, low enough to come in through the windows: from the south-west (north-west south of
       // the equator), turned to match the plan using property.north (the compass bearing of "up" on the plan)
       const sun = new THREE.DirectionalLight(lin("#ffe6c4"), 3.3);

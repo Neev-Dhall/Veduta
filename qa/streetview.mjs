@@ -16,7 +16,10 @@ async function open(shots) {
   if (shots) {
     await page.addInitScript((at) => {
       const LL = (lat, lng) => ({ lat: () => lat, lng: () => lng });
-      window.google = { maps: { StreetViewStatus: { OK: "OK" }, StreetViewPreference: { NEAREST: "n" }, StreetViewSource: { OUTDOOR: "o" }, StreetViewPanorama: class {}, StreetViewService: class { getPanorama(q, cb) { cb({ location: { pano: "test", latLng: LL(at.lat, at.lng) }, imageDate: "2026-05" }, "OK"); } } } };
+      window.google = { maps: { StreetViewStatus: { OK: "OK" }, StreetViewPreference: { NEAREST: "n" }, StreetViewSource: { OUTDOOR: "o" }, StreetViewPanorama: class {
+        constructor(el, o) { window.__pano = this; this.o = o; this.pov = { ...o.pov }; this.zoom = o.zoom; this.on = {}; el.innerHTML = '<div style="position:absolute;inset:0;background:#8aa"></div>'; }
+        addListener(k, f) { (this.on[k] ||= []).push(f); return { remove() {} }; } fire(k) { (this.on[k] || []).forEach((f) => f()); }
+        getPov() { return this.pov; } setPov(p) { this.pov = p; this.fire("pov_changed"); } getZoom() { return this.zoom; } setZoom(z) { this.zoom = z; this.fire("zoom_changed"); } getStatus() { return "OK"; } setVisible() {} getPosition() { return LL(at.lat, at.lng); } }, StreetViewService: class { getPanorama(q, cb) { cb({ location: { pano: "test", latLng: LL(at.lat, at.lng) }, imageDate: "2026-05" }, "OK"); } } } };
       const wait = setInterval(() => { if (window.TOUR_CONFIG) { window.TOUR_CONFIG.MAPS_API_KEY = "test-key"; clearInterval(wait); } }, 5);
     }, pano);
     await page.route(/maps\/api\/streetview/, (r) => { const q = new URL(r.request().url()).searchParams; r.fulfill({ body: shots[`${q.get("heading")},${q.get("pitch")}`], contentType: "image/jpeg", headers: { "access-control-allow-origin": "*" } }); });
@@ -63,4 +66,15 @@ for (let i = 0; i < VIEWS.length; i++) {
   }, [drawn[i], u]);
   console.log(VIEWS[i][0], "photo covers", (m.share * 100).toFixed(1) + "% of the picture, edges line up", m.match.toFixed(2)); if (i === 0 && !(m.share > 0.02 && m.match > 0.35)) ok = false;
 }
+// the Street View page: framed to the building's height, with the marker on the flat's floor
+const page2 = await page.evaluate(async (at) => {
+  Tour.emit("tour:outside"); for (let i = 0; i < 80 && !(window.__pano && document.querySelector(".tx-flat:not([hidden])")); i++) await new Promise((r) => setTimeout(r, 100));
+  const p = window.__pano, el = document.querySelector(".tx-flat"), box = document.querySelector(".tx-pano").getBoundingClientRect(), pos = () => { const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(el.style.transform); return [+m[1] / box.width, +m[2] / box.height]; };
+  const start = { pov: { ...p.pov }, zoom: p.zoom, at: pos(), text: el.textContent }, aim = Tour.Building.aim(Tour.__w3.place, at, box.width / box.height);
+  p.setPov({ heading: aim.heading, pitch: aim.flat }); const centred = pos(); p.setPov({ heading: aim.heading + 180, pitch: 0 });
+  return { start, aim, centred, behind: el.hidden };
+}, pano);
+console.log("street page:", page2.start.text, "| tilt", page2.start.pov.pitch.toFixed(0) + "°, zoom", page2.start.zoom.toFixed(2), "| marker at", page2.start.at.map((v) => v.toFixed(2)).join(", "), "| centred when looked at:", page2.centred.map((v) => v.toFixed(2)).join(", "));
+if (!(page2.start.at[1] > 0.02 && page2.start.at[1] < 0.6 && Math.abs(page2.centred[0] - 0.5) < 0.01 && Math.abs(page2.centred[1] - 0.5) < 0.01 && page2.behind)) ok = false;
+await page.screenshot({ path: out + "page.jpg", type: "jpeg", quality: 80 });
 console.log(ok ? "PASS" : "FAIL"); await browser.close(); process.exit(ok ? 0 : 1);

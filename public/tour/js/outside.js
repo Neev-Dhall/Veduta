@@ -169,7 +169,7 @@
       if (trees.length && o.foliage) {
         const crown = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2), o.foliage, trees.length * 4), trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.13, 0.24, 1, 7), outMat({ color: lin("#5a4d40") }), trees.length), c = new THREE.Color(), t2 = new THREE.Matrix4(); let n = 0;
         trees.forEach(([x, z, park], i) => {
-          const r = (park ? 3 : 2.4) + hash(i, 13) * 2.4, ty = r * 1.05 + 1.6; c.setHSL(0.19 + hash(i, 15) * 0.09, 0.22 + hash(i, 17) * 0.2, 0.30 + hash(i, 16) * 0.16).convertSRGBToLinear();
+          const r = (park ? 3 : 2.4) + hash(i, 13) * 2.4, ty = r * 1.05 + 1.6; c.setHSL(0.19 + hash(i, 15) * 0.09, 0.14 + hash(i, 17) * 0.14, 0.25 + hash(i, 16) * 0.13).convertSRGBToLinear();
           for (let j = 0; j < 4; j++) { m4.makeRotationY((j + hash(i, 18)) * Math.PI / 4); m4.multiply(t2.makeRotationX(j === 3 ? -1.1 : 0.12)); m4.scale(new THREE.Vector3(r, r * (0.85 + hash(i, 14) * 0.35), 1)); m4.setPosition(x, GY + ty + (j === 3 ? r * 0.25 : 0), z); crown.setMatrixAt(n, m4); crown.setColorAt(n++, c); }
           m4.makeScale(1, ty, 1); m4.setPosition(x, GY + ty / 2, z); trunk.setMatrixAt(i, m4);
         });

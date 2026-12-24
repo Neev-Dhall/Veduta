@@ -104,22 +104,19 @@
     uniform sampler2D tDiffuse; uniform float exposure; uniform vec2 resolution;
     uniform float vignette; uniform float sharpness; uniform float saturation; uniform vec2 look; uniform vec3 wb;
     varying vec2 vUv;
-    vec3 l0(vec3 c, float s) { float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); return l + (c - l) * s; }
-    // AgX (Troy Sobotka's film-like rendering): highlights roll off and lose colour gently, as on a camera, where the
-    // usual game curve clips them and pushes saturation. Then a little contrast and colour back, as a photo edit would.
-    vec3 agx(vec3 c) {
-      const mat3 toRec2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0113, 0.8956);
-      const mat3 toSrgb = mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187);
-      const mat3 inset = mat3(0.856627153315983, 0.137318972929847, 0.11189821299995, 0.0951212405381588, 0.761241990602591, 0.0767994186031903, 0.0482516061458583, 0.101439036467562, 0.811302368396859);
-      const mat3 outset = mat3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826, -0.11060664309660323, 1.157823702216272, -0.11060664309660294, -0.016493938717834573, -0.016493938717834257, 1.2519364065950405);
-      c = inset * (toRec2020 * (c * wb * exposure));
-      c = clamp((log2(max(c, 1e-10)) + 12.47393) / 16.5, 0.0, 1.0);
-      vec3 x2 = c * c, x4 = x2 * x2;
-      c = 15.5 * x4 * x2 - 40.14 * x4 * c + 31.96 * x4 - 6.868 * x2 * c + 0.4298 * x2 + 0.1191 * c - 0.00232;
-      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = pow(max(c, 0.0), vec3(look.x)); c = l0(c, look.y);
-      c = pow(max(outset * c, 0.0), vec3(2.2));
-      return clamp(toSrgb * c, 0.0, 1.0);
+    // The tone curve, fitted to the sample flat's own listing photographs (their spread from deep shadow to bright
+    // ceiling): contrast about mid-grey, then a long soft shoulder, so windows and lamps roll off instead of clipping.
+    float tone(float x) { x = 0.18 * pow(x / 0.18, look.x); return x < 0.31 ? x : 1.0 - 0.4761 / (x + 0.38); }
+    vec3 film(vec3 c) {
+      const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+      c = max(c * wb * exposure, vec3(1e-6));
+      float l = dot(c, W);
+      // half by channel, as film does, and half by brightness, which keeps paint and fabric their own colour
+      vec3 o = mix(vec3(tone(c.r), tone(c.g), tone(c.b)), c * (tone(l) / l), 0.55);
+      float m = dot(o, W), top = max(max(o.r, o.g), o.b);
+      o = m + (o - m) * look.y;
+      if (top > 1.0) o = m + (o - m) * clamp((1.0 - m) / max(top - m, 1e-4), 0.0, 1.0);   // very bright colours go towards white
+      return clamp(o, 0.0, 1.0);
     }
     vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
     void main() {
@@ -132,7 +129,7 @@
                 + texture2D(tDiffuse, vUv + vec2(0., px.y)).rgb
                 + texture2D(tDiffuse, vUv - vec2(0., px.y)).rgb) * 0.25;
       vec3 limit = col * 0.12;
-      col = agx(col + clamp((col - avg) * sharpness, -limit, limit));
+      col = film(col + clamp((col - avg) * sharpness, -limit, limit));
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, saturation);
       // split toning: slightly warm highlights, slightly cool shadows
@@ -235,7 +232,7 @@
       if (tier === "low") return api;
 
       renderer.toneMapping = THREE.NoToneMapping;   // tone mapping happens in the grade pass, after bloom
-      const exposure = renderer.toneMappingExposure * 1.55;   // where the tone curve puts mid-grey
+      const exposure = renderer.toneMappingExposure * 1.24;   // where the tone curve puts mid-grey
 
       const hf = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
       const sceneRT = new THREE.WebGLRenderTarget(1, 1, Object.assign({ depthBuffer: true }, hf));
@@ -265,7 +262,7 @@
       const gradeMat = new THREE.ShaderMaterial({
         uniforms: {
           tDiffuse: { value: hdrRT.texture }, exposure: { value: exposure }, resolution: { value: new THREE.Vector2(1, 1) },
-          vignette: { value: 0.14 }, sharpness: { value: 0.35 }, saturation: { value: 1.0 }, look: { value: new THREE.Vector2(1.32, 1.2) }, wb: { value: new THREE.Vector3(1, 1, 1) },
+          vignette: { value: 0.14 }, sharpness: { value: 0.35 }, saturation: { value: 1.0 }, look: { value: new THREE.Vector2(1.53, 0.96) }, wb: { value: new THREE.Vector3(1, 1, 1) },
         },
         vertexShader: QUAD_VS, fragmentShader: GRADE_FS, depthWrite: false, depthTest: false,
       });
@@ -279,10 +276,10 @@
         const dx = (x + 0.5) / MW - 0.5, dy = (y + 0.5) / MH - 0.5, k = Math.max(0.15, 1 - 2.2 * (dx * dx + dy * dy));
         meterW[y * MW + x] = k; meterSum += k;
       }
-      const KEY = 0.36, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
+      const KEY = 0.33, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
       let adapt = 1, meterTarget = 1, lastT = null, meterN = 0, meterLog = null;
       // white balance, also as a camera does it: a room lit by warm lamps is corrected most of the way to neutral
-      const wbNow = new THREE.Vector3(1, 1, 1), wbWant = new THREE.Vector3(1, 1, 1), WB = 0.72;
+      const wbNow = new THREE.Vector3(1, 1, 1), wbWant = new THREE.Vector3(1, 1, 1), WB = 0.58;
       const meter = (hdr, t) => {
         if (!(meterN++ % 4)) {
           meterMat.uniforms.tHDR.value = hdr.texture;

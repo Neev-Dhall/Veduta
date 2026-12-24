@@ -34,9 +34,9 @@
         }
         for (let i = open.length - 1; i >= 0; i--) {
           const o = open[i], m = row.find((r) => Math.abs(r[0] - o.a) <= 1 && Math.abs(r[1] - o.e) <= 1 && !r.used);
-          if (m) { m.used = true; o.b1 = b + 1; o.a = Math.max(o.a, m[0]); o.e = Math.min(o.e, m[1]); } else { open.splice(i, 1); if (o.b1 - o.b0 <= deep && o.b1 - o.b0 >= 1 && o.e - o.a >= lo) out.push(alongX ? { x0: o.a, x1: o.e, z0: o.b0, z1: o.b1, along: "x" } : { x0: o.b0, x1: o.b1, z0: o.a, z1: o.e, along: "z" }); }
+          if (m) { m.used = true; o.b1 = b + 1; o.a = Math.max(o.a, m[0]); o.e = Math.min(o.e, m[1]); o.A = Math.min(o.A, m[0]); o.E = Math.max(o.E, m[1]); } else { open.splice(i, 1); if (o.b1 - o.b0 <= deep && o.b1 - o.b0 >= 1 && o.e - o.a >= lo) out.push(Object.assign({ w0: o.A, w1: o.E }, alongX ? { x0: o.a, x1: o.e, z0: o.b0, z1: o.b1, along: "x" } : { x0: o.b0, x1: o.b1, z0: o.a, z1: o.e, along: "z" })); }
         }
-        row.filter((r) => !r.used).forEach((r) => open.push({ a: r[0], e: r[1], b0: b, b1: b + 1 }));
+        row.filter((r) => !r.used).forEach((r) => open.push({ a: r[0], e: r[1], A: r[0], E: r[1], b0: b, b1: b + 1 }));
       }
     };
     scan(true); scan(false);
@@ -114,18 +114,18 @@
       const colourAt = (cx, cz) => { const r = T.roomAtPoint(P, (cx + 0.5) * M.cell, (cz + 0.5) * M.cell); return (r && r.wallColor) || o.wallColour || "#ece7de"; };
       doors.forEach((d) => {
         const x0 = d.x0 * cs, x1 = d.x1 * cs, z0 = d.z0 * cs, z1 = d.z1 * cs, AR = 0.07, TH = 0.018, LI = 0.028;
-        lintels.push({ x0, x1, z0, z1, y: HEAD });
+        lintels.push(d.along === "x" ? { x0: d.w0 * cs, x1: d.w1 * cs, z0, z1, y: HEAD } : { x0, x1, z0: d.w0 * cs, z1: d.w1 * cs, y: HEAD });
         const face = (hex, q) => { if (!over.has(hex)) over.set(hex, []); over.get(hex).push(q); };
         if (d.along === "x") {
-          const mx = (d.x0 + d.x1) >> 1, za = z1 + proud(mx, d.z1 + 1), zb = z0 - proud(mx, d.z0 - 2);
-          face(colourAt(mx, d.z1 + 1), { p: [[x0, HEAD, za], [x1, HEAD, za], [x1, H, za], [x0, H, za]], n: [0, 0, 1], uv: [[x0, HEAD], [x1, HEAD], [x1, H], [x0, H]] });
-          face(colourAt(mx, d.z0 - 2), { p: [[x1, HEAD, zb], [x0, HEAD, zb], [x0, H, zb], [x1, H, zb]], n: [0, 0, -1], uv: [[x1, HEAD], [x0, HEAD], [x0, H], [x1, H]] });
+          const X0 = d.w0 * cs, X1 = d.w1 * cs, mx = (d.x0 + d.x1) >> 1, za = z1 + proud(mx, d.z1 + 1), zb = z0 - proud(mx, d.z0 - 2);
+          face(colourAt(mx, d.z1 + 1), { p: [[X0, HEAD, za], [X1, HEAD, za], [X1, H, za], [X0, H, za]], n: [0, 0, 1], uv: [[X0, HEAD], [X1, HEAD], [X1, H], [X0, H]] });
+          face(colourAt(mx, d.z0 - 2), { p: [[X1, HEAD, zb], [X0, HEAD, zb], [X0, H, zb], [X1, H, zb]], n: [0, 0, -1], uv: [[X1, HEAD], [X0, HEAD], [X0, H], [X1, H]] });
           boxQuads(frame, x0, x0 + LI, 0, HEAD, z0 - 0.002, z1 + 0.002); boxQuads(frame, x1 - LI, x1, 0, HEAD, z0 - 0.002, z1 + 0.002); boxQuads(frame, x0, x1, HEAD - LI, HEAD, z0 - 0.002, z1 + 0.002);
           [[z1, z1 + TH], [z0 - TH, z0]].forEach(([a, b]) => { boxQuads(frame, x0 - AR + 0.012, x0 + 0.012, 0, HEAD + AR - 0.012, a, b); boxQuads(frame, x1 - 0.012, x1 + AR - 0.012, 0, HEAD + AR - 0.012, a, b); boxQuads(frame, x0 + 0.012, x1 - 0.012, HEAD - 0.012, HEAD + AR - 0.012, a, b); });
         } else {
-          const mz = (d.z0 + d.z1) >> 1, xa = x1 + proud(d.x1 + 1, mz), xb = x0 - proud(d.x0 - 2, mz);
-          face(colourAt(d.x1 + 1, mz), { p: [[xa, HEAD, z1], [xa, HEAD, z0], [xa, H, z0], [xa, H, z1]], n: [1, 0, 0], uv: [[z1, HEAD], [z0, HEAD], [z0, H], [z1, H]] });
-          face(colourAt(d.x0 - 2, mz), { p: [[xb, HEAD, z0], [xb, HEAD, z1], [xb, H, z1], [xb, H, z0]], n: [-1, 0, 0], uv: [[z0, HEAD], [z1, HEAD], [z1, H], [z0, H]] });
+          const Z0 = d.w0 * cs, Z1 = d.w1 * cs, mz = (d.z0 + d.z1) >> 1, xa = x1 + proud(d.x1 + 1, mz), xb = x0 - proud(d.x0 - 2, mz);
+          face(colourAt(d.x1 + 1, mz), { p: [[xa, HEAD, Z1], [xa, HEAD, Z0], [xa, H, Z0], [xa, H, Z1]], n: [1, 0, 0], uv: [[Z1, HEAD], [Z0, HEAD], [Z0, H], [Z1, H]] });
+          face(colourAt(d.x0 - 2, mz), { p: [[xb, HEAD, Z0], [xb, HEAD, Z1], [xb, H, Z1], [xb, H, Z0]], n: [-1, 0, 0], uv: [[Z0, HEAD], [Z1, HEAD], [Z1, H], [Z0, H]] });
           boxQuads(frame, x0 - 0.002, x1 + 0.002, 0, HEAD, z0, z0 + LI); boxQuads(frame, x0 - 0.002, x1 + 0.002, 0, HEAD, z1 - LI, z1); boxQuads(frame, x0 - 0.002, x1 + 0.002, HEAD - LI, HEAD, z0, z1);
           [[x1, x1 + TH], [x0 - TH, x0]].forEach(([a, b]) => { boxQuads(frame, a, b, 0, HEAD + AR - 0.012, z0 - AR + 0.012, z0 + 0.012); boxQuads(frame, a, b, 0, HEAD + AR - 0.012, z1 - 0.012, z1 + AR - 0.012); boxQuads(frame, a, b, HEAD - 0.012, HEAD + AR - 0.012, z0 + 0.012, z1 - 0.012); });
         }

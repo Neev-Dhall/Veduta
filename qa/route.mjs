@@ -10,8 +10,8 @@ for (const id of cases.length ? cases : ["sample"]) {
   let F = p; if (id !== "sample") { F = null; for (let i = 0; i < 200 && !F; i++) { await p.waitForTimeout(100); F = p.frames().find((f) => f.url().includes("/tour/index.html")); } }
   await F.waitForFunction(() => window.Tour && Tour.__w3 && Tour.P, null, { timeout: 180000, polling: 300 });
   const r = await F.evaluate(async () => {
-    const w = Tour.__w3, P = Tour.P, s = P.model.metresPerPx, spots = {}, bad = [], none = [], times = []; let walls = 0, longest = 0, spin = 0, slowest = 0, n = 0, furn = 0;
-    for (const r of P.rooms) { Tour.emit("tour:room", { roomId: r.id }); const t = w.trip; spots[r.id] = t ? { ...t.to } : { ...w.at, pitch: -0.05 }; if (t) Tour.walkTo(t.to.x / s, t.to.z / s, 0, -4, false); }
+    const w = Tour.__w3, P = Tour.P, s = P.model.metresPerPx, spots = {}, bad = [], none = [], jumps = [], times = []; let was = null; let walls = 0, longest = 0, spin = 0, slowest = 0, n = 0, furn = 0;
+    for (const r of P.rooms) { const same = !was || was.floor === r.floor; was = r; Tour.emit("tour:room", { roomId: r.id }); const t = w.trip; spots[r.id] = t ? { ...t.to } : { ...w.at, pitch: -0.05 }; if (t) Tour.walkTo(t.to.x / s, t.to.z / s, 0, -4, false); else if (same && Tour.roomAtPoint(P, w.at.x / s, w.at.z / s) !== r) jumps.push(r.id); }
     for (const a of P.rooms) for (const c of P.rooms) {
       if (a === c || a.floor !== c.floor) continue; n++;
       const t0 = performance.now(), way = w.findWay(spots[a.id], spots[c.id]); slowest = Math.max(slowest, performance.now() - t0);
@@ -22,8 +22,8 @@ for (const id of cases.length ? cases : ["sample"]) {
       if (t > 13) bad.push(a.id + ">" + c.id + " slow " + t.toFixed(1));
     }
     times.sort((x, y) => x - y);
-    return { rooms: P.rooms.length, trips: n, noWay: none, throughWalls: walls, seconds: times.length ? [times[0], times[times.length >> 1], times[times.length - 1]].map((v) => +v.toFixed(1)) : null, longest: +longest.toFixed(1), degPerSec: Math.round((spin * 180) / Math.PI), findMs: Math.round(slowest), bad: bad.slice(0, 8) };
+    return { rooms: P.rooms.length, trips: n, noWay: none, jumps, throughWalls: walls, seconds: times.length ? [times[0], times[times.length >> 1], times[times.length - 1]].map((v) => +v.toFixed(1)) : null, longest: +longest.toFixed(1), degPerSec: Math.round((spin * 180) / Math.PI), findMs: Math.round(slowest), bad: bad.slice(0, 8) };
   });
-  console.log(id, JSON.stringify(r)); if (r.throughWalls || r.bad.length) ok = false; await p.close();
+  console.log(id, JSON.stringify(r)); if (r.throughWalls || r.bad.length || r.noWay.length || r.jumps.length) ok = false; await p.close();
 }
 await b.close(); console.log(ok ? "PASS" : "FAIL"); process.exit(ok ? 0 : 1);

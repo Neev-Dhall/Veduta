@@ -403,22 +403,26 @@
       return ok;
     };
     const startIdx = (() => { const hall = rooms.findIndex((r) => r.type === "hall"); return hall >= 0 ? hall : rooms.reduce((b, r, i) => (r.area > rooms[b].area ? i : b), 0); })();
-    const reachedRooms = (ok) => {
-      const seen = new Uint8Array(GW * GH), st = [], got = new Uint8Array(rooms.length);
-      for (let i = 0; i < owner.length; i++) if (owner[i] === startIdx && ok[i]) { seen[i] = 1; st.push(i); break; }
-      while (st.length) {
-        const i = st.pop(); if (owner[i] >= 0) got[owner[i]] = 1;
-        for (const j of [i - 1, i + 1, i - GW, i + GW]) if (ok[j] && !seen[j]) { seen[j] = 1; st.push(j); }
+    // Pieces of floor you can walk about on, and the main one in each room: badly measured rooms can have a stray wall
+    // across them, and reaching the sliver on this side of it isn't reaching the room.
+    const pieces = (ok) => {
+      const id = new Int32Array(GW * GH), main = rooms.map(() => 0), share = rooms.map(() => new Map()), all = rooms.map(() => 0); let n = 0;
+      for (let k = 0; k < id.length; k++) {
+        if (!ok[k] || id[k]) continue;
+        id[k] = ++n; const st = [k];
+        while (st.length) { const i = st.pop(), o = owner[i]; if (o >= 0) { share[o].set(n, (share[o].get(n) || 0) + 1); all[o]++; } for (const j of [i - 1, i + 1, i - GW, i + GW]) if (ok[j] && !id[j]) { id[j] = n; st.push(j); } }
       }
-      got[startIdx] = 1;
-      return got;
+      share.forEach((m, i) => { let most = 0; for (const [k, v] of m) if (v > most) { most = v; main[i] = k; } });
+      const home = main[startIdx];
+      return { id, main, got: rooms.map((r, i) => i === startIdx || (all[i] > 0 && (share[i].get(home) || 0) >= all[i] * 0.35)) };
     };
-    const gapMax = 0.7 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
+    const gapMax = 0.7 / mpp, farMax = 1.5 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
     let cut = 0;
     for (let round = 0; round < rooms.length * 2; round++) {
-      const ok = walkable(), got = reachedRooms(ok);
+      const { id, main, got } = pieces(walkable());
       if (got.every((v) => v)) break;
-      const okAt = (px, py) => { const cx = Math.floor(px / CELL), cy = Math.floor(py / CELL); return cx >= 0 && cy >= 0 && cx < GW && cy < GH && ok[cy * GW + cx]; };
+      // how far in from the shared wall the room's own floor starts (null: not within 1.2 m)
+      const reach = (horiz, p, from, dir, room) => { for (let d = inPx; d <= 1.2 / mpp; d += CELL) { const q = from + dir * d, cx = Math.floor((horiz ? p : q) / CELL), cy = Math.floor((horiz ? q : p) / CELL); if (cx < 0 || cy < 0 || cx >= GW || cy >= GH) return null; if (main[room] && id[cy * GW + cx] === main[room]) return d; } return null; };
       let best = null;
       rooms.forEach((u, ui) => {
         if (got[ui]) return;
@@ -431,24 +435,32 @@
             { horiz: true, gap: Math.max(vy0 - uy1, uy0 - vy1), lo: Math.max(ux0, vx0), hi: Math.min(ux1, vx1), a: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.min(uy1, vy0) : Math.min(vy1, uy0), b: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.max(uy1, vy0) : Math.max(vy1, uy0) },
           ];
           for (const t of tries) {
-            if (t.gap > gapMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL) continue;
+            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL) continue;
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
             const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - doorPx) / 2;
-            let at = null;
-            for (let d = 0; d <= half && at === null; d += CELL) for (const s of d ? [d, -d] : [0]) {
-              const p = mid + s, clearA = t.horiz ? okAt(p, t.a - inPx) : okAt(t.a - inPx, p), clearB = t.horiz ? okAt(p, t.b + inPx) : okAt(t.b + inPx, p);
-              if (clearA && clearB) { at = p; break; }
+            const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
+            let at = null, deep = [inPx, inPx];
+            for (let d = 0; d <= half; d += CELL) for (const s of d ? [d, -d] : [0]) {
+              const p = mid + s, da = reach(t.horiz, p, t.a, -1, first[0]), db = reach(t.horiz, p, t.b, 1, first[1]);
+              if (da !== null && db !== null && (at === null || da + db < deep[0] + deep[1] - CELL)) { at = p; deep = [da, db]; }
             }
-            const score = (v.type === "hall" ? 1000 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp;
-            if (!best || score > best.score) best = { score, t, at: at !== null ? at : mid };
+            // a short passage where the rooms were measured too far apart, but only if there's nothing nearer; and people
+            // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
+            const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0);
+            if (!best || score > best.score) best = { score, t, deep, at: at !== null ? at : mid };
           }
         });
       });
       if (!best) break;   // an unreached room touches no reached one: leave it (the plan button still jumps there)
-      const { t, at } = best, a = t.a - inPx, b = t.b + inPx;
+      const { t, at, deep } = best, a = t.a - deep[0], b = t.b + deep[1];
       const [x0, x1, y0, y1] = t.horiz ? [at - doorPx / 2, at + doorPx / 2, a, b] : [a, b, at - doorPx / 2, at + doorPx / 2];
       for (let y = Math.max(0, Math.floor(y0 / CELL)); y <= Math.min(GH - 1, Math.floor(y1 / CELL)); y++)
         for (let x = Math.max(0, Math.floor(x0 / CELL)); x <= Math.min(GW - 1, Math.floor(x1 / CELL)); x++) g[y * GW + x] = 2;
+      if (t.gap > 0) {   // walls down both sides of it where it crosses open space
+        const k = Math.max(2, Math.round(0.1 / cm)), at2 = (x, y) => { const i = y * GW + x; if (x >= 0 && y >= 0 && x < GW && y < GH && g[i] === 0 && owner[i] < 0) g[i] = 1; };
+        const [cx0, cx1, cy0, cy1] = [x0, x1, y0, y1].map((v) => Math.floor(v / CELL));
+        for (let d = 1; d <= k; d++) if (t.horiz) for (let y = Math.floor(t.a / CELL); y <= t.b / CELL; y++) { at2(cx0 - d, y); at2(cx1 + d, y); } else for (let x = Math.floor(t.a / CELL); x <= t.b / CELL; x++) { at2(x, cy0 - d); at2(x, cy1 + d); }
+      }
       cut++;
     }
     return cut;

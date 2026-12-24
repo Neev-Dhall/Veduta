@@ -94,11 +94,14 @@
       for (let i = 0; i < p.count; i++) { const s = sum.get(key(i)), l = Math.hypot(...s), o0 = [n.getX(i), n.getY(i), n.getZ(i)], ok = l > 0.2, e = ok ? s : Math.hypot(...o0) > 0.5 ? o0 : [0, 1, 0], m = Math.hypot(...e); n.setXYZ(i, e[0] / m, e[1] / m, e[2] / m); }
       return g;
     }
+    // how finely a soft shape is divided: by its size, and more coarsely on a phone
+    const LITE = window.matchMedia("(pointer: coarse)").matches ? 0.65 : 1;
+    const fine = (big) => Math.max(5, Math.round((big < 0.35 ? 7 : big < 0.75 ? 10 : big < 1.3 ? 13 : 16) * LITE));
     // upholstery: a rounded box that swells in the middle and creases a little
     function soft(w, h, d, r, o = {}) {
       const key = "soft" + [w, h, d, r, o.crown || 0, o.crease || 0, o.seed || 0, o.back ? 1 : 0].map((v) => v.toFixed(3)).join();
       if (geoCache.has(key)) return geoCache.get(key);
-      const g = roundedBox(w, h, d, r, 18).clone(), p = g.attributes.position, n = g.attributes.normal, sd = (o.seed || 0) * 3.7, crown = o.crown || 0, cr = o.crease || 0;
+      const g = roundedBox(w, h, d, r, fine(Math.max(w, h, d))).clone(), p = g.attributes.position, n = g.attributes.normal, sd = (o.seed || 0) * 3.7, crown = o.crown || 0, cr = o.crease || 0;
       for (let i = 0; i < p.count; i++) {
         let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
         const u = Math.min(1, Math.abs(x) / (w / 2)), v = Math.min(1, Math.abs(z) / (d / 2)), t = Math.min(1, Math.abs(y) / (h / 2));
@@ -113,7 +116,7 @@
     // a scatter cushion: thick in the middle, thin at the seam, corners drawn out into points
     function cushionGeo(size, thick, seed) {
       const key = `cush${size},${thick},${seed}`; if (geoCache.has(key)) return geoCache.get(key);
-      const N = 20, pos = [], uv = [], idx = [], sd = seed * 5.1;
+      const N = Math.round(18 * LITE), pos = [], uv = [], idx = [], sd = seed * 5.1;
       for (const side of [1, -1]) for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
         const a = (i / N) * 2 - 1, b = (j / N) * 2 - 1, fill = Math.pow(Math.max(0, (1 - a * a * a * a) * (1 - b * b * b * b)), 0.55);
         const x = a * (1 - 0.075 * (1 - b * b) * Math.abs(a)) * size / 2, y = b * (1 - 0.075 * (1 - a * a) * Math.abs(b)) * size / 2, corner = Math.pow(Math.abs(a * b), 1.5);
@@ -132,7 +135,7 @@
     }
     // bedding: a cover lying over a block and hanging down its sides and foot, with loft, creases and a rippled hem
     function drape(w, l, drop, foot, loft, seed) {
-      const nu = 64, nv = 56, pos = [], uv = [], idx = [], ew = w / 2, r = 0.05;
+      const nu = Math.round(60 * LITE), nv = Math.round(52 * LITE), pos = [], uv = [], idx = [], ew = w / 2, r = 0.05;
       const fold = (t, half) => { const a = Math.abs(t), s2 = Math.sign(t); if (a <= half - r) return [t, 0]; const q = a - (half - r), arc = r * Math.PI / 2; if (q < arc) { const th = q / r; return [s2 * (half - r + Math.sin(th) * r), -(1 - Math.cos(th)) * r]; } return [s2 * half, -r - (q - arc)]; };
       for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
         const a = ((i / nu) * 2 - 1) * (ew + drop), b = (j / nv) * (l + (foot ? drop : 0)) - l / 2;

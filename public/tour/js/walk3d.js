@@ -235,7 +235,7 @@
       // pleated curtain panel: a plane folded into soft waves
       // hung cloth: pinched into even pleats at the top, opening into deeper, less regular folds towards the floor
       const CW = 0.5, pleats = [0, 1, 2].map((v) => {
-        const nu = 90, nv = 14, L = H - 0.1, g = new THREE.PlaneGeometry(CW, L, nu, nv), p = g.attributes.position, uv = g.attributes.uv;
+        const nu = coarse ? 56 : 84, nv = coarse ? 6 : 10, L = H - 0.1, g = new THREE.PlaneGeometry(CW, L, nu, nv), p = g.attributes.position, uv = g.attributes.uv;
         for (let i = 0; i < p.count; i++) {
           const x = p.getX(i), y = p.getY(i) + L / 2, q = 1 - y / L, a = (x / CW) * Math.PI * 2;
           const deep = 0.026 + 0.03 * Math.pow(Math.max(0, q), 0.6), wander = Math.sin(a * 1.3 + v * 2.1 + q * 1.4) * 0.5 * q;

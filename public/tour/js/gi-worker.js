@@ -80,6 +80,25 @@ function bake(o) {
     return true;
   }
 
+  // Furniture arrives as hollow shells. A closed one (a wardrobe, a kitchen unit) holds pitch-dark air, which must not count
+  // as air at all: it would be blended into the light on the walls beside it. So small sealed spaces are made solid.
+  const sealed = (() => {
+    const N = mat.length, seen = new Uint8Array(N), stack = new Int32Array(N), limit = 4 / (h * h * hy); let made = 0;   // 4 cubic metres
+    for (let s = 0; s < N; s++) {
+      if (seen[s] || mat[s] || !valid[s % layer]) continue;
+      let top = 0, size = 0, open = false; const mine = []; stack[top++] = s; seen[s] = 1;
+      while (top) {
+        const c = stack[--top], x = c % nx, z = Math.floor(c / nx) % nz, y = Math.floor(c / layer); size++;
+        if (size <= limit) mine.push(c);
+        if (!valid[c % layer]) open = true;
+        const go = (m) => { if (!seen[m] && !mat[m]) { seen[m] = 1; stack[top++] = m; } };
+        if (x > 0) go(c - 1); if (x < nx - 1) go(c + 1); if (z > 0) go(c - nx); if (z < nz - 1) go(c + nx); if (y > 0) go(c - layer); if (y < ny - 1) go(c + layer);
+      }
+      if (size <= limit && !open) { for (const c of mine) mat[c] = 1; made += size; }
+    }
+    return made;
+  })();
+
   // ---- the air points ----
   const px = Math.max(1, Math.floor(nx / step)), pz = Math.max(1, Math.floor(nz / step)), py = levels, off = Math.floor(step / 2) + 0.5;
   const total = px * py * pz, index = new Int32Array(total).fill(-1), posOf = (i, j, k) => [(i * step + off) * h, ((j + 0.5) * H) / py, (k * step + off) * h];
@@ -185,6 +204,36 @@ function bake(o) {
       }
     }
   }
+  // Points caught in a narrow gap (beside or on top of a wardrobe, behind a mirror) are almost black, and the grid would
+  // smear that over the wall and ceiling around the gap. They are lifted towards the open air next to them; the gap's own
+  // darkness is drawn by the ambient occlusion. Gaps under furniture are left alone: that shade is right.
+  const pocket = (() => {
+    const out = [], air = (i, j, k) => i >= 0 && j >= 0 && k >= 0 && i < px && j < py && k < pz && index[(j * pz + k) * px + i] >= 0;
+    const narrow = (i, j, k, x, y, z) => {   // at most two points of air between solid things on this axis
+      let m = 1; for (let s = 1; s <= 2 && air(i + x * s, j + y * s, k + z * s); s++) m++;
+      for (let s = 1; s <= 2 && air(i - x * s, j - y * s, k - z * s); s++) m++;
+      return m <= 2;
+    };
+    for (let q = 0; q < total; q++) if (index[q] >= 0) { const i = q % px, k = Math.floor(q / px) % pz, j = Math.floor(q / px / pz); if (narrow(i, j, k, 1, 0, 0) || narrow(i, j, k, 0, 0, 1) || (j > py * 0.6 && narrow(i, j, k, 0, 1, 0))) out.push(q); }
+    return out;
+  })();
+  const shut = new Uint8Array(total);
+  function lift() {
+    shut.fill(0); for (const q of pocket) shut[q] = 1;
+    for (let round = 0; round < 4; round++) {
+      const freed = [];
+      for (const q of pocket) {
+        if (!shut[q]) continue;
+        const i = q % px, k = Math.floor(q / px) % pz, j = Math.floor(q / px / pz), nb = [];
+        if (i > 0) nb.push(q - 1); if (i < px - 1) nb.push(q + 1); if (k > 0) nb.push(q - px); if (k < pz - 1) nb.push(q + px); if (j > 0) nb.push(q - px * pz); if (j < py - 1) nb.push(q + px * pz);
+        const open = nb.filter((m) => index[m] >= 0 && !shut[m]); if (!open.length) continue;
+        for (let c = 0; c < 18; c++) { let v = 0; for (const m of open) v += F[m * 18 + c]; F[q * 18 + c] = Math.max(F[q * 18 + c], (v / open.length) * 0.82); }
+        freed.push(q);
+      }
+      for (const q of freed) shut[q] = 0;
+      if (!freed.length) break;
+    }
+  }
   function fill() {
     known.fill(0); F.fill(0);
     for (let q = 0; q < total; q++) {
@@ -192,8 +241,8 @@ function bake(o) {
       for (let c = 0; c < 18; c++) F[q * 18 + c] = D[id * 18 + c] + I[id * 18 + c];
       for (let f = 0; f < 6; f++) known[q * 6 + f] = 1;
     }
-    soften(2);
-    for (let round = 0; round < 3; round++) {
+    lift(); soften(2);
+    for (let round = 0; round < 6; round++) {
       const set = [];
       for (let j = 0; j < py; j++) for (let k = 0; k < pz; k++) for (let i = 0; i < px; i++) {
         const q = (j * pz + k) * px + i;
@@ -264,5 +313,5 @@ function bake(o) {
     return I.slice(from * 18, to * 18);
   }
   function merge(kind, parts) { const A = kind === "direct" ? D : I; for (const { from, part } of parts) A.set(part, from * 18); fill(); }
-  return { points: n, direct, bounce, merge, volume };
+  return { points: n, sealed, direct, bounce, merge, volume };
 }

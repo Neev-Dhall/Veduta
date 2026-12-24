@@ -64,7 +64,7 @@
 
   // Finished light is kept on this device (the last few flats), so coming back to one is instant
   const store = () => new Promise((ok, no) => { const r = indexedDB.open("tour-light", 1); r.onupgradeneeded = () => r.result.createObjectStore("v"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-  const VERSION = 2;
+  const VERSION = 3;
   function keyOf(o) {
     let a = 2166136261, b = 5381;
     const eat = (v) => { a = Math.imul(a ^ v, 16777619); b = (Math.imul(b, 33) + v) | 0; };

@@ -34,6 +34,9 @@ for (const c of CASES.filter((c) => !only.length || only.includes(c.id))) {
     if (res.fatal) throw new Error("fatal: " + res.fatal);
     // let "furnish from photos" finish (it rebuilds the walk)
     await tour.waitForFunction(() => !/Furnishing/.test(document.body.innerText), null, { timeout: 120000, polling: 1000 }).catch(() => {});
+    // and the baked light: with software rendering it shares the processor, so it takes far longer than on a real computer
+    await tour.waitForFunction(() => !Tour.__w3.gi || Tour.__w3.gi.stats?.done, null, { timeout: 180000, polling: 500 });
+    res.light = await tour.evaluate(() => Tour.__w3.gi && { points: Tour.__w3.gi.stats.points, seconds: +(Tour.__w3.gi.stats.ms / 1000).toFixed(1), windows: Tour.__w3.gi.portals });
     await page.waitForTimeout(2500);
     Object.assign(res, await tour.evaluate(() => new Promise((ok) => {
       let n = 0; const t0 = performance.now();
@@ -48,7 +51,7 @@ for (const c of CASES.filter((c) => !only.length || only.includes(c.id))) {
         await tour.evaluate(({ id, v }) => { Tour.emit("tour:room", { roomId: id, source: "plan" }); if (v && Tour.walkTo) Tour.walkTo(v.x, v.y, v.deg, v.pitch ?? -4, false); }, { id: r.id, v });
         await page.waitForTimeout(k ? 2000 : 3000);   // new room: reflections are retaken after 300 ms, exposure settles in ~1.5 s
         const shot = await tour.evaluate(() => {
-          Tour.__w3.render();
+          Tour.__w3.photo ? Tour.__w3.photo(6) : Tour.__w3.render();
           const gl = Tour.__w3.renderer.domElement, cv = document.createElement("canvas"); cv.width = 640; cv.height = 400;
           const x = cv.getContext("2d"); x.drawImage(gl, 0, 0, 640, 400);
           const d = x.getImageData(0, 0, 640, 400).data, L = [];

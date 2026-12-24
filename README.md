@@ -17,12 +17,13 @@ Upload any floor plan and room photos (and the address) and the walk-through is 
 - **Every room is reachable.** Starting from the hall, any room that can't be walked to gets a doorway cut through the wall it shares with one that can, so a door drawn shut on the plan doesn't seal a room.
 - **Starter furniture is turned to suit each room**, so baths don't sit across doorways and mirrors and wardrobes don't cover windows.
 - **Furniture, floors and wall colours** come from each room's photos: when the walk-through opens, every photographed room is furnished automatically (two rooms at a time; the backend keeps each answer, so reopening is quick). Rooms with a 3D scan keep the scan, and a layout arranged by hand with **Arrange furniture** is never replaced.
-- **The view out of the windows** is the nearest Google Street View panorama to the address, and **the sunlight** comes from the south-west. Both are turned to the compass using the plan's north arrow when it has one (`plan.north`).
+- **How high up you are** comes from the address: the building's outline and height, and which floor the flat is on (see [Building height](#building-height)). The view out of the windows is taken from there: the real buildings around the property at their real heights, with the nearest Google Street View panorama projected onto them when there's a Maps key. **The sunlight** comes from the south-west. Both are turned to the compass using the plan's north arrow when it has one (`plan.north`).
 
 - **Viewpoints** ("From the doorway", "From the window", "Looking outside", "From the far corner") are worked out for each room from its walls, doorways and windows.
 - **3D photos**: each photo opens as a 3D surface from a depth map the backend makes on first request (`GET /depth/...`): MoGe-2 on fal, or Depth Anything on CPU when fal isn't available. With the mock backend, photos stay flat.
 - **Redesign and Reimagine with Fal**: redesign a room in the walk-through (furniture, colours, wallpaper), then have fal turn the 3D view into a realistic photo of the real room redesigned. Labelled as an AI impression.
 - **The raw 3D scans** from MASt3R are rough, so the View screen shows the clean room model and keeps the scan behind **Show 3D scan**.
+- **Light** is worked out for each flat (`public/tour/js/gi.js`): daylight through its actual windows, sun patches, downlights, coves and lamps, bouncing between walls, floor and furniture. It takes a few seconds in the background the first time and is kept on the device after that. Stand still and the picture sharpens over about a second. `?gi=0` turns it off, `?quality=medium|low` lightens the rest.
 - **Artwork**: framed pictures seen in the photos are cut out and hung on the walls of their room.
 
 ## Run it
@@ -46,6 +47,18 @@ VITE_API_URL=http://localhost:8000
 ```
 
 `start.bat` (Windows) and `start.command` (Mac) still work as a double-click shortcut: they install the libraries if needed and run `npm run dev` against the backend in `.env`. They only start a temporary Modal backend (`modal serve`) if you remove `VITE_API_URL` from `.env` and `.env.local`.
+
+## Building height
+
+`public/tour/js/building.js` turns the address into a height above the street:
+
+1. **Where**: the property's coordinates, else the address through Google's geocoder (with a Maps key), then OpenStreetMap's, then the postcode's centre.
+2. **How tall**: the Environment Agency's laser survey through the backend's `GET /building` (England), else OpenStreetMap's recorded height, else its number of storeys, else an estimate from the neighbours. The walk says which, and shows the height.
+3. **Which floor**: the plan's level ("Seventh Floor"), else the listing or address ("third floor flat"), else a guess marked as assumed. **− / +** on the walk changes it, and it's remembered for that address.
+
+The same numbers frame the Street View page: the camera tilts and zooms to fit the building, with a marker on the flat's floor. Map data is © OpenStreetMap contributors and must stay credited. The free Overpass and Nominatim servers are fine for demos; before real traffic, move them to a paid or self-hosted service (their usage policies ask for this).
+
+Checks: `node qa/building.mjs` (no network), `node qa/streetview.mjs` (photographs land on the right buildings; no Google key needed) and `backend/tests/test_building.py`.
 
 ## Trace a plan without AI
 
@@ -250,6 +263,10 @@ Rooms in the match response may include `box`: `[x0, y0, x1, y1]`, where the roo
 A photo's depth map for the walk-through's 3D photos: relative inverse depth as a 16-bit number in red (high byte) and green (low byte), 384 px wide. Made the first time it's asked for, then saved: with **MoGe-2 on fal** when `FAL_KEY` is set (about 1 cent a photo; `DEPTH_PROVIDER=local` turns it off), otherwise, or if fal fails, with Depth Anything on CPU. A server with neither answers 501 and photos stay flat.
 
 The match response's `plan` may also include `north`: the compass bearing the top of the plan faces, read from its north arrow.
+
+### 6. `GET /building?lat=51.50665&lng=-0.1442` (optional)
+
+The surveyed height of the building there, in metres: `{ "height": 34.1, "ground": 11.8, "roof": 45.9, "samples": 1204, "outline": true }`. 404 when nothing is standing there or it's outside England, 503 when the survey isn't answering (it limits how often it can be asked). The walk-through manages without it.
 
 ### The .glb
 

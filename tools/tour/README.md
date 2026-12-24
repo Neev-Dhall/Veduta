@@ -66,6 +66,11 @@ answers `veduta:reply {id, result | error}` after calling `furnishRoom()` in `sr
 | `public/tour/js/roomviewer.js` | Photos, 3D photos, 360° views, the sample's 3D reception room |
 | `public/tour/js/floorplan.js` | The floor plan card |
 | `public/tour/js/streetview.js` | Hands the street view to Track C |
+| `js/gi.js`, `js/gi-worker.js` | Light: the flat as voxels, daylight, fittings and bounces worked out in workers, read by every material |
+| `js/realism.js` | The camera: ambient occlusion, bloom, exposure, white balance, film-like tone curve, averaging while you stand still |
+| `js/shell3d.js`, `js/surfaces.js`, `js/models.js` | Walls, floors, skirting and doorways; scanned surfaces; scanned models |
+| `js/building.js`, `js/outside.js`, `js/outlook.js` | Building height and floor from the address; the surroundings; Street View projected onto them |
+| `public/tour/assets/` | The scans (CC0, credits inside). Rebuilt by `unpack_assets.mjs`, `build_textures.py` and `build_models.mjs` here |
 | `public/tour/exterior/` | Track C: Street View with fallbacks, its own README and tests |
 | `public/tour/js/uploads.js` | Plan tracing and starter furniture; also **Add photos**, which only appears when the tour is published on claude.ai |
 | `public/tour/property.js`, `img/` | The sample flat |

@@ -846,7 +846,7 @@
         while (FX.held() < n && guard++ < n + 40) { softSun(FX.held()); FX.render(performance.now() / 1000 + guard, true); }
       }
       function frame(now) {
-        if (!alive()) { if (gi) gi.dispose(); surfaces.dispose(); if (outlook) outlook.dispose(); if (outside) outside.dispose(); if (FX) FX.dispose(); renderer.dispose(); return; }
+        if (!alive()) { if (gi) gi.dispose(); surfaces.dispose(); if (outlook) outlook.dispose(); if (outside) outside.dispose(); if (FX) FX.dispose(); renderer.dispose(); renderer.forceContextLoss(); return; }   // browsers allow only so many 3D views at once: give this one back now
         requestAnimationFrame(frame);
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first rAF time can be before `last`
         last = now;

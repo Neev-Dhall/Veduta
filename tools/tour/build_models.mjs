@@ -11,12 +11,10 @@ import sharp from "sharp";
 const [, , SRC, OUT] = process.argv;
 // name: [file, options]. px: texture size; ratio: share of the triangles to keep
 const LIST = {
-  "dining-chair": ["chair.dining", { px: 1024, ratio: 0.6 }],
   pendant: ["light.pendant-modern", { px: 256, ratio: 0.5 }],
   "plant-broad": ["plant.floor-02", { px: 512 }],
   "plant-tall": ["plant.floor-tall", { px: 512 }],
   "plant-small": ["plant.table", { px: 512, ratio: 0.7 }],
-  books: ["decor.books", { px: 512, ratio: 0.3 }],
   "vase-white": ["decor.vase-ceramic", { px: 256, ratio: 0.6 }],
   "vase-brass": ["decor.vase-brass", { px: 512, ratio: 0.6 }],
 };

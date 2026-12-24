@@ -191,28 +191,8 @@
       const glassMat = new THREE.MeshPhysicalMaterial({ color: lin("#dfeaec"), roughness: 0.02, metalness: 0, transparent: true, opacity: 0.075, depthWrite: false, envMapIntensity: 1.4 });
       // model.windows "punched": ordinary windows with wall below the sill and above the head (uploaded flats);
       // otherwise floor-to-ceiling glazing with a transom bar, as in the sample flat
-      if (punched) {
-        instanced(M.glass, glassMat, HEAD - SILL, SILL, 0);
-        // the wall under and over each window, in the colour of the room it belongs to
-        const roomColour = ([x, y, w, h]) => {
-          const horiz = w >= h, probes = horiz ? [[x + (w >> 1), y - 1], [x + (w >> 1), y + h]] : [[x - 1, y + (h >> 1)], [x + w, y + (h >> 1)]];
-          for (const [px, pz] of probes) {
-            if (px < 0 || pz < 0 || px >= GW || pz >= GH || G[pz * GW + px] < 2) continue;
-            const r = T.roomAtPoint(P, (px + 0.5) * M.cell, (pz + 0.5) * M.cell);
-            if (r && r.wallColor) return r.wallColor;
-          }
-          return "#ece7de";
-        };
-        const infillMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, envMapIntensity: 0.5 });
-        const tint = new THREE.Color();
-        [[SILL, 0], [H - HEAD, HEAD]].forEach(([height, y0]) => {
-          const im = instanced(M.glass, infillMat, height, y0, 0);
-          im.castShadow = true; im.receiveShadow = true; im.material.shadowSide = THREE.DoubleSide;
-          M.glass.forEach((rc, i) => im.setColorAt(i, tint.set(roomColour(rc)).convertSRGBToLinear()));
-        });
-        instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#f1eee8"), roughness: 0.42, envMapIntensity: 0.8 }), 0.12, 0, 0.032).receiveShadow = true;
-        instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#f4f1ec"), roughness: 0.38 }), 0.032, SILL - 0.032, 0.09).castShadow = true;   // sill board
-      } else {
+      const openings = punched ? T.Openings.build({ THREE, scene, P, M, G, GW, GH, cs, H, s, surfaces, shell, glassMat, lin, still }) : null;
+      if (!punched) {
         instanced(M.glass, glassMat, H, 0, 0);
         instanced(M.glass, new THREE.MeshStandardMaterial({ color: lin("#4b3a2c"), metalness: 0.7, roughness: 0.4 }), 0.05, 1.05, 0.01);
       }
@@ -249,20 +229,13 @@
         const m = new THREE.Mesh(box, material); m.scale.set(w, h, d); m.position.set(x, y + h / 2, z); parent.add(m); return m;
       };
       const isIndoor = (cx, cz) => cx >= 0 && cz >= 0 && cx < GW && cz < GH && INDOOR.has(G[cz * GW + cx]);
-      const frameMat = new THREE.MeshStandardMaterial({ color: lin("#f2efe9"), roughness: 0.4, envMapIntensity: 0.8 });
+      if (openings) openings.dress({ finishes, pleats, curtainMat, coarse, isIndoor, fxTime });
       // window frames, mullions and curtains along each glazed opening
-      M.glass.forEach(([x, y, w, h]) => {
+      if (!punched) M.glass.forEach(([x, y, w, h]) => {
         const horiz = w >= h, len = (horiz ? w : h) * cs;
         if (len < 0.35) return;
         const cx = (x + w / 2) * cs, cz = (y + h / 2) * cs;
         const along = (t) => (horiz ? [x * cs + t, cz] : [cx, y * cs + t]);
-        if (punched) {
-          // a plain white frame: head, sill and a centre bar on wider windows
-          const frame = frameMat;
-          [SILL, HEAD - 0.06].forEach((y) => addBox(finishes, frame, horiz ? len : 0.08, 0.06, horiz ? 0.08 : len, cx, y, cz));
-          [0.03, len - 0.03].concat(len > 1.4 ? [len / 2] : []).forEach((t) => { const [px, pz] = along(t); addBox(finishes, frame, 0.06, HEAD - SILL, 0.06, px, SILL, pz); });
-          return;
-        }
         let side = 0;
         if (horiz) side = isIndoor(x + (w >> 1), y - 1) ? -1 : isIndoor(x + (w >> 1), y + h) ? 1 : 0;
         else side = isIndoor(x - 1, y + (h >> 1)) ? -1 : isIndoor(x + w, y + (h >> 1)) ? 1 : 0;
@@ -295,7 +268,7 @@
             const q = p.isVector3 ? p : p; bp.push(q.x, q.y, q.z); bt.push(t); bu.push(u);
           });
         };
-        M.glass.forEach(([x, y, w, h]) => {
+        M.glass.forEach(([x, y, w, h, sill, head]) => {
           const horiz = w >= h, len = (horiz ? w : h) * cs;
           if (len < 0.35) return;
           let side = 0;
@@ -304,7 +277,7 @@
           if (!side) return;
           const nIn = horiz ? new V(0, 0, side) : new V(side, 0, 0);
           if (-L.dot(nIn) < 0.12) return;   // the sun isn't on this side
-          const y0 = punched ? SILL + 0.05 : 0.05, y1 = punched ? HEAD - 0.05 : H - 0.12;
+          const y0 = sill != null ? sill + 0.05 : punched ? SILL + 0.05 : 0.05, y1 = head != null ? head - 0.05 : punched ? HEAD - 0.05 : H - 0.12;
           const cx = (x + w / 2) * cs, cz = (y + h / 2) * cs;
           const at = (t, yy) => (horiz ? new V(x * cs + t, yy, cz) : new V(cx, yy, y * cs + t));
           const n = punched ? (len > 1.4 ? 2 : 1) : Math.max(1, Math.round(len / 1.1));
@@ -373,13 +346,12 @@
       })();
 
       // travertine lining on bathroom walls
-      const lining = [];
+      const lining = [], wetRoom = (x, z) => { const r = T.roomAtPoint(P, (x + 0.5) * M.cell, (z + 0.5) * M.cell); return !!r && r.type === "bathroom" && r.tiles !== "none"; };
       for (let z = 1; z < GH - 1; z++) for (let x = 1; x < GW - 1; x++) {
-        if (G[z * GW + x] !== 4) continue;
+        if (P.look ? G[z * GW + x] < 2 || G[z * GW + x] === 5 || !wetRoom(x, z) : G[z * GW + x] !== 4) continue;
         if (G[z * GW + x - 1] === 1 || G[z * GW + x + 1] === 1 || G[(z - 1) * GW + x] === 1 || G[(z + 1) * GW + x] === 1) lining.push([x, z]);
       }
-      // (the sample flat only: an uploaded flat's bathroom keeps the wall colour seen in its photos)
-      if (lining.length && !punched) {
+      if (lining.length) {
         const on = new Set(lining.map(([x, z]) => z * GW + x)), pos = [], nor = [], uv = [], idx = [], T0 = 0.02;
         const at = (x, z) => G[z * GW + x];
         const face = (a, b, nx, nz) => {   // a, b: left and right foot of the slab, seen from the room
@@ -400,7 +372,7 @@
         };
         sweep(true, -1); sweep(true, 1); sweep(false, -1); sweep(false, 1);
         const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); lg.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); lg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); lg.setIndex(idx);
-        const lm = new THREE.Mesh(lg, surfaces.apply(new THREE.MeshStandardMaterial({ envMapIntensity: 1 }), "travertine"));
+        const lm = new THREE.Mesh(lg, surfaces.apply(new THREE.MeshStandardMaterial({ envMapIntensity: 1 }), P.look ? P.look.tile : "travertine", { toward: P.look && P.look.tileColor }));
         lm.receiveShadow = true;
         finishes.add(lm);
       }
@@ -453,10 +425,19 @@
           wash(rd - 2 * inset, x0 + inset, cz, -Math.PI / 2);
           wash(rd - 2 * inset, x1 - inset, cz, Math.PI / 2);
         }
-        const step = 1.6;
+        // an older home's rooms have a light hung in the middle, and fewer set into the ceiling
+        const hung = P.look && P.look.ceiling === "cornice" && ["living", "bedroom", "study"].includes(room.type) && rw > 2.4 && rd > 2.4;
+        if (hung && inPoly(cx / s, cz / s, room.outline) && cellAt(cx, cz) >= 2) {
+          const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.23, 0.028, 48), soffit); rose.position.set(cx, H - 0.014, cz); rose.userData.noGI = true; finishes.add(rose);
+          addBox(finishes, bronze, 0.008, 0.26, 0.008, cx, H - 0.28, cz);
+          const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.21, 0.21, 56, 1, true), new THREE.MeshStandardMaterial({ color: lin("#f4ead9"), emissive: lin("#ffdcae"), emissiveIntensity: 0.95, roughness: 0.9, side: THREE.DoubleSide })); sh.position.set(cx, H - 0.38, cz); finishes.add(sh);
+          lamps.push({ x: cx, y: H - 0.38, z: cz, r: 1.9, g: 1.5, b: 1.05, reach: 6 });
+        }
+        const step = hung ? 2.6 : 1.6;
         for (let x = x0 + step / 2; x < x1; x += step)
           for (let z = z0 + step / 2; z < z1; z += step) {
             if (!inPoly(x / s, z / s, room.outline) || cellAt(x, z) < 2) continue;
+            if (hung && Math.hypot(x - cx, z - cz) < 0.6) continue;
             const inTray = inset && (x - x0 < inset || x1 - x < inset || z - z0 < inset || z1 - z < inset);
             const d = new THREE.Mesh(cylGeoSmall, downlight);
             d.position.set(x, inTray ? H - 0.205 : H - 0.006, z);
@@ -643,10 +624,10 @@
           const dx = -Math.sin((a / RAYS) * 2 * Math.PI) * 0.15, dz = -Math.cos((a / RAYS) * 2 * Math.PI) * 0.15; let sum = 0;
           for (let k = 1; k < 90; k++) {
             const px = x + dx * k, pz = z + dz * k, p = piece(Math.floor(px / cs), Math.floor(pz / cs));
-            if (cellAt(px, pz) < 2 || p === 2) { if (k < 9) sum -= (9 - k) * 8; break; }   // a wall or a wardrobe right beside you spoils the picture
+            if (cellAt(px, pz) < 2 || p === 2) { if (k < 9) sum -= (9 - k) * 8; else if (cellAt(px, pz) === 0) sum += 70; break; }   // a wall or a wardrobe right beside you spoils the picture
             if (within(px, pz)) sum += Math.min(k, 14) * (p === 1 && k > 5 ? 3 : 1);
           }
-          return Math.min(sum, 420);   // so a wide view beats a long thin one down a passage
+          return Math.min(sum, 460);   // so a wide view beats a long thin one down a passage
         });
         const sees = (f, a) => { let v = 0; for (let k = -3; k <= 3; k++) v += f[(a + k + RAYS) % RAYS]; return v; };
         const top = { blocked: F.blocked, score: 0, x: 0, z: 0, yaw: 0 }, step = Math.max(0.35, Math.sqrt(((x1 - x0) * (z1 - z0)) / 140));

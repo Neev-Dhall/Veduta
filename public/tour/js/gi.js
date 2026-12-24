@@ -64,7 +64,7 @@
 
   // Finished light is kept on this device (the last few flats), so coming back to one is instant
   const store = () => new Promise((ok, no) => { const r = indexedDB.open("tour-light", 1); r.onupgradeneeded = () => r.result.createObjectStore("v"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-  const VERSION = 3;
+  const VERSION = 4;
   function keyOf(o) {
     let a = 2166136261, b = 5381;
     const eat = (v) => { a = Math.imul(a ^ v, 16777619); b = (Math.imul(b, 33) + v) | 0; };
@@ -149,8 +149,8 @@
       const floorOf = { 2: "#bf9c74", 3: "#d2cabd", 4: "#e6dac5", 5: "#929290", 6: "#d4d0c8", 7: "#60463a" };
       const floorPal = {}; Object.keys(floorOf).forEach((c) => { const v = lin((o.floorColours && o.floorColours[c]) || floorOf[c]); floorPal[c] = colour(v.r, v.g, v.b); });
       const base = new Uint8Array(nx * ny * nz), floorMat = new Uint8Array(nx * nz), ceil = new Uint8Array(nx * nz), glass = new Uint8Array(nx * nz), valid = new Uint8Array(nx * nz);
-      const glassCells = new Uint8Array(GW * GH);
-      M.glass.forEach(([x, y, w, d]) => { for (let b = y; b < y + d; b++) for (let a = x; a < x + w; a++) if (a >= 0 && b >= 0 && a < GW && b < GH && G[b * GW + a] !== 1) glassCells[b * GW + a] = 1; });
+      const glassCells = new Uint8Array(GW * GH), sillAt = new Float32Array(GW * GH), headAt = new Float32Array(GW * GH);   // each window has its own sill and head
+      M.glass.forEach(([x, y, w, d, sill = punched ? SILL : 0, head = punched ? HEAD : H]) => { for (let b = y; b < y + d; b++) for (let a = x; a < x + w; a++) if (a >= 0 && b >= 0 && a < GW && b < GH && G[b * GW + a] !== 1) { const q = b * GW + a; glassCells[q] = 1; sillAt[q] = sill; headAt[q] = head; } });
       const roomWall = new Map();   // a wall throws back the colour its room is painted
       const wallAt = (gx, gz) => {
         for (const [dx, dz] of [[-k, 0], [k, 0], [0, -k], [0, k]]) {
@@ -162,15 +162,15 @@
         return WALL;
       };
       for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
-        let wall = 0, gl = 0, cls = 0, cnt = 0;
+        let wall = 0, gl = 0, cls = 0, cnt = 0, lo = 0, hi = H;
         for (let b = 0; b < k; b++) for (let a = 0; a < k; a++) {
           const gx = x0 + x * k + a, gz = z0 + z * k + b; if (gx >= GW || gz >= GH) continue;
           const v = G[gz * GW + gx]; cnt++;
-          if (v === 1) wall++; else if (glassCells[gz * GW + gx]) gl++; else if (v > 1) cls = v;
+          if (v === 1) wall++; else if (glassCells[gz * GW + gx]) { gl++; lo = sillAt[gz * GW + gx]; hi = headAt[gz * GW + gx]; } else if (v > 1) cls = v;
         }
         const c = z * nx + x;
         if (wall * 2 >= cnt) { const wc = wallAt(x0 + x * k, z0 + z * k); for (let y = 0; y < ny; y++) base[(y * nz + z) * nx + x] = wc; ceil[c] = 1; continue; }
-        if (gl) { glass[c] = 1; floorMat[c] = WALL; ceil[c] = 1; if (punched) for (let y = 0; y < ny; y++) { const yy = (y + 0.5) * hy; if (yy < SILL || yy > HEAD) base[(y * nz + z) * nx + x] = WALL; } continue; }
+        if (gl) { glass[c] = 1; floorMat[c] = WALL; ceil[c] = 1; if (punched) { const wc = wallAt(x0 + x * k, z0 + z * k); for (let y = 0; y < ny; y++) { const yy = (y + 0.5) * hy; if (yy < lo || yy > hi) base[(y * nz + z) * nx + x] = wc; } } continue; }
         if (cls) { valid[c] = 1; floorMat[c] = floorPal[cls]; ceil[c] = INDOOR(cls) ? 1 : 0; }
       }
       (o.lintels || []).forEach((l) => {   // wall over doorways
@@ -180,14 +180,14 @@
 
       // windows as sources of daylight: glass with indoors on one side and outdoors (or a terrace) on the other
       const portals = [];
-      M.glass.forEach(([x, y, w, d]) => {
+      M.glass.forEach(([x, y, w, d, sill, head]) => {
         const horiz = w >= d, len = (horiz ? w : d) * cs;
         if (len < 0.15) return;
         const at = (a, b) => (a < 0 || b < 0 || a >= GW || b >= GH ? 0 : G[b * GW + a]);
         const side = (sd) => { let i = 0, out = 0; const n = 5; for (let q = 0; q < n; q++) { const f = (q + 0.5) / n; let v = 0; for (let e = 1; e <= 4 && !v; e++) v = horiz ? at(x + Math.floor(w * f), sd < 0 ? y - e : y + d - 1 + e) : at(sd < 0 ? x - e : x + w - 1 + e, y + Math.floor(d * f)); if (INDOOR(v)) i++; else if (v !== 1) out++; } return { i, out }; };
         const a = side(-1), b = side(1), sd = a.i > b.i && b.out ? -1 : b.i > a.i && a.out ? 1 : 0;
         if (!sd) return;
-        const y0 = punched ? SILL + 0.05 : 0.05, y1 = punched ? HEAD - 0.05 : H - 0.1;
+        const y0 = sill != null ? sill + 0.05 : punched ? SILL + 0.05 : 0.05, y1 = head != null ? head - 0.05 : punched ? HEAD - 0.05 : H - 0.1;
         const pl = horiz ? { x: x * cs, z: (sd < 0 ? y : y + d) * cs, ux: 1, uz: 0, nx: 0, nz: sd } : { x: (sd < 0 ? x : x + w) * cs, z: y * cs, ux: 0, uz: 1, nx: sd, nz: 0 };
         portals.push(Object.assign(pl, { x: pl.x - ox, z: pl.z - oz, y: y0, ht: y1 - y0, len }));
       });

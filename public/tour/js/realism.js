@@ -276,7 +276,8 @@
         const dx = (x + 0.5) / MW - 0.5, dy = (y + 0.5) / MH - 0.5, k = Math.max(0.15, 1 - 2.2 * (dx * dx + dy * dy));
         meterW[y * MW + x] = k; meterSum += k;
       }
-      const KEY = 0.33, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
+      const KEY = 0.3, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
+      const BASE = 1.53, RANGE = 2.6; let contrast = BASE, contrastWant = BASE, meterRange = 0;
       let adapt = 1, meterTarget = 1, lastT = null, meterN = 0, meterLog = null;
       // white balance, also as a camera does it: a room lit by warm lamps is corrected most of the way to neutral
       const wbNow = new THREE.Vector3(1, 1, 1), wbWant = new THREE.Vector3(1, 1, 1), WB = 0.58;
@@ -285,9 +286,9 @@
           meterMat.uniforms.tHDR.value = hdr.texture;
           pass(meterMat, meterRT);
           renderer.readRenderTargetPixels(meterRT, 0, 0, MW, MH, meterPx);
-          let acc = 0, wr = 0, wb = 0, wn = 0;
+          let acc = 0, wr = 0, wb = 0, wn = 0; const seen = [];
           for (let i = 0; i < MW * MH; i++) {
-            const L = (meterPx[i * 4] / 255) * 14 - 10; acc += L * meterW[i];
+            const L = (meterPx[i * 4] / 255) * 14 - 10; acc += L * meterW[i]; seen.push(L);
             const r = meterPx[i * 4 + 1] / 255, bl = meterPx[i * 4 + 2] / 255, near = Math.max(0, 1 - Math.hypot(r - 0.38, bl - 0.28) * 3.4) * Math.min(1.5, Math.max(0, L - (meterLog === null ? -3 : meterLog) + 0.3)) * (L < 1.6 ? 1 : 0);   // judged on pale surfaces, not the floor, strong colours or the windows
             wr += r * near; wb += bl * near; wn += near;
           }
@@ -296,15 +297,22 @@
             wbWant.set(k(r), 1, k(bl)); wbWant.multiplyScalar(1 / (0.2126 * wbWant.x + 0.7152 + 0.0722 * wbWant.z));
           }
           meterLog = acc / meterSum;
-          meterTarget = Math.min(EV_HI, Math.max(EV_LO, KEY / Math.pow(2, meterLog)));
+          // contrast, set as a photographer would at the desk: a room of pale walls and furniture has little range of its own,
+          // so it gets more, until its shadows sit where they do in listing photographs
+          seen.sort((a, b) => a - b); const range = seen[Math.floor(seen.length * 0.55)] - seen[Math.floor(seen.length * 0.1)];
+          contrastWant = Math.min(2.02, Math.max(1.42, RANGE / Math.max(0.6, range)));
+          // turning the contrast up must not make the middle brighter: aim lower so it lands in the same place
+          const mid = 0.18 * Math.pow((0.18 * Math.pow(KEY / 0.18, BASE)) / 0.18, 1 / contrastWant); meterRange = range;
+          meterTarget = Math.min(EV_HI, Math.max(EV_LO, mid / Math.pow(2, meterLog)));
         }
         const dt = lastT === null ? 10 : Math.min(1, Math.max(0, t - lastT));
         lastT = t;
         adapt += (meterTarget - adapt) * (1 - Math.exp(-dt * (meterTarget < adapt ? 2.5 : 1.4)));
         gradeMat.uniforms.exposure.value = exposure * (autoExposure ? adapt : 1);
+        contrast += (contrastWant - contrast) * (lastT === null ? 1 : 1 - Math.exp(-dt * 1.6)); gradeMat.uniforms.look.value.x = autoExposure ? contrast : BASE;
         wbNow.lerp(wbWant, lastT === null ? 1 : 1 - Math.exp(-dt * 1.6)); gradeMat.uniforms.wb.value.copy(autoExposure ? wbNow : ONE);
       };
-      api.meter = () => ({ log2: meterLog, target: meterTarget, adapt });
+      api.meter = () => ({ log2: meterLog, target: meterTarget, adapt, range: meterRange, contrast });
       const quad = new THREE.FullScreenQuad(aoMat);
       const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.16, 0.5, 1.8);
       const smaa = new THREE.SMAAPass(1, 1);

@@ -173,7 +173,10 @@
     const scaleKnown = ratios.length > 0;
     const mpp = scaleKnown ? ratios[Math.floor(ratios.length / 2)] : 0.04;
     setStatus("Building the 3D flat…");
+    const V = T.vedutaInternals; rooms.forEach((r) => { r.uses = V.usesOf(r.name, r.type); r.src = { name: r.name, width: (r.px[2] - r.px[0]) * mpp, depth: (r.px[3] - r.px[1]) * mpp }; });
+    V.closeFrontDoors(tr, rooms, mpp); V.ensureConnected(tr, rooms, mpp); T.Interior.ensureWindows(tr, rooms, mpp);
     const model = buildModel(tr, rooms, mpp);
+    model.windows = "punched";
     // store the drawing so the plan card can show it
     const blob = await new Promise((r) => tr.canvas.toBlob(r, "image/png"));
     const asset = await assets.upload(blob);
@@ -187,17 +190,19 @@
         id: r.id, name: r.name, floor: "plan", type: r.type,
         outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], media: [],
         links: rooms.filter((o) => o !== r && near(r, o)).map((o) => ({ to: o.id })),
-        ceiling: big && (r.type === "living" || r.type === "bedroom") ? "tray" : undefined,
+        big,
       };
     });
-    const furnishing = rooms.flatMap((r) => starter(r, r.type, mpp));
+    const look = T.Look.make({ seed: rooms.map((r) => r.name + Math.round(r.area)).join(), rooms });
+    const plain = rooms.map((r) => ({ id: r.id, name: r.name, type: r.type, uses: r.uses, px: r.px }));
+    const furnishing = V.furnishHome(plain, model, look, {});
     const pick = (types) => rooms.filter((r) => types.includes(r.type)).sort((a, b) => b.area - a.area)[0];
     const entry = (pick(["hall"]) || pick(["living"]) || rooms[0]).id;
     const start = (pick(["living"]) || pick(["kitchen", "dining"]) || rooms[0]).id;
     return {
       plan: {
         floors: [{ id: "plan", name: res.level || "Floor plan", plan: "/_blob/" + asset.id, planSize: { w: tr.w, h: tr.h } }],
-        rooms: outRooms, model, furnishing, entryRoom: entry, startRoom: start,
+        rooms: outRooms, model, furnishing, look, plain, entryRoom: entry, startRoom: start,
       },
       summary: { rooms: rooms.length, scaleKnown },
     };

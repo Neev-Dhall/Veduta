@@ -578,6 +578,7 @@
       case "coffeeRound": case "roundShelf": { const r = n(o.r, 0.5); return [r * 2, r * 2]; }
       case "coffee": return [n(o.w, 1.1), n(o.d, 0.6)];
       case "sideboard": return [n(o.len, 2), 0.5];
+      case "sideTable": return [0.46, 0.46];
       case "tv": return [n(o.len, 2.1), 0.45];
       case "shelving": return [n(o.len, 2.4), 0.4];
       case "bookcase": return [n(o.len, 2.2), 0.38];
@@ -842,13 +843,37 @@
 
   const rooms_px = (P, room) => { const b = boxOf(room); return { id: room.id, px: b }; };
 
+  // ---- fitting out ----
+  // The same finishing for every home, however its plan arrived: daylight in every living space, a look read from its
+  // photos (or a designed one), furniture laid out room by room, and pictures on the walls left empty.
+  T.Interior.sizeOf = dimsOf;
+  const homeOf = (rooms, look) => ({
+    has: { dining: rooms.some((r) => r.type === "dining"), wardrobe: rooms.some((r) => r.type === "wardrobe") },
+    carpet: (r) => ((look.rooms[r.id] || {}).floorClass || FLOOR[r.type] || 2) === 3,
+  });
+  // rooms: { id, name, type, uses, px }; keep: pieces already known for a room (from its photos), by room id
+  function furnishHome(rooms, model, look, fixtures, keep = {}) {
+    const grid = gridOf(model), home = homeOf(rooms, look), out = [];
+    for (const r of rooms) {
+      if (keep[r.id]) { out.push(...keep[r.id]); continue; }
+      out.push(...furnishRoom(r, fixtures && fixtures[r.id], T.Interior.layout(r, grid, look, home), grid));
+    }
+    const bare = rooms.filter((r) => !(keep[r.id] && keep[r.id].some((it) => it.type === "art")));
+    const fake = { model };
+    return out.concat(T.Interior.hang(fake, bare, grid, look, out));
+  }
+  async function readPhotos(rooms, urlsOf) {   // colours measured from each room's photos, here on the device
+    const measured = {}, one = async (r) => { const u = urlsOf(r); if (u.length) measured[r.id] = await T.Look.read(u).catch(() => null); };
+    await Promise.race([Promise.all(rooms.map(one)), new Promise((ok) => setTimeout(ok, 8000))]); return measured;
+  }
+
   // indoor floor area of the built flat, in square metres (terraces not included)
   function floorArea(model) {
     const g = T.decodeGrid(model.grid), cellM = model.cell * model.metresPerPx;
     let n = 0; for (let i = 0; i < g.length; i++) if (g[i] >= 2 && g[i] !== 5) n++;
     return n * cellM * cellM;
   }
-  T.vedutaInternals = { alignToTrace, alignFromBoxes, tracedModel, enclosedSpaces, wallDistance, finishFit, syntheticModel: (...a) => syntheticModel(...a), autoViews: (...a) => autoViews(...a) };
+  T.vedutaInternals = { furnishHome, furnishRoom, readPhotos, gridOf, typeOf, usesOf, closeFrontDoors, ensureConnected, addUnnamedSpaces, alignToTrace, alignFromBoxes, tracedModel, enclosedSpaces, wallDistance, finishFit, syntheticModel: (...a) => syntheticModel(...a), autoViews: (...a) => autoViews(...a) };
 
   T.fromVeduta = async function (project) {
     const U = T.uploadsInternals;
@@ -862,12 +887,17 @@
     if (frontDoors) console.info(`Floor plan: ${frontDoors} front door${frontDoors > 1 ? "s" : ""} closed (not shown as windows)`);
     const doorsCut = ensureConnected(built.tr, rooms, built.mpp);
     if (doorsCut) console.info(`Floor plan: ${doorsCut} doorway${doorsCut > 1 ? "s" : ""} added so every room can be reached`);
+    const windowsCut = T.Interior.ensureWindows(built.tr, rooms, built.mpp);
+    if (windowsCut) console.info(`Floor plan: ${windowsCut} window${windowsCut > 1 ? "s" : ""} added where the drawing shows none`);
     const model = U.buildModel(built.tr, rooms, built.mpp);
     model.windows = "punched";   // ordinary windows (wall below the sill and above the head), not floor-to-ceiling glass
     const grid = gridOf(model);
     const fixtures = planFixtures(plan, rooms, built, grid);
     T.vedutaFixtures = fixtures;   // the photo furnishing keeps these too
     const near = (a, b) => !(a.px[2] + 8 < b.px[0] || b.px[2] + 8 < a.px[0] || a.px[3] + 8 < b.px[1] || b.px[3] + 8 < a.px[1]);
+    const measured = await readPhotos(rooms, (r) => ((project.photos || {})[r.id] || []).map((p) => p.url));
+    const look = T.Look.make({ seed: (project.address || "") + project.projectId, rooms, measured });
+    look.measured = measured;
     const photos = project.photos || {}, panos = project.panoramas || {};
     const scanned = (id) => project.modelUrl && (photos[id] || []).length > 0;
     const outRooms = rooms.map((r) => {
@@ -882,7 +912,7 @@
         id: r.id, name: r.name, floor: "plan", type: r.type,
         outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], media,
         links: rooms.filter((o) => o !== r && near(r, o)).map((o) => ({ to: o.id })),
-        ceiling: big && (r.type === "living" || r.type === "bedroom") ? "tray" : undefined,
+        big,
         scanned: scanned(r.id) || undefined,
       };
     });
@@ -902,9 +932,10 @@
       startView: "walk",
       entryRoom: entry, startRoom: start,
       floors: [{ id: "plan", name: plan.level || "Floor plan", plan: built.image ? project.planImage : null, planSize: { w: built.tr.w, h: built.tr.h } }],
-      rooms: outRooms, model,
-      furnishing: rooms.flatMap((r) => furnishRoom(r, fixtures[r.id], openPlanStarter(U, r, built.tr, built.mpp), grid)),
+      rooms: outRooms, model, look,
+      furnishing: furnishHome(rooms, model, look, fixtures),
     };
+    T.vedutaRooms = rooms.map((r) => ({ id: r.id, name: r.name, type: r.type, uses: r.uses, px: r.px }));   // for refitting once the photos have been read
     try { autoViews(property); } catch (e) { console.warn("Viewpoints couldn’t be worked out", e); }
     return property;
   };
@@ -1192,6 +1223,9 @@
   const arranging = () => !!document.querySelector(".view-walk .is-arranging, .view-walk.is-arranging, .object-dialog[open]");
   const arrangedByHand = () => Array.isArray(T.state && T.state.layout);
   const say = (text) => { lastNote = text; showNote(); };
+  const SOFT = new Set(["rug", "floorLamp", "sideTable", "plant", "towels"]);
+  // what the vision model said about a room's finishes, with the floor and paint alongside
+  const styleOf = (res) => Object.assign({}, res.style || {}, { floor: res.floor, walls: res.walls });
   async function autoFurnish() {
     if (autoStarted || !T.P || T.embedConfig.localOnly) return;
     autoStarted = true;
@@ -1217,6 +1251,8 @@
     const state = JSON.parse(JSON.stringify(T.state || { rooms: {} }));
     state.rooms = state.rooms || {};
     let rooms = 0, pieces = 0, pictures = 0;
+    const look = T.Look.make({ seed: (T.P.streetAddress || "") + T.embedConfig.projectId, scheme: null, rooms: T.vedutaRooms, measured: (T.P.look && T.P.look.measured) || {}, said: Object.fromEntries(todo.map((r) => [r.id, results[r.id] && styleOf(results[r.id])])) });
+    look.measured = (T.P.look && T.P.look.measured) || {};
     for (const r of todo) {
       const room = T.roomById(P, r.id), res = results[r.id];
       if (!room || !res) continue;
@@ -1226,9 +1262,12 @@
       const patch = {};
       if (out.count || art.length) {
         const fx = (T.vedutaFixtures || {})[room.id] || [];
-        const settled = furnishRoom(rooms_px(P, room), fx, out.furnishing, gridOf(P.model));
+        // the lamps, rug, side tables and plants a photo reading usually leaves out, where the room has none of its own
+        const own = T.vedutaRooms.find((q) => q.id === room.id), has = new Set(out.furnishing.map((it) => it.type)), grid = gridOf(P.model);
+        const soft = out.count && own ? T.Interior.layout(own, grid, look, homeOf(T.vedutaRooms, look)).filter((it) => SOFT.has(it.type) && !has.has(it.type) && !(it.type === "rug" && look.rooms[room.id].floorClass === 3)).map((it) => Object.assign(it, { added: true })) : [];
+        const settled = furnishRoom(rooms_px(P, room), fx, out.furnishing.concat(soft), grid);
         patch.furnishing = settled.concat(art);
-        out.count = settled.filter((it) => !it.fromPlan).length;   // what actually fitted
+        out.count = settled.filter((it) => !it.fromPlan && !it.added).length;   // what actually fitted
       }
       pictures += art.length;
       if (out.floorClass) patch.floorClass = out.floorClass;
@@ -1237,6 +1276,11 @@
       rooms++; pieces += out.count;
     }
     if (!rooms) { say("Couldn’t read the furniture in your photos, so the rooms show typical furniture."); return; }
+    // rooms without photos are laid out again in the home's look, and every room's empty walls get their pictures
+    state.look = look;
+    const keep = Object.fromEntries(Object.entries(state.rooms).filter(([, p]) => p.furnishing).map(([id, p]) => [id, p.furnishing]));
+    const all = furnishHome(T.vedutaRooms, P.model, look, T.vedutaFixtures, keep);
+    T.vedutaRooms.forEach((r) => { state.rooms[r.id] = Object.assign({}, state.rooms[r.id], { furnishing: all.filter((it) => it.room === r.id) }); });
     while (arranging()) await new Promise((r) => setTimeout(r, 1000));
     if (arrangedByHand()) { say(""); return; }
     const pos = here.pos;

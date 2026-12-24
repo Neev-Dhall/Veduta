@@ -180,7 +180,9 @@ function bake(o) {
         // how strongly it shines this way: a cosine power about its axis (0: all round)
         const c = l.pow ? Math.max(0, -(dx * l.ax + dy * l.ay + dz * l.az)) : 1;
         if (c < 0.02) continue;
-        const edge = 1 - Math.pow(r / l.reach, 4), k2 = (l.pow ? Math.pow(c, l.pow) : 1) * edge * edge / Math.max(r2, 0.05);
+        // the strip sits behind a lip: it lights the ceiling, and the walls only by what the ceiling throws back
+        const lip = l.cove ? Math.max(0, Math.min(1, (yy - l.y + 0.16) / 0.12)) : 1; if (!lip) continue;
+        const edge = 1 - Math.pow(r / l.reach, 4), k2 = lip * (l.pow ? Math.pow(c, l.pow) : 1) * edge * edge / Math.max(r2, 0.05);
         if (k2 * l.max < 0.004 || !clear(x, yy, z, l.x, l.y, l.z)) continue;
         add(D, a, dx, dy, dz, l.r * k2, l.g * k2, l.b * k2);
       }

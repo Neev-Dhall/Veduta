@@ -50,8 +50,9 @@
     if (state && state.plan) {
       const pl = state.plan;
       P.floors = pl.floors; P.rooms = clone(pl.rooms); P.model = pl.model;
-      P.entryRoom = pl.entryRoom; P.startRoom = pl.startRoom;
+      P.entryRoom = pl.entryRoom; P.startRoom = pl.startRoom; P.look = pl.look; P.north = pl.north;
     }
+    if (state && state.look) P.look = state.look;
     const patches = (state && state.rooms) || {};
     for (const id in patches) {
       const room = P.rooms.find((r) => r.id === id), pt = patches[id];
@@ -65,6 +66,7 @@
     const arranged = Array.isArray(state?.layout) ? original.filter(f => f.type === "art").concat(state.layout) : original;
     P.furnishing = clone(arranged.concat(state?.photoObjects || []));
     for (const [id, sweep] of state?.sweeps || []) T.roomById(P, id)?.media.push(sweep);
+    if (P.look && T.Interior) T.Interior.finish(P);   // everything but the hand-made sample flat
     return P;
   };
   // which floor plan a layout saved on this device belongs to

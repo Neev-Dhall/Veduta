@@ -58,8 +58,10 @@
     const cloth = (name, hex, extra) => M(name + hex + (extra ? "d" : ""), () => SF.apply(new THREE.MeshStandardMaterial(Object.assign({ envMapIntensity: 0.5 }, extra)), name, { color: hex }));
     const fabric = (hex, rough) => cloth(rough && rough < 0.8 ? "velvet" : "linen", hex);
     const velvet = (hex) => cloth("velvet", hex), linen = (hex) => cloth("linen", hex);
-    const darkOak = "#3d2c21", midOak = "#a47d58";
-    const wood = (hex, rough = 0.45) => M("wood" + hex + rough, () => SF.apply(new THREE.MeshStandardMaterial({ envMapIntensity: 0.9 }), hex === darkOak ? "timber-dark" : "timber", { color: hex, rough }));
+    // the home's own woods and metals (look.js); the sample flat's are dark oak and brass
+    const LK = Object.assign({ wood: "#3d2c21", tableWood: "#a47d58", metal: "#b08d57", tap: "#d8d8d8", cabinet: "#efebe5", island: "#3c3a37", seat: "#cfc4b2" }, P.look || {});
+    const darkOak = LK.wood, midOak = LK.tableWood, darkWood = T.Look ? T.Look.lum(darkOak) < 0.3 : true, brassy = (r = 0.3) => metal(LK.metal, r);
+    const wood = (hex, rough = 0.45) => M("wood" + hex + rough, () => SF.apply(new THREE.MeshStandardMaterial({ envMapIntensity: 0.9 }), hex === darkOak && darkWood ? "timber-dark" : "timber", { color: hex, rough }));
     const lacquer = (hex) => M("lac" + hex, () => new THREE.MeshPhysicalMaterial({ color: lin(hex), roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 0.8 }));
     const gloss = (hex) => M("gl" + hex, () => new THREE.MeshPhysicalMaterial({ color: lin(hex), roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1 }));
     const metal = (hex, rough = 0.3) => M("met" + hex + rough, () => new THREE.MeshStandardMaterial({ color: lin(hex), metalness: 1, roughness: rough, envMapIntensity: 1.1 }));
@@ -201,14 +203,27 @@
     const shade = (p, rt, rb, h, x, y, z) => { mesh(p, new THREE.CylinderGeometry(rt, rb, h, 40, 1, true), shadeMat(), x, y + h / 2, z); lamp(p, x, y + h * 0.5, z, 0.55); };
     const lampTable = (p, x, z, y, base = "#5b4733") => {
       SP(p, 0.115, gloss(base), x, y + 0.125, z, 1, 1.08, 1);
-      CY(p, 0.05, 0.06, 0.015, metal("#b08d57", 0.3), x, y, z, 24);
-      CY(p, 0.012, 0.012, 0.16, metal("#b08d57", 0.3), x, y + 0.24, z, 12);
+      CY(p, 0.05, 0.06, 0.015, brassy(0.3), x, y, z, 24);
+      CY(p, 0.012, 0.012, 0.16, brassy(0.3), x, y + 0.24, z, 12);
       shade(p, 0.165, 0.205, 0.25, x, y + 0.36, z);
     };
     // books standing in a row, or lying in a pile (returns the top)
     const BOOKS = ["#e6dfd1", "#2d4a6a", "#7d2f28", "#c9b89a", "#26282b", "#5c6b58", "#d9d2c6", "#8a4b2d", "#3b4a55"];
     const books = (p, n, x, y, z, seed = 0) => { let at = x - n * 0.014; for (let i = 0; i < n; i++) { const w = 0.018 + ((i * 7 + seed) % 5) * 0.005, h = 0.19 + ((i * 5 + seed) % 6) * 0.012, d = 0.14 + ((i * 3 + seed) % 4) * 0.01; RB(p, w, h, d, 0.0025, matte(BOOKS[(i * 4 + seed) % BOOKS.length], 0.62), at + w / 2, y, z); at += w + 0.0015; } };
     const pile = (p, n, x, y, z, seed = 0) => { for (let i = 0; i < n; i++) { const h = 0.022 + ((i * 3 + seed) % 3) * 0.008, w = 0.29 - i * 0.012, d = 0.22 - i * 0.008, tn = (((i * 5 + seed) % 7) - 3) * 0.05; RB(p, w, h, d, 0.003, matte(BOOKS[(i * 4 + seed) % BOOKS.length], 0.5), x, y, z).rotation.y = tn; RB(p, w - 0.008, h - 0.006, d - 0.004, 0.002, matte("#ece5d6", 0.9), x + 0.005, y + 0.003, z + 0.004).rotation.y = tn; y += h; } return y; };
+
+    // lights hung in a row over a table or island: where(i) gives each one's [x, z]
+    const hangLamps = (g, n, where) => {
+      const bulb = glow("#fbf2df", "#ffd7a0", 1.5);
+      for (let i = 0; i < n; i++) {
+        const [x, z] = where(i);
+        CY(g, 0.0025, 0.0025, Math.max(0.05, (opts.H || 2.7) - 2.3), matte("#222"), x, 2.3, z, 6);
+        if (!scan(g, "pendant", x, 1.82, z, 0.62, 0, (q) => (/glass/.test(q.name) ? bulb : brassy(0.3)))) {
+          CY(g, 0.004, 0.004, 0.62, matte("#222"), x, 2.1, z, 6); CY(g, 0.035, 0.035, 0.05, brassy(0.3), x, 2.07, z, 16); SP(g, 0.13, bulb, x, 1.95, z);
+        }
+        lamp(g, x, 1.95, z, 0.6);
+      }
+    };
 
     const B = {
       rug(g, o) {
@@ -296,8 +311,8 @@
         [-1, 1].forEach((a) => [-1, 1].forEach((b) => RB(g, 0.06, 0.15, 0.06, 0.008, lac, a * (L / 2 - 0.05), 0, b * 0.18)));
         RB(g, L - 0.1, 0.03, 0.05, 0.01, lac, 0, 0.11, 0.2);
         const n = Math.max(2, Math.round(L / 0.55));
-        for (let i = 1; i < n; i++) RB(g, 0.006, 0.62, 0.01, 0.002, matte("#0c2a48"), -L / 2 + (i * L) / n, 0.18, 0.226);
-        const brass = metal("#c49a4c", 0.28);
+        for (let i = 1; i < n; i++) RB(g, 0.006, 0.62, 0.01, 0.002, matte(o.color ? "#1b1a19" : "#0c2a48"), -L / 2 + (i * L) / n, 0.18, 0.226);
+        const brass = P.look ? brassy(0.28) : metal("#c49a4c", 0.28);
         for (let i = 0; i < n; i += 2) {
           const x = -L / 2 + ((i + 1) * L) / n;
           const disc = mesh(g, new THREE.CylinderGeometry(0.075, 0.075, 0.012, 40), brass, x, 0.5, 0.232); disc.rotation.x = Math.PI / 2;
@@ -338,8 +353,39 @@
         const disc = mesh(g, new THREE.TorusGeometry(0.1, 0.075, 20, 48), stone(marble, 0.3), 0, h + 0.2, 0);
         disc.scale.set(1, 1, 0.38);
       },
+      // a small round table by a sofa or bed, with a lamp and a book or two
+      sideTable(g, o) {
+        const r = o.r || 0.23, br = brassy(0.3);
+        CY(g, r, r, 0.022, o.top === "wood" ? wood(darkOak, 0.4) : stone(marble, 0.25), 0, 0.53, 0, 44); CY(g, 0.014, 0.014, 0.52, br, 0, 0.01, 0, 14); CY(g, r * 0.62, r * 0.66, 0.014, br, 0, 0, 0, 40);
+        lampTable(g, 0, -0.03, 0.552, LK.bedside || "#5b4733");
+      },
+      mirror(g, o) {
+        const w = o.w || 0.8, h = o.h || 1, y = o.elev || 1.55, br = brassy(0.3);
+        RB(g, w, h, 0.03, 0.01, br, 0, y - h / 2, 0.015); RB(g, w - 0.06, h - 0.06, 0.008, 0.003, mirror(), 0, y - h / 2 + 0.03, 0.03); return false;
+      },
+      // an abstract print in the home's own colours, framed with a wide mount
+      print(g, o) {
+        const w = o.w || 0.6, h = o.h || 0.8, y = o.elev || 1.5, cols = o.colours || ["#2c3550", "#8a7560", "#c9a55a", "#e3dccf"], fr = 0.024;
+        const tex = M("print" + (o.seed || 0) + w + h, () => srgb(canvasTex(Math.round(360 * Math.min(1, w / h)), Math.round(360 * Math.min(1, h / w)), (c, W, Hh) => {
+          let sd = ((o.seed || 1) * 7919) % 2147483647 || 1; const r = () => ((sd = (sd * 16807) % 2147483647) / 2147483647), pick = () => cols[Math.floor(r() * cols.length)], kind = Math.floor(r() * 4);
+          c.fillStyle = "#f3efe6"; c.fillRect(0, 0, W, Hh); const mt = Math.min(W, Hh) * 0.13; c.save(); c.beginPath(); c.rect(mt, mt, W - 2 * mt, Hh - 2 * mt); c.clip(); c.fillStyle = "#ebe5d8"; c.fillRect(0, 0, W, Hh);
+          if (kind === 0) for (let i = 0; i < 4; i++) { c.globalAlpha = 0.92; c.fillStyle = pick(); let yy = Hh * (0.25 + i * 0.18); c.beginPath(); c.moveTo(0, Hh); c.lineTo(0, yy); const a = r() * 6, q = 0.05 + r() * 0.07; for (let x = 0; x <= W; x += 4) c.lineTo(x, yy + Math.sin(a + (x / W) * (3 + r() * 0.05 + i)) * Hh * q); c.lineTo(W, Hh); c.fill(); }
+          else if (kind === 1) for (let i = 0; i < 5; i++) { c.globalAlpha = 0.85; c.fillStyle = pick(); c.beginPath(); c.ellipse(W * (0.2 + r() * 0.6), Hh * (0.2 + r() * 0.6), W * (0.1 + r() * 0.22), Hh * (0.08 + r() * 0.2), r() * 3, 0, 7); c.fill(); }
+          else if (kind === 2) { for (let i = 0; i < 3; i++) { c.globalAlpha = 0.9; c.fillStyle = pick(); c.fillRect(W * (0.12 + r() * 0.35), Hh * (0.12 + i * 0.25), W * (0.3 + r() * 0.35), Hh * (0.16 + r() * 0.12)); } c.globalAlpha = 1; c.strokeStyle = "#2a2724"; c.lineWidth = 2; c.beginPath(); c.arc(W * 0.6, Hh * 0.35, W * 0.17, 0, 7); c.stroke(); }
+          else for (let i = 0; i < 60; i++) { c.globalAlpha = 0.16 + r() * 0.3; c.strokeStyle = pick(); c.lineWidth = 5 + r() * 26; c.lineCap = "round"; const x = W * r(), yy = Hh * r(); c.beginPath(); c.moveTo(x, yy); c.quadraticCurveTo(x + (r() - 0.5) * W * 0.5, yy + (r() - 0.5) * Hh * 0.3, x + (r() - 0.5) * W * 0.8, yy + (r() - 0.4) * Hh * 0.5); c.stroke(); }
+          c.globalAlpha = 1; c.restore(); const im = c.getImageData(0, 0, W, Hh), q = im.data; for (let i = 0; i < q.length; i += 4) { const e = 1 + (r() - 0.5) * 0.09; q[i] *= e; q[i + 1] *= e; q[i + 2] *= e; } c.putImageData(im, 0, 0);
+        })));
+        const fm = matte(o.frame || "#16120f", 0.45);
+        RB(g, w, fr, 0.03, 0.004, fm, 0, y + h / 2 - fr, 0.015); RB(g, w, fr, 0.03, 0.004, fm, 0, y - h / 2, 0.015); RB(g, fr, h, 0.03, 0.004, fm, -w / 2 + fr / 2, y - h / 2, 0.015); RB(g, fr, h, 0.03, 0.004, fm, w / 2 - fr / 2, y - h / 2, 0.015);
+        mesh(g, new THREE.PlaneGeometry(w - fr, h - fr), M("printm" + (o.seed || 0) + w + h, () => new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.55, clearcoat: 0.5, clearcoatRoughness: 0.06, envMapIntensity: 0.4 })), 0, y, 0.018); return false;
+      },
+      // heated rail with folded towels
+      towels(g, o) {
+        const br = metal(LK.tap, 0.15), w = 0.5; [-1, 1].forEach((k) => RB(g, 0.025, 1.15, 0.025, 0.01, br, k * w / 2, 0.65, 0.05)); for (let i = 0; i < 6; i++) RB(g, w, 0.018, 0.018, 0.008, br, 0, 0.72 + i * 0.2, 0.05);
+        SB(g, w - 0.08, 0.5, 0.05, 0.022, linen(o.color || "#f4f1ea"), 0, 1.12, 0.06, { crown: 0.006, crease: 0.004, seed: 4 }); SB(g, w - 0.16, 0.3, 0.045, 0.02, linen(o.accent || LK.accent || "#cbbfa8"), 0.02, 0.76, 0.065, { crown: 0.005, crease: 0.004, seed: 6 }); return false;
+      },
       floorLamp(g) {
-        const br = metal("#b08d57", 0.3);
+        const br = brassy(0.3);
         CY(g, 0.15, 0.16, 0.022, br, 0, 0, 0, 40); CY(g, 0.011, 0.011, 1.42, br, 0, 0.02, 0, 12); SP(g, 0.02, br, 0, 1.45, 0);
         shade(g, 0.19, 0.235, 0.3, 0, 1.38, 0);
       },
@@ -352,17 +398,8 @@
           const x = -w / 2 + ((i + 0.5) * w) / n;
           [-1, 1].forEach((sd) => { const c = new THREE.Group(); c.position.set(x, 0, sd * (d / 2 + 0.28)); c.rotation.y = sd > 0 ? Math.PI : 0; B.chair(c, o); g.add(c); });
         }
-        if (o.pendants) for (let i = 0; i < o.pendants; i++) {
-          const x = -w / 2 + ((i + 0.5) * w) / o.pendants;
-          const bulb = glow("#fbf2df", "#ffd7a0", 1.5);
-          CY(g, 0.0025, 0.0025, Math.max(0.05, (opts.H || 2.7) - 2.3), matte("#222"), x, 2.3, 0, 6);
-          if (!scan(g, "pendant", x, 1.82, 0, 0.62, 0, (q) => (/glass/.test(q.name) ? bulb : metal("#b08d57", 0.3)))) {
-            CY(g, 0.004, 0.004, 0.62, matte("#222"), x, 2.1, 0, 6);
-            CY(g, 0.035, 0.035, 0.05, metal("#b08d57", 0.3), x, 2.07, 0, 16);
-            SP(g, 0.13, bulb, x, 1.95, 0);
-          }
-          lamp(g, x, 1.95, 0, 0.6);
-        }
+        if (o.pendants) hangLamps(g, o.pendants, (i) => [-w / 2 + ((i + 0.5) * w) / o.pendants, 0]);
+        if (P.look && w > 1.2) { scan(g, "plant-small", 0, 0.755, 0, 0.7); [-1, 1].forEach((k) => CY(g, 0.028, 0.022, 0.012 + 0.05, brassy(0.25), k * 0.22, 0.755, 0, 20)); }
       },
       chair(g, o) {
         const hex = (o && o.chairColor) || "#d9cfbf", f = linen(hex), wd = wood(darkOak);
@@ -408,28 +445,29 @@
         mesh(g, drape(w + 0.13, 0.55, 0.3, false, 0.022, sd + 9), cloth("boucle", o.throw || "#cbbfa8", { side: THREE.DoubleSide }), 0, 0.7, l / 2 - 0.42);
       },
       nightstand(g, o) {
-        const lac = gloss(o.color || "#15100d"), br = metal("#b08d57", 0.3);
+        const lac = gloss(o.color || "#15100d"), br = brassy(0.3);
         RB(g, 0.62, 0.5, 0.44, 0.01, lac, 0, 0.06, 0);
         legs4(g, 0.62, 0.44, 0.06, lac, 0.04);
         [0.2, 0.38].forEach((y) => RB(g, 0.32, 0.018, 0.02, 0.008, br, 0, 0.06 + y, 0.225));
         lampTable(g, 0, -0.04, 0.56);
       },
       bench(g, o) {
-        const L = o.len || 1.5;
-        SB(g, L, 0.13, 0.46, 0.045, velvet("#d8cdb9"), 0, 0.33, 0, { crown: 0.016, crease: 0.002, seed: 2 }); mesh(g, piping(L + 0.003, 0.463, 0.045, 0), velvet("#d8cdb9"), 0, 0.425, 0);
+        const L = o.len || 1.5, cv = velvet(o.color || "#d8cdb9");
+        SB(g, L, 0.13, 0.46, 0.045, cv, 0, 0.33, 0, { crown: 0.016, crease: 0.002, seed: 2 }); mesh(g, piping(L + 0.003, 0.463, 0.045, 0), cv, 0, 0.425, 0);
         [-1, 1].forEach((a) => [-1, 1].forEach((b) => { const l = leg(g, a * (L / 2 - 0.08), b * 0.16, 0.34, wood(darkOak), 0.02, 0.014); l.rotation.z = a * 0.1; }));
       },
       dresser(g, o) {
-        const L = o.len || 1.4, wd = wood(darkOak, 0.4), br = metal("#b08d57", 0.3);
+        const L = o.len || 1.4, wd = wood(darkOak, 0.4), br = brassy(0.3);
         RB(g, L, 0.78, 0.5, 0.01, wd, 0, 0.05, 0);
         legs4(g, L, 0.5, 0.05, wd, 0.05);
         [0.25, 0.5].forEach((y) => { RB(g, L - 0.04, 0.005, 0.01, 0.002, matte("#1a120c"), 0, 0.05 + y, 0.252); RB(g, 0.3, 0.018, 0.02, 0.008, br, 0, 0.05 + y + 0.12, 0.255); });
+        if (o.dressed) { lampTable(g, -L / 2 + 0.24, 0, 0.83, LK.accent || "#5b4733"); pile(g, 3, L / 2 - 0.28, 0.83, 0.02, 4); scan(g, "vase-white", L / 2 - 0.62 > 0 ? L / 2 - 0.62 : 0.05, 0.83, -0.04, 0.62); }
       },
       wardrobe(g, o) {
         const L = o.len || 2, lac = lacquer("#ece6dc"), n = Math.round(L / 0.6);
         RB(g, L, 2.45, 0.62, 0.01, lac, 0, 0, 0);
         for (let i = 1; i < n; i++) RB(g, 0.005, 2.35, 0.01, 0.002, matte("#bdb4a6"), -L / 2 + (i * L) / n, 0.05, 0.312);
-        for (let i = 0; i < n; i++) RB(g, 0.018, 0.5, 0.025, 0.008, metal("#b08d57", 0.3), -L / 2 + ((i + (i % 2 ? 0.1 : 0.9)) * L) / n, 0.95, 0.32);
+        for (let i = 0; i < n; i++) RB(g, 0.018, 0.5, 0.025, 0.008, brassy(0.3), -L / 2 + ((i + (i % 2 ? 0.1 : 0.9)) * L) / n, 0.95, 0.32);
       },
       bath(g, o) {
         const L = o.len || 1.7, W = o.w || 0.8, tr = travertine(), cer = ceramic(), wall = 0.07;
@@ -442,7 +480,7 @@
           for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const q = j * (nu + 1) + i; idx.push(q, q + 1, q + nu + 1, q + 1, q + nu + 2, q + nu + 1); }
           const tg = new THREE.BufferGeometry(); tg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); tg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); tg.setIndex(idx); smooth(tg);
           mesh(g, tg, M("cer2", () => { const m = ceramic().clone(); m.side = THREE.DoubleSide; return m; }), 0, 0, 0); }
-        const ch = metal("#d8d8d8", 0.12);
+        const ch = metal(LK.tap, 0.12);
         CY(g, 0.02, 0.02, 0.18, ch, L / 2 - 0.25, 0.55, -W / 2 + 0.03, 12);
         const sp = CY(g, 0.016, 0.016, 0.16, ch, L / 2 - 0.25, 0.7, -W / 2 + 0.1, 12); sp.rotation.x = Math.PI / 2;
         RB(g, 0.32, 0.06, 0.2, 0.02, linen("#ffffff"), -L / 2 + 0.3, 0.56, -W / 2 + 0.16);
@@ -455,7 +493,7 @@
           const x = -L / 2 + ((i + 0.5) * L) / n;
           RB(g, 0.44, 0.012, 0.32, 0.03, cer, x, 0.9, 0.02);
           RB(g, 0.36, 0.01, 0.24, 0.02, matte("#d9d6cf", 0.4), x, 0.902, 0.02);
-          const ch = metal("#d8d8d8", 0.12);
+          const ch = metal(LK.tap, 0.12);
           CY(g, 0.016, 0.016, 0.2, ch, x, 0.9, -0.2, 12);
           const sp = CY(g, 0.012, 0.012, 0.13, ch, x, 1.08, -0.16, 12); sp.rotation.x = Math.PI / 2;
         }
@@ -465,7 +503,7 @@
       },
       // a walk-in shower: low white tray, a clear glass screen along its open side, a ceiling-height riser and head
       shower(g, o) {
-        const W = o.w || 0.9, D = o.d || 0.9, cer = ceramic(), chrome = metal("#d8d8d8", 0.12);
+        const W = o.w || 0.9, D = o.d || 0.9, cer = ceramic(), chrome = metal(LK.tap, 0.12);
         RB(g, W, 0.06, D, 0.02, cer, 0, 0, 0);
         const glass = M("sglass", () => new THREE.MeshPhysicalMaterial({ color: lin("#dfeaee"), roughness: 0.05, transparent: true, opacity: 0.22, depthWrite: false, envMapIntensity: 1 }));
         RB(g, W * 0.75, 1.95, 0.012, 0.004, glass, -W * 0.125, 0.06, D / 2 - 0.02);
@@ -481,13 +519,14 @@
         RB(g, 0.38, 0.32, 0.55, 0.12, cer, 0, 0.3, 0.05);
         RB(g, 0.36, 0.035, 0.46, 0.1, cer, 0, 0.62, 0.07);
         RB(g, 0.6, 1.0, 0.18, 0.01, travertine(), 0, 0, -0.27);
-        RB(g, 0.2, 0.1, 0.02, 0.01, metal("#d8d8d8", 0.15), 0, 0.92, -0.17);
+        RB(g, 0.2, 0.1, 0.02, 0.01, metal(LK.tap, 0.15), 0, 0.92, -0.17);
       },
       tv(g, o) {
         const wd = wood(darkOak, 0.45);
         RB(g, 2.1, 1.3, 0.08, 0.01, wd, 0, 0.72, 0);
         RB(g, 1.62, 0.92, 0.035, 0.008, gloss("#07080a"), 0, 0.92, 0.055);
         RB(g, 1.3, 0.07, 0.07, 0.02, matte("#1b1b1b", 0.6), 0, 0.8, 0.07);
+        if (o.unit) { const L = o.len || 2.1; RB(g, L, 0.34, 0.4, 0.008, wd, 0, 0.16, 0.16); RB(g, L - 0.2, 0.16, 0.3, 0.005, matte("#1a1613", 0.8), 0, 0, 0.14); const n = Math.max(2, Math.round(L / 0.7)); for (let i = 1; i < n; i++) RB(g, 0.004, 0.3, 0.006, 0.001, matte("#15100d"), -L / 2 + (i * L) / n, 0.18, 0.362); pile(g, 3, -L / 2 + 0.3, 0.5, 0.2, 7); scan(g, "vase-brass", L / 2 - 0.25, 0.5, 0.2, 0.5); return true; }
         return false;
       },
       shelving(g, o) {
@@ -503,7 +542,7 @@
           const x = -L / 2 + ((j + 0.5) * L) / 3, y = 0.82 + (i * (Hh - 0.85)) / (k + 0.4) + 0.035, q = (i * 3 + j * 2) % 7;
           if (q === 0 || q === 3) books(g, 7 + (i % 3), x - 0.06, y, 0.02, i * 3 + j);
           else if (q === 1) { books(g, 5, x - 0.18, y, 0.02, i + j * 5); if (!scan(g, "vase-white", x + 0.12, y, 0.02, 0.62)) SP(g, 0.08, ceramic(), x + 0.12, y + 0.11, 0, 1, 1.4, 1); }
-          else if (q === 2 || q === 6) { const top = pile(g, 3, x - 0.04, y, 0.02, i + j); CY(g, 0.05, 0.035, 0.05, metal("#b08d57", 0.3), x - 0.04, top, 0.02, 28); }
+          else if (q === 2 || q === 6) { const top = pile(g, 3, x - 0.04, y, 0.02, i + j); CY(g, 0.05, 0.035, 0.05, brassy(0.3), x - 0.04, top, 0.02, 28); }
           else if (q === 4) { if (!scan(g, "plant-small", x, y, 0.02, 0.85)) CY(g, 0.12, 0.06, 0.06, matte("#3b2f27", 0.5), x, y, 0); }
           else { scan(g, "vase-brass", x, y, 0.02, 0.42) || CY(g, 0.12, 0.06, 0.06, matte("#3b2f27", 0.5), x, y, 0); }
         }
@@ -522,22 +561,36 @@
       },
       island(g, o) {
         const w = o.w || 1.3, d = o.d || 2.4;
-        RB(g, w - 0.08, 0.86, d - 0.08, 0.01, lacquer("#3c3a37"), 0, 0, 0);
+        RB(g, w - 0.08, 0.86, d - 0.08, 0.01, lacquer(o.color || "#3c3a37"), 0, 0, 0);
         RB(g, w, 0.04, d, 0.008, stone(marble, 0.2), 0, 0.86, 0);
         for (let i = 0; i < 3; i++) { const st = new THREE.Group(); st.position.set(w / 2 + 0.32, 0, -d / 3 + (i * d) / 3); st.rotation.y = -Math.PI / 2;
-          RB(st, 0.4, 0.06, 0.4, 0.03, fabric("#cfc4b2", 0.8), 0, 0.68, 0); CY(st, 0.02, 0.02, 0.68, metal("#b08d57", 0.3), 0, 0, 0, 10); CY(st, 0.18, 0.2, 0.015, metal("#b08d57", 0.3)); g.add(st); }
+          if (o.color) SB(st, 0.38, 0.2, 0.05, 0.02, fabric(o.seat || "#cfc4b2", 0.8), 0, 0.78, -0.17, { crown: 0.008, crease: 0.001, seed: i });
+          RB(st, 0.4, 0.06, 0.4, 0.03, fabric(o.seat || "#cfc4b2", 0.8), 0, 0.68, 0); CY(st, 0.02, 0.02, 0.68, brassy(0.3), 0, 0, 0, 10); CY(st, 0.18, 0.2, 0.015, brassy(0.3)); g.add(st); }
+        if (o.pendants) { hangLamps(g, o.pendants, (i) => [0, -d / 2 + ((i + 0.5) * d) / o.pendants]); scan(g, "vase-white", 0, 0.9, -d * 0.3, 0.8); CY(g, 0.17, 0.09, 0.07, ceramic(), -0.05, 0.9, d * 0.28, 32); [[0, 0], [0.07, 0.04], [-0.06, 0.05], [0.01, -0.07]].forEach(([x, z], i) => SP(g, 0.038, matte(["#7d9a45", "#d8b24a", "#8fa850", "#d9a93c"][i], 0.5), x - 0.05, 0.97, d * 0.28 + z)); }
       },
       counter(g, o) {
-        const L = o.len || 3, D = o.depth || 0.65, lac = lacquer("#efebe5");
+        const D = o.depth || 0.65, lac = lacquer(o.color || "#efebe5"), line = matte(o.color ? T.Look.mix(o.color, "#000000", 0.35) : "#cfc8bd"), full = o.len || 3;
+        // a tall unit at one end for the fridge and an oven at eye height, on a long enough run
+        const tw = o.tall && full > 2.9 ? 1.2 : 0, L = full - tw;
+        if (tw) {
+          const top = Math.min(2.25, (opts.H || 2.7) - 0.25), t = new THREE.Group(); t.position.x = (o.tallAt || 1) * (full / 2 - tw / 2); g.add(t); RB(t, tw, top, D, 0.006, lac, 0, 0, 0);
+          RB(t, 0.005, top - 0.08, 0.006, 0.001, line, 0, 0.05, D / 2 + 0.001); RB(t, 0.56, 0.46, 0.012, 0.006, gloss("#0b0b0c"), 0.3, 1.02, D / 2 + 0.002); RB(t, 0.46, 0.016, 0.03, 0.006, brassy(0.3), 0.3, 1.43, D / 2 + 0.022); RB(t, 0.018, 0.6, 0.028, 0.007, brassy(0.3), -0.06, 0.95, D / 2 + 0.018);
+        }
+        g = (() => { const q = new THREE.Group(); q.position.x = (-tw / 2) * (o.tallAt || 1); g.add(q); return q; })();
         RB(g, L, 0.82, D, 0.006, lac, 0, 0.06, 0);
         RB(g, L, 0.06, D - 0.06, 0.005, matte("#2a2724", 0.6), 0, 0, -0.03);
         RB(g, L + 0.02, 0.035, D + 0.02, 0.006, stone(marble, 0.2), 0, 0.88, 0);
         const upper = o.upper !== false;   // false under a window: no splashback or wall cupboards over the glass
         if (upper) { RB(g, L, 0.62, 0.01, 0.002, stone(marble, 0.25), 0, 0.915, -D / 2 + 0.005); RB(g, L, 0.72, 0.36, 0.006, lac, 0, 1.55, -D / 2 + 0.18); }
         const n = Math.round(L / 0.6);
-        for (let i = 1; i < n; i++) { RB(g, 0.004, 0.78, 0.005, 0.001, matte("#cfc8bd"), -L / 2 + (i * L) / n, 0.08, D / 2 + 0.002); if (upper) RB(g, 0.004, 0.7, 0.005, 0.001, matte("#cfc8bd"), -L / 2 + (i * L) / n, 1.56, -D / 2 + 0.362); }
+        for (let i = 1; i < n; i++) { RB(g, 0.004, 0.78, 0.005, 0.001, line, -L / 2 + (i * L) / n, 0.08, D / 2 + 0.002); if (upper) RB(g, 0.004, 0.7, 0.005, 0.001, line, -L / 2 + (i * L) / n, 1.56, -D / 2 + 0.362); }
+        if (P.look) {   // handles, a strip of light under the wall units, and a few things left out on the worktop
+          for (let i = 0; i < n; i++) RB(g, 0.16, 0.012, 0.022, 0.005, brassy(0.3), -L / 2 + ((i + 0.5) * L) / n, 0.8, D / 2 + 0.012);
+          if (upper) { RB(g, L - 0.1, 0.008, 0.02, 0.002, glow("#fff2dc", "#ffd9a0", 1.8), 0, 1.54, -D / 2 + 0.3); const q = Math.max(1, Math.round(L / 1.1)); for (let i = 0; i < q; i++) lamp(g, -L / 2 + ((i + 0.5) * L) / q, 1.48, -D / 2 + 0.28, 0.16, { reach: 1.6 }); }
+          if (L > 1.6) { RB(g, 0.3, 0.42, 0.022, 0.008, wood(midOak, 0.5), -L / 2 + 0.36, 0.915, -D / 2 + 0.06).rotation.x = -0.12; CY(g, 0.055, 0.05, 0.16, ceramic(), -L / 2 + 0.62, 0.915, -D / 2 + 0.14, 24); scan(g, "plant-small", L / 2 - 0.22, 0.915, -D / 2 + 0.17, 0.62); }
+        }
         if (o.hob) RB(g, 0.62, 0.006, 0.5, 0.01, gloss("#090909"), 0, 0.915, 0.02);
-        if (o.sink !== false) { RB(g, 0.55, 0.004, 0.4, 0.02, metal("#bdbdbd", 0.25), o.hob ? L / 3 : 0, 0.917, 0.04); CY(g, 0.015, 0.015, 0.3, metal("#d8d8d8", 0.15), o.hob ? L / 3 : 0, 0.915, -0.22, 10); }
+        if (o.sink !== false) { RB(g, 0.55, 0.004, 0.4, 0.02, metal("#bdbdbd", 0.25), o.hob ? L / 3 : 0, 0.917, 0.04); CY(g, 0.015, 0.015, 0.3, metal(LK.tap, 0.15), o.hob ? L / 3 : 0, 0.915, -0.22, 10); }
       },
       hottub(g, o) {
         const w = o.w || 2.2;
@@ -580,8 +633,8 @@
         RB(g, L, 0.05, 0.38, 0.01, wd, 0, 0.78, 0);
         [-1, 1].forEach((sd) => RB(g, 0.05, 0.78, 0.34, 0.01, wd, sd * (L / 2 - 0.04), 0, 0));
         RB(g, L - 0.1, 0.03, 0.32, 0.008, wd, 0, 0.15, 0);
-        RB(g, 0.95, 1.0, 0.03, 0.01, metal("#b08d57", 0.3), 0, 1.15, -0.17);
-        RB(g, 0.87, 0.92, 0.01, 0.003, mirror(), 0, 1.19, -0.152);
+        if (o.mirror !== false) { const mw = Math.min(0.95, L - 0.15); RB(g, mw, 1.0, 0.03, 0.01, brassy(0.3), 0, 1.15, -0.17); RB(g, mw - 0.08, 0.92, 0.01, 0.003, mirror(), 0, 1.19, -0.152); }
+        if (o.lamp) lampTable(g, -L / 2 + 0.2, 0, 0.83, LK.accent || "#5b4733"); pile(g, 3, 0, 0.18, 0, 6);
         SP(g, 0.1, ceramic(), L / 3, 0.97, 0, 1, 1.5, 1);
         return true;
       },
@@ -612,7 +665,7 @@
       if (!make) return null;
       const node = new THREE.Group(), g = new THREE.Group();
       const solid = make(g, it) !== false;
-      const elev = it.elev && it.type !== "art" ? it.elev : 0;
+      const elev = it.elev && !["art", "print", "mirror"].includes(it.type) ? it.elev : 0;   // pictures place themselves up the wall
       g.rotation.y = ((it.rot || 0) * Math.PI) / 180;
       g.traverse((m) => {
         if (!m.isMesh) return;

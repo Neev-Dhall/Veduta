@@ -59,7 +59,9 @@
           Promise.all(maps.map((k) => texture(name, k, rep))).then((ts) => {
             maps.forEach((k, i) => {
               const t = ts[i];
-              if (k === "col") { m.map = t; if (d.tint) m.color.copy(base).multiplyScalar(1 / 0.7); else if (opts.tint) m.color.copy(lin(opts.tint)); else m.color.setRGB(1, 1, 1); }
+              if (k === "col") { m.map = t; if (d.tint) m.color.copy(base).multiplyScalar(1 / 0.7); else if (opts.tint) m.color.copy(lin(opts.tint)); else if (opts.toward) {   // shade the scan towards a colour seen in the photos
+                const a = lin(opts.toward), q = lin(d.mean), k = (x, y) => Math.pow(Math.min(1.5, Math.max(0.35, x / Math.max(0.01, y))), 0.7); m.color.setRGB(k(a.r, q.r), k(a.g, q.g), k(a.b, q.b));
+              } else m.color.setRGB(1, 1, 1); }
               if (k === "nrm") { m.normalMap = t; const b = (opts.bump != null ? opts.bump : 1) * d.bump; m.normalScale.set(b, b); }
               if (k === "rgh") { m.roughnessMap = t; m.roughness = opts.rough != null ? opts.rough / 0.42 : 1; }
             });

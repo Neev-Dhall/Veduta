@@ -308,10 +308,18 @@
     },
     study(S, L) {
       const wall = [0, 1, 2, 3].map((k) => ({ k, q: S.span(k) })).filter((e) => size(e.q) > 1.1).sort((a, b) => size(b.q) - size(a.q));
-      if (wall[0]) S.put("bookcase", wall[0].k, mid(wall[0].q), 0.19, { len: Math.min(2.8, size(wall[0].q) - 0.1) });
       const k = wall[0] ? wall[0].k : 0, gap = S.across(k), wide = k % 2 ? S.D : S.W;
-      if (S.area > 7) S.put("rug", k, wide / 2, gap / 2 + 0.2, { w: Math.min(wide - 0.7, 2.6), d: Math.min(gap - 0.9, 1.9), color: L.rug, line: L.rugLine });
-      if (gap > 2.6) S.put("desk", k, wide / 2, clamp(gap * 0.5, 1.55, gap - 1.0), { w: clamp(wide - 1.4, 1.1, 1.6) }); else if (wall[1]) S.put("desk", wall[1].k, mid(wall[1].q), 0.55, { w: Math.min(1.4, size(wall[1].q)), turn: 180 });
+      if (wall[0] && gap > 2.6) {
+        S.put("bookcase", wall[0].k, mid(wall[0].q), 0.19, { len: Math.min(2.8, size(wall[0].q) - 0.1) });
+        if (S.area > 7) S.put("rug", k, wide / 2, gap / 2 + 0.2, { w: Math.min(wide - 0.7, 2.6), d: Math.min(gap - 0.9, 1.9), color: L.rug, line: L.rugLine });
+        S.put("desk", k, wide / 2, clamp(gap * 0.5, 1.55, gap - 1.0), { w: clamp(wide - 1.4, 1.1, 1.6) });
+      } else {
+        const dw = [0, 1, 2, 3].map((s) => ({ s, q: S.span(s, "clear"), win: S.walls[s].windows.length > 0 })).filter((e) => size(e.q) >= 0.95 && S.across(e.s) >= 1.45).sort((a, b) => (b.win ? 1 : 0) - (a.win ? 1 : 0) || size(b.q) - size(a.q))[0];
+        if (dw) S.put("desk", dw.s, mid(dw.q), 0.64, { w: clamp(size(dw.q) - (S.area < 5.5 ? 0.55 : 0.2), 0.9, 1.4) });
+        const bk = wall.find((e) => !dw || e.k !== dw.s);
+        if (bk) S.put("bookcase", bk.k, mid(bk.q), 0.19, { len: Math.min(2.8, size(bk.q) - 0.1) });
+        if (S.area > 7) S.put("rug", k, wide / 2, gap / 2 + 0.2, { w: Math.min(wide - 0.7, 2.6), d: Math.min(gap - 0.9, 1.9), color: L.rug, line: L.rugLine });
+      }
       if (S.area > 11) { const c = S.corners().filter((q) => !S.nearDoor(q.u, q.v, 1.1) && S.free(q.u, q.v, 0.45))[0]; if (c) S.at("armchair", c.u + (c.u < 1 ? 0.15 : -0.15), c.v + (c.v < 1 ? 0.15 : -0.15), (Math.atan2(S.W / 2 - c.u, S.D / 2 - c.v) * 180) / Math.PI, { color: L.chair, cushion: L.chairCushion }); }
       LAY.greenery(S, 1);
     },
@@ -321,7 +329,16 @@
       const o = w.find((e) => e.k === (w[0].k + 2) % 4); if (o && S.across(o.k) > 2.2) S.put("dresser", o.k, mid(o.q), 0.27, { len: Math.min(1.5, size(o.q)), dressed: true });
       if (S.area > 6) S.at("ottoman", S.W / 2, S.D / 2, S.W >= S.D ? 0 : 90, { w: 0.9, d: 0.5, color: L.accent });
     },
-    utility(S, L) { const w = [0, 1, 2, 3].map((k) => ({ k, q: S.span(k, "clear") })).filter((e) => size(e.q) > 0.8).sort((a, b) => size(b.q) - size(a.q))[0]; if (w) S.put("counter", w.k, mid(w.q), 0.34, { len: Math.min(2.8, size(w.q)), color: L.cabinet }); },
+    utility(S, L) {
+      const w = [0, 1, 2, 3].map((k) => {
+        const q = S.span(k, "clear"), lo = S.proud(k % 2 ? 0 : 3) + 0.02, hi = S.walls[k].len - S.proud(k % 2 ? 2 : 1) - 0.02;
+        return { k, q: q && [Math.max(q[0], lo), Math.min(q[1], hi)], lo, hi };
+      }).filter((e) => size(e.q) >= 0.6).sort((a, b) => size(b.q) - size(a.q))[0];
+      if (!w) return;
+      const span = size(w.q), len = Math.min(2.8, span < 0.85 ? Math.max(0.6, span - 0.08) : span);
+      const t = w.q[0] <= w.lo + 0.05 && w.q[1] < w.hi - 0.05 ? w.q[0] + len / 2 : w.q[1] >= w.hi - 0.05 && w.q[0] > w.lo + 0.05 ? w.q[1] - len / 2 : mid(w.q);
+      S.put("counter", w.k, t, 0.32 + S.proud(w.k), { len, color: L.cabinet });
+    },
     terrace(S, L) {
       const long = Math.max(S.W, S.D), g = Math.min(S.W, S.D), along = S.W >= S.D, pt = (a, b) => (along ? [a, b] : [b, a]);
       if (g > 1.5) S.at("roundTable", ...pt(long > 5 ? 1.6 : long / 2, g / 2), 0, { r: g > 2.2 ? 0.5 : 0.35, chairs: g > 2.2 ? 4 : 2 });

@@ -777,7 +777,7 @@
           const n = rad ? Math.max(8, Math.round(rad * 24)) : 1;
           for (const rot of rad ? rots : [rots[0]]) for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2, x = it.x + Math.cos(a) * m(rad), y = it.y + Math.sin(a) * m(rad), r = rectOf(it, x, y, rot);
-            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter"))) { spot = { x, y, rot, r, win: wantWall && behindWindow > 0 }; break search; }
+            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter" || it.type === "desk"))) { spot = { x, y, rot, r, win: wantWall && behindWindow > 0 }; break search; }
           }
         }
         if (spot) break;

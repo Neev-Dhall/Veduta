@@ -316,6 +316,7 @@
       } else {
         const dw = [0, 1, 2, 3].map((s) => ({ s, q: S.span(s, "clear"), win: S.walls[s].windows.length > 0 })).filter((e) => size(e.q) >= 0.95 && S.across(e.s) >= 1.45).sort((a, b) => (b.win ? 1 : 0) - (a.win ? 1 : 0) || size(b.q) - size(a.q))[0];
         if (dw) S.put("desk", dw.s, mid(dw.q), 0.64, { w: clamp(size(dw.q) - (S.area < 5.5 ? 0.55 : 0.2), 0.9, 1.4) });
+        else if (gap > 2.6) S.put("desk", k, wide / 2, clamp(gap * 0.5, 1.55, gap - 1.0), { w: clamp(wide - 1.4, 1.1, 1.6) });
         const bk = wall.find((e) => !dw || e.k !== dw.s);
         if (bk) S.put("bookcase", bk.k, mid(bk.q), 0.19, { len: Math.min(2.8, size(bk.q) - 0.1) });
         if (S.area > 7) S.put("rug", k, wide / 2, gap / 2 + 0.2, { w: Math.min(wide - 0.7, 2.6), d: Math.min(gap - 0.9, 1.9), color: L.rug, line: L.rugLine });

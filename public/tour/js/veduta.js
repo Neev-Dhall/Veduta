@@ -761,15 +761,20 @@
     const WALL_ONLY = new Set(["bookcase", "shelving", "sideboard", "tv", "dresser", "console", "wardrobe", "vanity", "wc", "counter", "nightstand"]);
     const WALL_FIRST = new Set(["bed", "sofa", "desk", "bath"]);
     // fitted runs (worktops, wardrobes, shelving) come in modules: a shorter run where the full one won't go
-    const SHORTENS = { counter: 0.6, wardrobe: 1.0, bookcase: 0.8, shelving: 0.8, sideboard: 0.9, console: 0.8, vanity: 0.6, planter: 0.8 };
+    const SHORTENS = { counter: 0.6, desk: 0.9, wardrobe: 1.0, bookcase: 0.8, shelving: 0.8, sideboard: 0.9, console: 0.8, vanity: 0.6, planter: 0.8 };
     for (const it0 of loose) {
       if (!dimsOf(it0)) { out.push(it0); continue; }   // rugs and pictures go where they were put
-      const lens = [it0.len];
-      if (SHORTENS[it0.type]) for (let l = (it0.len || dimsOf(it0)[0]) - 0.3; l >= SHORTENS[it0.type]; l -= 0.3) lens.push(Math.round(l * 100) / 100);
+      const prop = it0.type === "desk" ? "w" : "len", baseLen = it0[prop];
+      const lens = [baseLen];
+      if (SHORTENS[it0.type]) {
+        const minL = SHORTENS[it0.type], start = baseLen || dimsOf(it0)[0];
+        for (let l = start - 0.3; l >= minL; l -= 0.3) lens.push(Math.round(l * 100) / 100);
+        if ((lens[lens.length - 1] || start) > minL + 0.01) lens.push(minL);
+      }
       let spot = null, it = it0;
       if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
       if (!spot) for (const len of lens) {
-      it = len === it0.len ? it0 : Object.assign({}, it0, { len });
+      it = len === baseLen ? it0 : Object.assign({}, it0, { [prop]: len });
       const rots = [it.rot || 0, (it.rot || 0) + 180, (it.rot || 0) + 90, (it.rot || 0) + 270].map((v) => ((v % 360) + 360) % 360);
       const needWall = WALL_ONLY.has(it.type) || WALL_FIRST.has(it.type);
       for (const wantWall of needWall ? (WALL_ONLY.has(it.type) ? [true] : [true, false]) : [false]) {

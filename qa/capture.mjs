@@ -81,7 +81,7 @@ try {
       const it = Tour.P.furnishing.find(f => f.asset === asset);
       const centerX = it.x * s, centerZ = it.y * s;
       const c = Math.cos((it.rot || 0) * Math.PI / 180), sn = Math.sin((it.rot || 0) * Math.PI / 180);
-      const halfW = it.w * s / 2, halfD = it.depth * s / 2, cells = [];
+      const halfW = it.w / 2, halfD = it.depth / 2, cells = [];
       const extentX = halfW * Math.abs(c) + halfD * Math.abs(sn);
       const extentZ = halfW * Math.abs(sn) + halfD * Math.abs(c);
       const x0 = Math.max(0, Math.floor((centerX - extentX) / cs));
@@ -90,18 +90,14 @@ try {
       const z1 = Math.min(GH - 1, Math.floor((centerZ + extentZ) / cs));
       for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
         const dx = (x + 0.5) * cs - centerX, dz = (z + 0.5) * cs - centerZ;
-        const overlaps =
-          Math.abs(dx) <= extentX + cs / 2 &&
-          Math.abs(dz) <= extentZ + cs / 2 &&
-          Math.abs(dx * c - dz * sn) <= halfW + cs / 2 * (Math.abs(c) + Math.abs(sn)) &&
-          Math.abs(dx * sn + dz * c) <= halfD + cs / 2 * (Math.abs(c) + Math.abs(sn));
-        if (overlaps)
+        if (Math.abs(dx * c - dz * sn) <= halfW && Math.abs(dx * sn + dz * c) <= halfD)
           cells.push(blocked[z * GW + x]);
       }
-      return cells;
+      return { cells, minimum: Math.floor(it.w / cs) * Math.floor(it.depth / cs) };
     }, { asset: item.asset });
-    assert(covered.length > 0, "Model footprint covered no plan cells");
-    assert(covered.every(value => value === expected), `Expected blocked cells ${expected}, got ${covered}`);
+    assert(covered.cells.length >= covered.minimum,
+      `Expected at least ${covered.minimum} cell centres in the footprint, got ${covered.cells.length}`);
+    assert(covered.cells.every(value => value === expected), `Expected blocked cells ${expected}, got ${covered.cells}`);
   };
   const waitForTour = async () => {
     await walk.locator(".w3-capture").waitFor();
@@ -288,6 +284,12 @@ try {
   await assertBlockedFootprint(modelPiece, 2);
   for (let i = 0; i < 11; i++) await lift.press("ArrowLeft");
   await assertBlockedFootprint(modelPiece, 1);
+  const turnsTo30 = (((30 - (modelPiece.rot || 0)) % 360) + 360) % 360 / 15;
+  for (let i = 0; i < turnsTo30; i++) await walk.locator('[data-turn="15"]').click();
+  const rotatedModel = (await objects()).find(item => item.asset === modelPiece.asset);
+  assert.equal(rotatedModel.rot, 30);
+  await assertBlockedFootprint(rotatedModel, 1);
+  for (let i = 0; i < turnsTo30; i++) await walk.locator('[data-turn="-15"]').click();
   const modelPoint = await (await room()).evaluate(asset => {
     const { camera, furniture, THREE } = Tour.__w3;
     const node = furniture.children.find(n => n.userData.item?.asset === asset);

@@ -699,7 +699,7 @@
         node.updateMatrixWorld(true);
         if (node.userData.item.type === "photoObject") {
           const item = node.userData.item, angle = ((item.rot || 0) * Math.PI) / 180;
-          const c = Math.cos(angle), sn = Math.sin(angle), halfW = T.photoWidth(item) * s / 2, halfD = item.depth * s / 2;
+          const c = Math.cos(angle), sn = Math.sin(angle), halfW = T.photoWidth(item) / 2, halfD = item.depth / 2;
           const extentX = halfW * Math.abs(c) + halfD * Math.abs(sn), extentZ = halfW * Math.abs(sn) + halfD * Math.abs(c);
           const x0 = Math.max(0, Math.floor((node.position.x - extentX) / cs));
           const x1 = Math.min(GW - 1, Math.floor((node.position.x + extentX) / cs));

@@ -12,6 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from .building import Heights
+from .capture import capture_routes
 from .images import normalize_photo, prepare_floor_plan, thumbnail
 from .matching import VisionProviderError
 from .storage import Store
@@ -63,14 +65,33 @@ def create_app(
     furnish_fn: FurnishFn | None = None,
     depth_fn: DepthFn | None = None,
     reimagine_fn: ReimagineFn | None = None,
+    captures=None,
+    building_fn: Callable[[float, float], dict[str, Any] | None] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Photos + floor plan → 3D")
     # The frontend is served from another origin (localhost, Netlify), so allow cross-origin calls.
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Capture-Name"])
+    app.include_router(capture_routes(captures))
 
     @app.get("/health")
     def health() -> dict:
         return {"ok": True}
+
+    heights = building_fn or Heights()
+
+    @app.get("/building")
+    def building(lat: float, lng: float) -> dict:
+        """The surveyed height of the building at a place, for the view from the walk-through's windows."""
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            raise HTTPException(422, "Not a place on the map.")
+        try:
+            found = heights(lat, lng)
+        except Exception as e:
+            log.warning("building height unavailable: %s", e)
+            raise HTTPException(503, "The height survey isn’t answering just now.") from e
+        if not found:
+            raise HTTPException(404, "No surveyed building here.")
+        return found
 
     @app.post("/match")
     async def match(floorPlan: UploadFile = File(...), photos: list[UploadFile] = File(default=[])) -> dict:
@@ -163,7 +184,8 @@ def create_app(
             raise HTTPException(404, "That room isn't in this project.")
         ids = [_safe_id(p, "") for p in req.photoIds][:MAX_FURNISH_PHOTOS]
         # The same photos give the same answer: keep it, so reopening the walk-through costs nothing.
-        cache = project / "furnish" / f"{_safe_id(req.roomId, 'room')}.json"
+        # (v2: answers now describe the finishes too, so rooms read before that are looked at once more)
+        cache = project / "furnish" / f"{_safe_id(req.roomId, 'room')}-v2.json"
         if cache.exists():
             cached = store.read_json(cache)
             if cached.get("photoIds") == ids:
@@ -241,8 +263,14 @@ def create_app(
             out = reimagine_fn(render, photo, req.roomName[:80], req.notes[:300], req.photoIsThisRoom, furniture)
             result, unchanged = (out["image"], bool(out.get("unchanged"))) if isinstance(out, dict) else (out, False)
             made_by = out.get("model") if isinstance(out, dict) else None
-        except Exception:
+        except TimeoutError as e:
+            log.warning("Reimagine: %s", e)
+            raise HTTPException(504, str(e) or "Fal took too long to reimagine the room. Please try again.")
+        except Exception as e:
             log.exception("Reimagine failed")
+            status = getattr(e, "status_code", None) or getattr(getattr(e, "response", None), "status_code", None)
+            if status in (401, 403):
+                raise HTTPException(502, "Fal refused this server's FAL_KEY, or its account is out of credit.")
             raise HTTPException(502, "Fal couldn't reimagine the room just now. Please try again.")
         rid = uuid.uuid4().hex[:16]
         path = store.root / "reimagined" / f"{rid}.jpg"

@@ -16,6 +16,8 @@ export interface Room {
 }
 
 export interface Plan {
+  /** Coordinates before snapping, for reopening a local trace from photo review. */
+  trace?: { page: number; width: number; rooms: { name: string; box: [number, number, number, number] }[] }
   width: number
   depth: number
   rooms: Room[]
@@ -54,6 +56,8 @@ export interface PhotoMatch {
 }
 
 export interface MatchResponse {
+  /** The server has no vision provider and returned its example instead of reading the file. */
+  demo?: boolean
   /** Identifies the uploaded files on the server for the build step. */
   projectId: string
   plan: Plan
@@ -119,6 +123,8 @@ export interface FurnishResponse {
   floor: 'oak' | 'dark-oak' | 'carpet' | 'stone' | 'tile' | null
   /** Main wall colour seen in the photos, #rrggbb */
   walls?: string | null
+  /** Finishes seen in the photos (backend/core/furnish.py lists them): words such as ceiling: 'tray', colours as #rrggbb */
+  style?: Record<string, string>
   items: FurnishItem[]
   art?: FurnishArt[]
 }

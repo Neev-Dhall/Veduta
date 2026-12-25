@@ -10,7 +10,7 @@
 (function () {
   const T = window.Tour;
   T.isEmbed = new URLSearchParams(location.search).has("embed");
-  if (!T.isEmbed) return;
+  // (outside the website nothing here runs by itself: it builds a home when asked to, through T.openHome)
 
   // ---- talking to the website (same origin only) ----
   const origin = location.origin;
@@ -26,23 +26,31 @@
       if (m.error) p.reject(m.error); else p.resolve(m.result);
     }
   });
-  T.embedRequest = (type, data) => new Promise((resolve, reject) => {
+  T.embedRequest = (type, data, ms = 180000) => new Promise((resolve, reject) => {
     const id = ++seq;
     pending.set(id, { resolve, reject });
     post(Object.assign({ type, id }, data));
-    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject({ message: "The website didn’t answer." }); } }, 180000);
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject({ message: "The website didn’t answer." }); } }, ms);
   });
   T.waitForVeduta = () => new Promise((resolve) => { gotProject = resolve; post({ type: "veduta:hello" }); });
 
   // ---- rooms ----
   const TYPES = [
-    [/bed|nursery|guest/i, "bedroom"], [/bath|shower|wc|toilet|cloak|en.?suite|powder/i, "bathroom"],
+    [/studio|bedsit/i, "living"], [/conservatory|orangery|garden room|sun ?room/i, "living"],
+    [/bed|nursery|guest|box ?room/i, "bedroom"], [/bath|shower|wc|toilet|cloak|en.?suite|powder/i, "bathroom"],
     [/kitchen/i, "kitchen"], [/dining/i, "dining"], [/living|reception|lounge|sitting|family|drawing|snug|tv|media/i, "living"],
     [/study|office|library/i, "study"], [/hall|landing|corridor|entrance|lobby|foyer|stair/i, "hall"],
     [/wardrobe|dressing|closet/i, "wardrobe"], [/utility|laundry|boot/i, "utility"],
     [/terrace|balcony|garden|patio|deck|roof/i, "terrace"],
   ];
   const typeOf = (name) => { for (const [re, t] of TYPES) if (re.test(name)) return t; return "other"; };
+  // the other uses an open-plan room's name gives it ("Kitchen / living", "Studio" = living and sleeping)
+  const usesOf = (name, type) => {
+    if (!["living", "dining", "kitchen", "bedroom", "study"].includes(type)) return [];   // "Family bathroom" is a bathroom
+    const all = TYPES.filter(([re]) => re.test(name)).map(([, t]) => t);
+    if (/studio|bedsit/i.test(name)) all.push("bedroom");
+    return [...new Set(all)].filter((t) => t !== type && ["living", "dining", "kitchen", "bedroom", "study"].includes(t));
+  };
   const FLOOR = { bedroom: 3, bathroom: 4, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
 
   // walls from the room rectangles: shared edges get a doorway, outside edges get windows
@@ -145,65 +153,8 @@
     return (px, py) => { const cx = Math.floor(px / CELL), cy = Math.floor(py / CELL); return cx < 0 || cy < 0 || cx >= GW || cy >= GH ? CAP : dist[cy * GW + cx]; };
   }
 
-  // The spaces the walls enclose, with doorways closed off: walls are thickened by about half a doorway, so a
-  // room's openings seal and each room becomes its own patch of floor. Bathrooms, en suites and WCs are small,
-  // fully walled spaces, which is exactly what this finds well (and what a rough box round them gets wrong).
-  function enclosedSpaces(tr, mpp) {
-    const { GW, GH, CELL, g } = tr;
-    const k = Math.max(1, Math.round(0.5 / (CELL * mpp)));
-    const sealed = new Uint8Array(GW * GH);
-    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
-      if (g[y * GW + x] !== 1) continue;
-      for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
-        const nx = x + dx, ny = y + dy;
-        if (nx >= 0 && ny >= 0 && nx < GW && ny < GH && dx * dx + dy * dy <= k * k) sealed[ny * GW + nx] = 1;
-      }
-    }
-    const lab = new Int32Array(GW * GH).fill(-1), spaces = [], st = [];
-    for (let s = 0; s < GW * GH; s++) {
-      if (lab[s] >= 0 || sealed[s] || g[s] < 2) continue;
-      const id = spaces.length, sp = { x0: GW, y0: GH, x1: -1, y1: -1, n: 0 };
-      lab[s] = id; st.push(s);
-      while (st.length) {
-        const i = st.pop(), x = i % GW, y = (i / GW) | 0;
-        sp.n++; if (x < sp.x0) sp.x0 = x; if (x > sp.x1) sp.x1 = x; if (y < sp.y0) sp.y0 = y; if (y > sp.y1) sp.y1 = y;
-        for (const j of [x > 0 ? i - 1 : -1, x < GW - 1 ? i + 1 : -1, y > 0 ? i - GW : -1, y < GH - 1 ? i + GW : -1])
-          if (j >= 0 && lab[j] < 0 && !sealed[j] && g[j] >= 2) { lab[j] = id; st.push(j); }
-      }
-      spaces.push(sp);
-    }
-    // grow each space back out to its walls: side by side, only as far as the floor goes (at most the
-    // thickening), because a side bounded by a window or open edge was never trimmed in the first place
-    const floorAt = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH && g[y * GW + x] >= 2;
-    // for each side: along every row (or column) of the space, where its floor ends on that side, plus how much
-    // further the floor goes (at most the thickening); the side sits at the median of those, so a doorway's
-    // bulge or a notch doesn't drag it
-    const sideAt = (sp, dx, dy) => {
-      const vals = [];
-      if (dx) for (let y = sp.y0; y <= sp.y1; y++) {
-        let x = -1;
-        if (dx < 0) { for (let i = sp.x0; i <= sp.x1; i++) if (lab[y * GW + i] === sp.id) { x = i; break; } }
-        else { for (let i = sp.x1; i >= sp.x0; i--) if (lab[y * GW + i] === sp.id) { x = i; break; } }
-        if (x < 0) continue;
-        let n = 0; while (n < k && floorAt(x + dx * (n + 1), y)) n++;
-        vals.push(dx < 0 ? x - n : x + 1 + n);
-      } else for (let x = sp.x0; x <= sp.x1; x++) {
-        let y = -1;
-        if (dy < 0) { for (let i = sp.y0; i <= sp.y1; i++) if (lab[i * GW + x] === sp.id) { y = i; break; } }
-        else { for (let i = sp.y1; i >= sp.y0; i--) if (lab[i * GW + x] === sp.id) { y = i; break; } }
-        if (y < 0) continue;
-        let n = 0; while (n < k && floorAt(x, y + dy * (n + 1))) n++;
-        vals.push(dy < 0 ? y - n : y + 1 + n);
-      }
-      vals.sort((p, q) => p - q);
-      return vals[vals.length >> 1];
-    };
-    spaces.forEach((sp, id) => {
-      sp.id = id;
-      sp.px = [sideAt(sp, -1, 0) * CELL, sideAt(sp, 0, -1) * CELL, sideAt(sp, 1, 0) * CELL, sideAt(sp, 0, 1) * CELL];
-    });
-    return { lab, spaces, GW, GH, CELL };
-  }
+  const { enclosedSpaces } = window.VedutaTrace;
+
   const areaOf = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
   const iou = (a, b) => { const i = areaOf([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]); return i / (areaOf(a) + areaOf(b) - i || 1); };
 
@@ -452,22 +403,26 @@
       return ok;
     };
     const startIdx = (() => { const hall = rooms.findIndex((r) => r.type === "hall"); return hall >= 0 ? hall : rooms.reduce((b, r, i) => (r.area > rooms[b].area ? i : b), 0); })();
-    const reachedRooms = (ok) => {
-      const seen = new Uint8Array(GW * GH), st = [], got = new Uint8Array(rooms.length);
-      for (let i = 0; i < owner.length; i++) if (owner[i] === startIdx && ok[i]) { seen[i] = 1; st.push(i); break; }
-      while (st.length) {
-        const i = st.pop(); if (owner[i] >= 0) got[owner[i]] = 1;
-        for (const j of [i - 1, i + 1, i - GW, i + GW]) if (ok[j] && !seen[j]) { seen[j] = 1; st.push(j); }
+    // Pieces of floor you can walk about on, and the main one in each room: badly measured rooms can have a stray wall
+    // across them, and reaching the sliver on this side of it isn't reaching the room.
+    const pieces = (ok) => {
+      const id = new Int32Array(GW * GH), main = rooms.map(() => 0), share = rooms.map(() => new Map()), all = rooms.map(() => 0); let n = 0;
+      for (let k = 0; k < id.length; k++) {
+        if (!ok[k] || id[k]) continue;
+        id[k] = ++n; const st = [k];
+        while (st.length) { const i = st.pop(), o = owner[i]; if (o >= 0) { share[o].set(n, (share[o].get(n) || 0) + 1); all[o]++; } for (const j of [i - 1, i + 1, i - GW, i + GW]) if (ok[j] && !id[j]) { id[j] = n; st.push(j); } }
       }
-      got[startIdx] = 1;
-      return got;
+      share.forEach((m, i) => { let most = 0; for (const [k, v] of m) if (v > most) { most = v; main[i] = k; } });
+      const home = main[startIdx];
+      return { id, main, got: rooms.map((r, i) => i === startIdx || (all[i] > 0 && (share[i].get(home) || 0) >= all[i] * 0.35)) };
     };
-    const gapMax = 0.7 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
+    const gapMax = 0.7 / mpp, farMax = 1.5 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
     let cut = 0;
     for (let round = 0; round < rooms.length * 2; round++) {
-      const ok = walkable(), got = reachedRooms(ok);
+      const { id, main, got } = pieces(walkable());
       if (got.every((v) => v)) break;
-      const okAt = (px, py) => { const cx = Math.floor(px / CELL), cy = Math.floor(py / CELL); return cx >= 0 && cy >= 0 && cx < GW && cy < GH && ok[cy * GW + cx]; };
+      // how far in from the shared wall the room's own floor starts (null: not within 1.2 m)
+      const reach = (horiz, p, from, dir, room) => { for (let d = inPx; d <= 1.2 / mpp; d += CELL) { const q = from + dir * d, cx = Math.floor((horiz ? p : q) / CELL), cy = Math.floor((horiz ? q : p) / CELL); if (cx < 0 || cy < 0 || cx >= GW || cy >= GH) return null; if (main[room] && id[cy * GW + cx] === main[room]) return d; } return null; };
       let best = null;
       rooms.forEach((u, ui) => {
         if (got[ui]) return;
@@ -480,24 +435,32 @@
             { horiz: true, gap: Math.max(vy0 - uy1, uy0 - vy1), lo: Math.max(ux0, vx0), hi: Math.min(ux1, vx1), a: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.min(uy1, vy0) : Math.min(vy1, uy0), b: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.max(uy1, vy0) : Math.max(vy1, uy0) },
           ];
           for (const t of tries) {
-            if (t.gap > gapMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL) continue;
+            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL) continue;
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
             const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - doorPx) / 2;
-            let at = null;
-            for (let d = 0; d <= half && at === null; d += CELL) for (const s of d ? [d, -d] : [0]) {
-              const p = mid + s, clearA = t.horiz ? okAt(p, t.a - inPx) : okAt(t.a - inPx, p), clearB = t.horiz ? okAt(p, t.b + inPx) : okAt(t.b + inPx, p);
-              if (clearA && clearB) { at = p; break; }
+            const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
+            let at = null, deep = [inPx, inPx];
+            for (let d = 0; d <= half; d += CELL) for (const s of d ? [d, -d] : [0]) {
+              const p = mid + s, da = reach(t.horiz, p, t.a, -1, first[0]), db = reach(t.horiz, p, t.b, 1, first[1]);
+              if (da !== null && db !== null && (at === null || da + db < deep[0] + deep[1] - CELL)) { at = p; deep = [da, db]; }
             }
-            const score = (v.type === "hall" ? 1000 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp;
-            if (!best || score > best.score) best = { score, t, at: at !== null ? at : mid };
+            // a short passage where the rooms were measured too far apart, but only if there's nothing nearer; and people
+            // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
+            const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0);
+            if (!best || score > best.score) best = { score, t, deep, at: at !== null ? at : mid };
           }
         });
       });
       if (!best) break;   // an unreached room touches no reached one: leave it (the plan button still jumps there)
-      const { t, at } = best, a = t.a - inPx, b = t.b + inPx;
+      const { t, at, deep } = best, a = t.a - deep[0], b = t.b + deep[1];
       const [x0, x1, y0, y1] = t.horiz ? [at - doorPx / 2, at + doorPx / 2, a, b] : [a, b, at - doorPx / 2, at + doorPx / 2];
       for (let y = Math.max(0, Math.floor(y0 / CELL)); y <= Math.min(GH - 1, Math.floor(y1 / CELL)); y++)
         for (let x = Math.max(0, Math.floor(x0 / CELL)); x <= Math.min(GW - 1, Math.floor(x1 / CELL)); x++) g[y * GW + x] = 2;
+      if (t.gap > 0) {   // walls down both sides of it where it crosses open space
+        const k = Math.max(2, Math.round(0.1 / cm)), at2 = (x, y) => { const i = y * GW + x; if (x >= 0 && y >= 0 && x < GW && y < GH && g[i] === 0 && owner[i] < 0) g[i] = 1; };
+        const [cx0, cx1, cy0, cy1] = [x0, x1, y0, y1].map((v) => Math.floor(v / CELL));
+        for (let d = 1; d <= k; d++) if (t.horiz) for (let y = Math.floor(t.a / CELL); y <= t.b / CELL; y++) { at2(cx0 - d, y); at2(cx1 + d, y); } else for (let x = Math.floor(t.a / CELL); x <= t.b / CELL; x++) { at2(x, cy0 - d); at2(x, cy1 + d); }
+      }
       cut++;
     }
     return cut;
@@ -627,6 +590,7 @@
       case "coffeeRound": case "roundShelf": { const r = n(o.r, 0.5); return [r * 2, r * 2]; }
       case "coffee": return [n(o.w, 1.1), n(o.d, 0.6)];
       case "sideboard": return [n(o.len, 2), 0.5];
+      case "sideTable": return [0.46, 0.46];
       case "tv": return [n(o.len, 2.1), 0.45];
       case "shelving": return [n(o.len, 2.4), 0.4];
       case "bookcase": return [n(o.len, 2.2), 0.38];
@@ -732,7 +696,7 @@
     const doors = [];
     const probe = (px, py, nx, ny) => {
       for (let d = -0.3; d <= 0.3; d += 0.06) if (grid.at(px + nx * m(d), py + ny * m(d)) === 1) return;
-      if (grid.at(px + nx * m(0.5), py + ny * m(0.5)) >= 2 && grid.at(px - nx * m(0.5), py - ny * m(0.5)) >= 2) doors.push([px, py]);
+      if (grid.at(px + nx * m(0.5), py + ny * m(0.5)) >= 2 && grid.at(px - nx * m(0.5), py - ny * m(0.5)) >= 2) doors.push([px, py, nx, ny]);
     };
     const step = m(0.1);
     for (let x = rx0 + m(0.2); x <= rx1 - m(0.2); x += step) { probe(x, ry0, 0, -1); probe(x, ry1, 0, 1); }
@@ -741,15 +705,17 @@
       const [a, b] = dimsOf(it), turned = (((rot || 0) % 180) + 180) % 180 === 90, hw = m(turned ? b : a) / 2, hd = m(turned ? a : b) / 2;
       return [x - hw, y - hd, x + hw, y + hd];
     };
-    const placed = [];
-    const fits = (r, own) => {
-      const inset = m(0.04);
+    const placed = [], tight = (rx1 - rx0) * (ry1 - ry0) * mpp * mpp < 5.5 ? 0.24 : 0.5;   // a box room has to make do with less space inside its door
+    const fits = (r, own, sure) => {
+      const inset = m(sure ? 0.08 : 0.04);
       if (r[0] < rx0 - m(0.1) || r[1] < ry0 - m(0.1) || r[2] > rx1 + m(0.1) || r[3] > ry1 + m(0.1)) return false;
       for (let y = r[1] + inset; y <= r[3] - inset; y += m(0.08)) for (let x = r[0] + inset; x <= r[2] - inset; x += m(0.08)) if (grid.at(x, y) < 2) return false;
       for (const p of placed) if (p !== own && r[0] < p[2] - m(0.05) && p[0] < r[2] - m(0.05) && r[1] < p[3] - m(0.05) && p[1] < r[3] - m(0.05)) return false;
-      for (const [dx, dy] of doors) {
+      // the way in stays clear: nothing across a doorway or in the 0.5 m inside it, though a unit can stand
+      // beside the frame (small rooms with doors on several walls would have no wall left otherwise)
+      if (!sure) for (const [dx, dy, nx] of doors) {   // (sure: worked out against the doors already)
         const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
-        if (Math.hypot(ex, ey) < m(0.5)) return false;
+        if ((nx ? ey : ex) < m(0.15) && (nx ? ex : ey) < m(tight)) return false;
       }
       for (const c of keepClear) if (r[0] < c[2] && c[0] < r[2] && r[1] < c[3] && c[1] < r[3]) return false;
       return true;
@@ -758,7 +724,7 @@
     const keepClear = [];
     const FITTED = new Set(["wardrobe", "counter", "vanity", "wc", "bath", "shower", "island", "dresser"]);
     const frontZone = (it) => {
-      const [x0, y0, x1, y1] = rectOf(it, it.x, it.y, it.rot), c = m(0.6), rot = ((((it.rot || 0) % 360) + 360) % 360);
+      const [x0, y0, x1, y1] = rectOf(it, it.x, it.y, it.rot), c = m(tight < 0.5 ? 0.28 : 0.6), rot = ((((it.rot || 0) % 360) + 360) % 360);
       return rot === 0 ? [x0, y1, x1, y1 + c] : rot === 180 ? [x0, y0 - c, x1, y0] : rot === 90 ? [x1, y0, x1 + c, y1] : [x0 - c, y0, x0, y1];
     };
     const out = [];
@@ -773,21 +739,37 @@
     const size = (it) => { const d = dimsOf(it); return d ? d[0] * d[1] : 0; };
     loose.sort((a, b) => size(b) - size(a));
     // is there wall right behind this piece (its back is the side away from its front)?
-    const backed = (r, rot) => {
-      const b = m(0.12), [x0, y0, x1, y1] = r, n = 6;
+    let behindWindow = 0;
+    const backed = (r, rot, underSill) => {
+      const [x0, y0, x1, y1] = r, n = 6;
       let hits = 0;
+      behindWindow = 0;
       for (let k = 1; k < n; k++) {
         const t = k / n;
-        const [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
-        if (grid.at(x, y) === 1) hits++;   // solid wall: not a window, not a doorway
+        // walk out from the piece's back: the first thing that isn't floor is the wall, or the glass of a window
+        // (walls can be thinner than the 12 cm probed, so outside beyond a solid wall isn't a window)
+        let v = 2;
+        for (let d = 0.02; d <= 0.14 && v >= 2; d += 0.03) {
+          const b = m(d), [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
+          v = grid.at(x, y);
+        }
+        if (v === 1 || (underSill && v === 0)) hits++;   // solid wall (or, for worktops, a window above): not a doorway
+        if (underSill && v === 0) behindWindow++;
       }
       return hits >= (n - 1) * 0.6;
     };
     const WALL_ONLY = new Set(["bookcase", "shelving", "sideboard", "tv", "dresser", "console", "wardrobe", "vanity", "wc", "counter", "nightstand"]);
     const WALL_FIRST = new Set(["bed", "sofa", "desk", "bath"]);
-    for (const it of loose) {
-      if (!dimsOf(it)) { out.push(it); continue; }   // rugs and pictures go where they were put
-      let spot = null;
+    // fitted runs (worktops, wardrobes, shelving) come in modules: a shorter run where the full one won't go
+    const SHORTENS = { counter: 0.6, wardrobe: 1.0, bookcase: 0.8, shelving: 0.8, sideboard: 0.9, console: 0.8, vanity: 0.6, planter: 0.8 };
+    for (const it0 of loose) {
+      if (!dimsOf(it0)) { out.push(it0); continue; }   // rugs and pictures go where they were put
+      const lens = [it0.len];
+      if (SHORTENS[it0.type]) for (let l = (it0.len || dimsOf(it0)[0]) - 0.3; l >= SHORTENS[it0.type]; l -= 0.3) lens.push(Math.round(l * 100) / 100);
+      let spot = null, it = it0;
+      if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
+      if (!spot) for (const len of lens) {
+      it = len === it0.len ? it0 : Object.assign({}, it0, { len });
       const rots = [it.rot || 0, (it.rot || 0) + 180, (it.rot || 0) + 90, (it.rot || 0) + 270].map((v) => ((v % 360) + 360) % 360);
       const needWall = WALL_ONLY.has(it.type) || WALL_FIRST.has(it.type);
       for (const wantWall of needWall ? (WALL_ONLY.has(it.type) ? [true] : [true, false]) : [false]) {
@@ -795,14 +777,16 @@
           const n = rad ? Math.max(8, Math.round(rad * 24)) : 1;
           for (const rot of rad ? rots : [rots[0]]) for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2, x = it.x + Math.cos(a) * m(rad), y = it.y + Math.sin(a) * m(rad), r = rectOf(it, x, y, rot);
-            if (fits(r) && (!wantWall || backed(r, rot))) { spot = { x, y, rot, r }; break search; }
+            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter"))) { spot = { x, y, rot, r, win: wantWall && behindWindow > 0 }; break search; }
           }
         }
         if (spot) break;
       }
+      if (spot) break;
+      }
       if (!spot) continue;   // nowhere it fits: better left out than standing in a wall or a doorway
       placed.push(spot.r);
-      out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }));
+      out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }, spot.win ? { upper: false } : {}));   // no wall cupboards over a window
     }
     return out;
   }
@@ -846,6 +830,20 @@
     return items;
   }
 
+  // An open-plan room big enough for more than one use is split along its length into zones (kitchen at one
+  // end, sitting or sleeping at the other), each furnished as a room of that kind; otherwise one stock layout.
+  function openPlanStarter(U, r, tr, mpp) {
+    const [x0, y0, x1, y1] = r.px, W = (x1 - x0) * mpp, D = (y1 - y0) * mpp;
+    const zones = [r.type, ...(r.uses || [])];
+    if (zones.length < 2 || W * D < 18 || Math.max(W, D) < 5) return starterThatFits(U, r, tr, mpp);
+    const n = Math.min(zones.length, 3, Math.max(2, Math.floor(Math.max(W, D) / 3.2)));
+    const along = W >= D, start = along ? x0 : y0, len = along ? x1 - x0 : y1 - y0;
+    return zones.slice(0, n).flatMap((type, i) => {
+      const a = start + (len * i) / n, b = start + (len * (i + 1)) / n;
+      return starterThatFits(U, Object.assign({}, r, { type, px: along ? [a, y0, b, y1] : [x0, a, x1, b] }), tr, mpp);
+    });
+  }
+
   // A room's furniture: the plan's fixtures, plus the given pieces (from the photos, or typical ones) that the
   // fixtures don't already stand for, all settled so they fit and with the seating facing the right way.
   function furnishRoom(room, fixtures, pieces, grid) {
@@ -858,19 +856,48 @@
 
   const rooms_px = (P, room) => { const b = boxOf(room); return { id: room.id, px: b }; };
 
+  // ---- fitting out ----
+  // The same finishing for every home, however its plan arrived: daylight in every living space, a look read from its
+  // photos (or a designed one), furniture laid out room by room, and pictures on the walls left empty.
+  T.Interior.sizeOf = dimsOf;
+  const homeOf = (rooms, look) => ({
+    has: { dining: rooms.some((r) => r.type === "dining"), wardrobe: rooms.some((r) => r.type === "wardrobe") },
+    carpet: (r) => ((look.rooms[r.id] || {}).floorClass || FLOOR[r.type] || 2) === 3,
+  });
+  // rooms: { id, name, type, uses, px }; keep: pieces already known for a room (from its photos), by room id
+  function furnishHome(rooms, model, look, fixtures, keep = {}) {
+    const grid = gridOf(model), home = homeOf(rooms, look), out = [];
+    for (const r of rooms) {
+      if (keep[r.id]) { out.push(...keep[r.id]); continue; }
+      const fit = (room) => furnishRoom(room, fixtures && fixtures[r.id], T.Interior.layout(room, grid, look, home), grid);
+      let got = fit(r);
+      // a box room too tight for a bed becomes a small study, not a bedside table on its own
+      if (r.type === "bedroom" && !got.some((it) => it.type === "bed")) got = fit(Object.assign({}, r, { type: "study", uses: [] }));
+      out.push(...got);
+    }
+    const bare = rooms.filter((r) => !(keep[r.id] && keep[r.id].some((it) => it.type === "art")));
+    const fake = { model };
+    return out.concat(T.Interior.hang(fake, bare, grid, look, out));
+  }
+  async function readPhotos(rooms, urlsOf) {   // colours measured from each room's photos, here on the device
+    const measured = {}, one = async (r) => { const u = urlsOf(r); if (u.length) measured[r.id] = await T.Look.read(u).catch(() => null); };
+    await Promise.race([Promise.all(rooms.map(one)), new Promise((ok) => setTimeout(ok, 8000))]); return measured;
+  }
+
   // indoor floor area of the built flat, in square metres (terraces not included)
   function floorArea(model) {
     const g = T.decodeGrid(model.grid), cellM = model.cell * model.metresPerPx;
     let n = 0; for (let i = 0; i < g.length; i++) if (g[i] >= 2 && g[i] !== 5) n++;
     return n * cellM * cellM;
   }
-  T.vedutaInternals = { alignToTrace, alignFromBoxes, tracedModel, enclosedSpaces, wallDistance, finishFit, syntheticModel: (...a) => syntheticModel(...a), autoViews: (...a) => autoViews(...a) };
+  T.vedutaInternals = { furnishHome, furnishRoom, readPhotos, gridOf, typeOf, usesOf, closeFrontDoors, ensureConnected, addUnnamedSpaces, alignToTrace, alignFromBoxes, tracedModel, enclosedSpaces, wallDistance, finishFit, syntheticModel: (...a) => syntheticModel(...a), autoViews: (...a) => autoViews(...a) };
 
   T.fromVeduta = async function (project) {
     const U = T.uploadsInternals;
-    T.embedConfig = { mapsKey: project.mapsKey || "", projectId: project.projectId };
+    autoStarted = false; T.vedutaFixtures = null;
+    T.embedConfig = { mapsKey: project.mapsKey || "", apiUrl: project.apiUrl || "", projectId: project.projectId, localOnly: project.localOnly };
     const plan = project.plan;
-    const rooms = plan.rooms.map((src) => ({ id: src.id, name: src.name, type: typeOf(src.name), src }));
+    const rooms = plan.rooms.map((src) => { const type = typeOf(src.name); return { id: src.id, name: src.name, type, uses: usesOf(src.name, type), src }; });
     let built = null;
     if (project.planImage && project.planIsImage) { try { built = await tracedModel(project.planImage, plan, rooms); } catch { built = null; } }
     if (!built) built = syntheticModel(plan, rooms);
@@ -878,12 +905,17 @@
     if (frontDoors) console.info(`Floor plan: ${frontDoors} front door${frontDoors > 1 ? "s" : ""} closed (not shown as windows)`);
     const doorsCut = ensureConnected(built.tr, rooms, built.mpp);
     if (doorsCut) console.info(`Floor plan: ${doorsCut} doorway${doorsCut > 1 ? "s" : ""} added so every room can be reached`);
+    const windowsCut = T.Interior.ensureWindows(built.tr, rooms, built.mpp);
+    if (windowsCut) console.info(`Floor plan: ${windowsCut} window${windowsCut > 1 ? "s" : ""} added where the drawing shows none`);
     const model = U.buildModel(built.tr, rooms, built.mpp);
     model.windows = "punched";   // ordinary windows (wall below the sill and above the head), not floor-to-ceiling glass
     const grid = gridOf(model);
     const fixtures = planFixtures(plan, rooms, built, grid);
     T.vedutaFixtures = fixtures;   // the photo furnishing keeps these too
     const near = (a, b) => !(a.px[2] + 8 < b.px[0] || b.px[2] + 8 < a.px[0] || a.px[3] + 8 < b.px[1] || b.px[3] + 8 < a.px[1]);
+    const measured = await readPhotos(rooms, (r) => ((project.photos || {})[r.id] || []).map((p) => p.url));
+    const look = T.Look.make({ seed: (project.address || "") + project.projectId, rooms, measured });
+    look.measured = measured;
     const photos = project.photos || {}, panos = project.panoramas || {};
     const scanned = (id) => project.modelUrl && (photos[id] || []).length > 0;
     const outRooms = rooms.map((r) => {
@@ -895,10 +927,10 @@
         project.depthBase ? { depth: `${project.depthBase}/${encodeURIComponent(p.id)}.png`, depthRange: [1.3, far], hfov: 70, depthAuto: true } : {}));
       if (panos[r.id]) media.push({ type: "pano", src: panos[r.id], label: "AI-generated 360° view" });
       return {
-        id: r.id, name: r.name, floor: "plan", type: r.type,
+        id: r.id, name: r.name, floor: "plan", type: r.type, uses: r.uses,
         outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], media,
         links: rooms.filter((o) => o !== r && near(r, o)).map((o) => ({ to: o.id })),
-        ceiling: big && (r.type === "living" || r.type === "bedroom") ? "tray" : undefined,
+        big,
         scanned: scanned(r.id) || undefined,
       };
     });
@@ -917,10 +949,11 @@
       exteriorPhoto: "",
       startView: "walk",
       entryRoom: entry, startRoom: start,
-      floors: [{ id: "plan", name: "Floor plan", plan: built.image ? project.planImage : null, planSize: { w: built.tr.w, h: built.tr.h } }],
-      rooms: outRooms, model,
-      furnishing: rooms.flatMap((r) => furnishRoom(r, fixtures[r.id], starterThatFits(U, r, built.tr, built.mpp), grid)),
+      floors: [{ id: "plan", name: plan.level || "Floor plan", plan: built.image ? project.planImage : null, planSize: { w: built.tr.w, h: built.tr.h } }],
+      rooms: outRooms, model, look,
+      furnishing: furnishHome(rooms, model, look, fixtures),
     };
+    T.vedutaRooms = rooms.map((r) => ({ id: r.id, name: r.name, type: r.type, uses: r.uses, px: r.px }));   // for refitting once the photos have been read
     try { autoViews(property); } catch (e) { console.warn("Viewpoints couldn’t be worked out", e); }
     return property;
   };
@@ -940,10 +973,12 @@
     for (const r of P.rooms) {
       if (r.views && r.views.length) continue;
       const [x0, y0, x1, y1] = boxOf(r), W = (x1 - x0) * mpp, D = (y1 - y0) * mpp;
-      if (W < 1.6 || D < 1.6) continue;
+      if (W < 0.9 || D < 0.9) continue;
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, views = [];
-      // a clear place to stand near (x, y): nudged towards the middle of the room until it's off the walls
-      const spot = (x, y) => { for (let k = 0; k <= 10; k++) { const t = k * 0.06, px = x + (cx - x) * t, py = y + (cy - y) * t; if (clear(px, py)) return [px, py]; } return null; };
+      // a clear place to stand near (x, y), in this room: nudged towards its middle until it's off the walls
+      // (in a narrow room, a point a metre in from one wall can be through the other, in the next room)
+      const mine = (x, y) => !r.outline || T.roomAtPoint(P, x, y) === r;
+      const spot = (x, y) => { for (let k = 0; k <= 10; k++) { const t = k * 0.06, px = x + (cx - x) * t, py = y + (cy - y) * t; if (clear(px, py) && mine(px, py)) return [px, py]; } return null; };
       const add = (label, at, look, pitch) => { if (at) views.push({ label, x: Math.round(at[0]), y: Math.round(at[1]), deg: look(at), pitch }); };
       // can you see from a to b without a wall in the way?
       const sees = (a, b) => { const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (C / 2))); for (let k = 0; k <= n; k++) if (!isFloor(a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n)) return false; return true; };
@@ -973,8 +1008,40 @@
       let door = null;
       for (const d of doors) {
         const { s, mid: t } = d;
-        const at = spot(s.ax === "x" ? t : s.e - s.n[0] * m(0.9), s.ax === "x" ? s.e - s.n[1] * m(0.9) : t);
-        if (at && sees(at, mid)) { door = d; add("From the doorway", at, (p) => facing(p[0], p[1], mid[0], mid[1])); break; }
+        // in a small room you stand just inside and look straight in: its middle is too close to aim at
+        const small = Math.min(W, D) < 3, inset = m(Math.min(0.9, (s.ax === "x" ? D : W) / 2));
+        const at = spot(s.ax === "x" ? t : s.e - s.n[0] * inset, s.ax === "x" ? s.e - s.n[1] * inset : t);
+        // ...unless that's across its narrow side (a corridor entered from the side): then down its length, the longer way
+        const across = (s.ax === "x" ? D : W) < (s.ax === "x" ? W : D);
+        const look = !small ? (p) => facing(p[0], p[1], mid[0], mid[1])
+          : !across ? (p) => facing(p[0], p[1], p[0] - s.n[0], p[1] - s.n[1])
+          : s.ax === "x" ? (p) => facing(p[0], p[1], p[0] - x0 > x1 - p[0] ? x0 : x1, p[1])
+          : (p) => facing(p[0], p[1], p[0], p[1] - y0 > y1 - p[1] ? y0 : y1);
+        if (at && sees(at, mid)) { door = d; add("From the doorway", at, look, small ? -10 : undefined); break; }
+      }
+      // a small room's first view is the one that takes in most of what's in it: just inside the door can be too
+      // close to the basin or the bed, or face across the room's narrow side, so its corners are tried too
+      if (Math.min(W, D) < 3) {
+        const items = (P.furnishing || []).filter((f) => f.room === r.id && f.type !== "rug");
+        const score = (v) => {
+          const a = (v.deg * Math.PI) / 180, fx = -Math.sin(a), fy = -Math.cos(a);
+          let n = 0;
+          for (const it of items) {
+            const dx = it.x - v.x, dy = it.y - v.y, dist = Math.hypot(dx, dy) * mpp;
+            if (dist < 0.6 || (dx * fx + dy * fy) * mpp < dist * Math.cos((38 * Math.PI) / 180)) continue;
+            n += dist >= 1 ? 1 : 0.5;   // in frame, and far enough off to be seen whole
+          }
+          return n;
+        };
+        let best = views[0] ? { v: views[0], n: score(views[0]) } : null;
+        for (const [kx, ky] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+          const at = spot(kx + Math.sign(cx - kx) * m(0.45), ky + Math.sign(cy - ky) * m(0.45));
+          if (!at) continue;
+          const far = [x0 + x1 - kx, y0 + y1 - ky], v = { label: "From the corner", x: Math.round(at[0]), y: Math.round(at[1]), deg: facing(at[0], at[1], far[0], far[1]), pitch: -10 };
+          const n = score(v);
+          if (sees(at, mid) && (!best || n > best.n)) best = { v, n };
+        }
+        if (best && best.v !== views[0]) views.unshift(best.v);
       }
 
       // windows: the longest run of glass on this room's edge
@@ -1128,6 +1195,7 @@
     if (n && lastNote) { n.hidden = false; n.textContent = lastNote; }
   }
   function addFurnishButton() {
+    if (T.embedConfig.localOnly) return;
     const P = T.P, style = document.querySelector(".view-walk .w3-style");
     if (!P || !style || style.querySelector(".w3-furnish")) return;
     const btn = document.createElement("button");
@@ -1170,11 +1238,14 @@
   let autoStarted = false, here = { pos: null, room: null };
   T.on("tour:position", (p) => (here.pos = p), { persistent: true });
   T.on("tour:room", ({ roomId }) => (here.room = roomId), { persistent: true });
-  const arranging = () => !!document.querySelector(".view-walk .is-arranging, .view-walk.is-arranging");
+  const arranging = () => !!document.querySelector(".view-walk .is-arranging, .view-walk.is-arranging, .object-dialog[open]");
   const arrangedByHand = () => Array.isArray(T.state && T.state.layout);
   const say = (text) => { lastNote = text; showNote(); };
+  const SOFT = new Set(["rug", "floorLamp", "sideTable", "plant", "towels"]);
+  // what the vision model said about a room's finishes, with the floor and paint alongside
+  const styleOf = (res) => Object.assign({}, res.style || {}, { floor: res.floor, walls: res.walls, accents: (res.items || []).filter((it) => ["sofa", "armchair", "sideboard", "ottoman", "bed", "rug"].includes(it.type)).map((it) => it.color).filter(T.Look.hex).slice(0, 5) });
   async function autoFurnish() {
-    if (autoStarted || !T.P) return;
+    if (autoStarted || !T.P || T.embedConfig.localOnly) return;
     autoStarted = true;
     if (arrangedByHand()) return;
     const patched = (T.state && T.state.rooms) || {};
@@ -1198,6 +1269,8 @@
     const state = JSON.parse(JSON.stringify(T.state || { rooms: {} }));
     state.rooms = state.rooms || {};
     let rooms = 0, pieces = 0, pictures = 0;
+    const look = T.Look.make({ seed: (T.P.streetAddress || "") + T.embedConfig.projectId, scheme: null, rooms: T.vedutaRooms, measured: (T.P.look && T.P.look.measured) || {}, said: Object.fromEntries(todo.map((r) => [r.id, results[r.id] && styleOf(results[r.id])])) });
+    look.measured = (T.P.look && T.P.look.measured) || {};
     for (const r of todo) {
       const room = T.roomById(P, r.id), res = results[r.id];
       if (!room || !res) continue;
@@ -1207,9 +1280,12 @@
       const patch = {};
       if (out.count || art.length) {
         const fx = (T.vedutaFixtures || {})[room.id] || [];
-        const settled = furnishRoom(rooms_px(P, room), fx, out.furnishing, gridOf(P.model));
+        // the lamps, rug, side tables and plants a photo reading usually leaves out, where the room has none of its own
+        const own = T.vedutaRooms.find((q) => q.id === room.id), has = new Set(out.furnishing.map((it) => it.type)), grid = gridOf(P.model);
+        const soft = out.count && own ? T.Interior.layout(own, grid, look, homeOf(T.vedutaRooms, look)).filter((it) => SOFT.has(it.type) && !has.has(it.type) && !(it.type === "rug" && look.rooms[room.id].floorClass === 3)).map((it) => Object.assign(it, { added: true })) : [];
+        const settled = furnishRoom(rooms_px(P, room), fx, out.furnishing.concat(soft), grid);
         patch.furnishing = settled.concat(art);
-        out.count = settled.filter((it) => !it.fromPlan).length;   // what actually fitted
+        out.count = settled.filter((it) => !it.fromPlan && !it.added).length;   // what actually fitted
       }
       pictures += art.length;
       if (out.floorClass) patch.floorClass = out.floorClass;
@@ -1218,10 +1294,17 @@
       rooms++; pieces += out.count;
     }
     if (!rooms) { say("Couldn’t read the furniture in your photos, so the rooms show typical furniture."); return; }
+    // rooms without photos are laid out again in the home's look, and every room's empty walls get their pictures
+    state.look = look;
+    const keep = Object.fromEntries(Object.entries(state.rooms).filter(([, p]) => p.furnishing).map(([id, p]) => [id, p.furnishing]));
+    const all = furnishHome(T.vedutaRooms, P.model, look, T.vedutaFixtures, keep);
+    T.vedutaRooms.forEach((r) => { state.rooms[r.id] = Object.assign({}, state.rooms[r.id], { furnishing: all.filter((it) => it.room === r.id) }); });
+    while (arranging()) await new Promise((r) => setTimeout(r, 1000));
+    if (arrangedByHand()) { say(""); return; }
     const pos = here.pos;
     await T.applyState(state, here.room || P.startRoom);
     if (pos && T.walkTo) T.walkTo(pos.x, pos.y, (pos.heading * 180) / Math.PI);   // stay where you were standing
     say(`Furnished ${rooms} room${rooms > 1 ? "s" : ""} from your photos: ${pieces} pieces${pictures ? ` and ${pictures} picture${pictures > 1 ? "s" : ""}` : ""}, placed approximately. Use Arrange furniture to move them.`);
   }
-  T.on("tour:built", () => { setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
+  T.on("tour:built", () => { if (!T.embedConfig) return; setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
 })();

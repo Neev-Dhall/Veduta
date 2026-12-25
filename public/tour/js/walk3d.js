@@ -985,6 +985,7 @@
       let glide = null;
       T.__w3 = {
         renderer, scene, camera, THREE, fx: FX, get furniture() { return F.group; },
+        get blocked() { return F.blocked; }, s, cs, GW, GH,
         render: () => (FX ? FX.render(performance.now() / 1000) : renderer.render(scene, camera)),
         photo, gi, shell, settle, rebake, sun, findWay, cellAt, lookout, get trip() { return glide; }, get at() { return { x: pos.x, z: pos.z, yaw }; }, get outside() { return outside; }, get place() { return placeInfo; },
         refreshProbe: () => { rebake(); if (FX && FX.hdr) probeDue = performance.now() + 100; },

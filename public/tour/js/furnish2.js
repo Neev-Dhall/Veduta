@@ -697,6 +697,26 @@
       for (const node of nodes) {
         if (!node.userData.solid) continue;
         node.updateMatrixWorld(true);
+        if (node.userData.item.type === "photoObject") {
+          const item = node.userData.item, angle = ((item.rot || 0) * Math.PI) / 180;
+          const c = Math.cos(angle), sn = Math.sin(angle), halfW = T.photoWidth(item) * s / 2, halfD = item.depth * s / 2;
+          const extentX = halfW * Math.abs(c) + halfD * Math.abs(sn), extentZ = halfW * Math.abs(sn) + halfD * Math.abs(c);
+          const x0 = Math.max(0, Math.floor((node.position.x - extentX) / cs));
+          const x1 = Math.min(GW - 1, Math.floor((node.position.x + extentX) / cs));
+          const z0 = Math.max(0, Math.floor((node.position.z - extentZ) / cs));
+          const z1 = Math.min(GH - 1, Math.floor((node.position.z + extentZ) / cs));
+          const blocked = item.h + (item.elev || 0) > 1 ? 2 : 1;
+          for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+            const dx = (x + 0.5) * cs - node.position.x, dz = (z + 0.5) * cs - node.position.z;
+            const overlaps =
+              Math.abs(dx) <= halfW * Math.abs(c) + halfD * Math.abs(sn) + cs / 2 &&
+              Math.abs(dz) <= halfW * Math.abs(sn) + halfD * Math.abs(c) + cs / 2 &&
+              Math.abs(dx * c - dz * sn) <= halfW + cs / 2 * (Math.abs(c) + Math.abs(sn)) &&
+              Math.abs(dx * sn + dz * c) <= halfD + cs / 2 * (Math.abs(c) + Math.abs(sn));
+            if (overlaps) b[z * GW + x] = Math.max(b[z * GW + x], blocked);
+          }
+          continue;
+        }
         bb.setFromObject(node.children[0]);
         const x0 = Math.floor(bb.min.x / cs), x1 = Math.floor(bb.max.x / cs), z0 = Math.floor(bb.min.z / cs), z1 = Math.floor(bb.max.z / cs);
         for (let z = Math.max(0, z0); z <= Math.min(GH - 1, z1); z++)

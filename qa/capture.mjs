@@ -45,6 +45,64 @@ try {
   const pair = walk.frameLocator(".object-dialog iframe");
   const room = async () => (await desktop.locator("iframe").elementHandle()).contentFrame();
   const objects = async () => (await room()).evaluate(() => Tour.P.furnishing.filter(f => f.type === "photoObject"));
+  const glbFile = new URL("../public/tour/assets/models/vase-white.glb", import.meta.url).pathname;
+  const fillSize = async (frame, { w, d, h }) => {
+    await frame.getByLabel("Width (cm)").fill(String(w));
+    await frame.getByLabel("Depth (cm)").fill(String(d));
+    await frame.getByLabel("Height (cm)").fill(String(h));
+  };
+  const assertWorldSize = async (item, expected) => {
+    const size = await (await room()).evaluate(asset => {
+      const { furniture, THREE } = Tour.__w3;
+      let node = furniture.children.find(n => n.userData.item?.asset === asset);
+      if (!node) {
+        const { s, cs, GW, GH } = Tour.__w3;
+        const built = Tour.buildFurniture(THREE, Tour.P, {
+          s, cs, GW, GH, H: Tour.P.model?.wallHeight, aniso: 1, live: true,
+        });
+        node = built.nodes.find(n => n.userData.item?.asset === asset);
+      }
+      const piece = node?.children[0];
+      if (!piece) throw new Error(`No rendered piece for ${asset}`);
+      const rotation = piece.rotation.y;
+      piece.rotation.y = 0;
+      node.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(piece);
+      const v = box.getSize(new THREE.Vector3());
+      piece.rotation.y = rotation;
+      node.updateMatrixWorld(true);
+      return { w: v.x, h: v.y, d: v.z };
+    }, item.asset);
+    for (const key of ["w", "h", "d"]) assert(Math.abs(size[key] - expected[key]) <= 0.02, `${key}: expected ${expected[key]}, got ${size[key]}`);
+  };
+  const assertBlockedFootprint = async (item, expected) => {
+    const covered = await (await room()).evaluate(({ asset }) => {
+      const { blocked, cs, s, GW, GH } = Tour.__w3;
+      const it = Tour.P.furnishing.find(f => f.asset === asset);
+      const centerX = it.x * s, centerZ = it.y * s;
+      const c = Math.cos((it.rot || 0) * Math.PI / 180), sn = Math.sin((it.rot || 0) * Math.PI / 180);
+      const halfW = it.w * s / 2, halfD = it.depth * s / 2, cells = [];
+      const extentX = halfW * Math.abs(c) + halfD * Math.abs(sn);
+      const extentZ = halfW * Math.abs(sn) + halfD * Math.abs(c);
+      const x0 = Math.max(0, Math.floor((centerX - extentX) / cs));
+      const x1 = Math.min(GW - 1, Math.floor((centerX + extentX) / cs));
+      const z0 = Math.max(0, Math.floor((centerZ - extentZ) / cs));
+      const z1 = Math.min(GH - 1, Math.floor((centerZ + extentZ) / cs));
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+        const dx = (x + 0.5) * cs - centerX, dz = (z + 0.5) * cs - centerZ;
+        const overlaps =
+          Math.abs(dx) <= extentX + cs / 2 &&
+          Math.abs(dz) <= extentZ + cs / 2 &&
+          Math.abs(dx * c - dz * sn) <= halfW + cs / 2 * (Math.abs(c) + Math.abs(sn)) &&
+          Math.abs(dx * sn + dz * c) <= halfD + cs / 2 * (Math.abs(c) + Math.abs(sn));
+        if (overlaps)
+          cells.push(blocked[z * GW + x]);
+      }
+      return cells;
+    }, { asset: item.asset });
+    assert(covered.length > 0, "Model footprint covered no plan cells");
+    assert(covered.every(value => value === expected), `Expected blocked cells ${expected}, got ${covered}`);
+  };
   const waitForTour = async () => {
     await walk.locator(".w3-capture").waitFor();
     const frame = await room();
@@ -89,8 +147,10 @@ try {
     const decoded = jsQR(new Uint8ClampedArray(qr), 512, 512);
     assert(decoded?.data.startsWith(`${base}/capture${mode ? `?mode=${mode}` : ""}#`));
     await phone.goto(decoded.data);
-    await camera.waitFor({ state: "attached" });
-    assert.equal(await camera.getAttribute("accept"), mode ? "video/*" : "image/*");
+    const picker = mode === "model" ? phone.locator('input[type="file"]') : camera;
+    await picker.waitFor({ state: "attached" });
+    assert.equal(await picker.getAttribute("accept"), mode === "model" ? ".glb,model/gltf-binary" : mode ? "video/*" : "image/*");
+    if (mode === "model") assert.equal(await picker.getAttribute("capture"), null);
     assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await scan();
@@ -124,8 +184,14 @@ try {
   await pair.getByLabel("Object name").fill("Teal vase");
   await shot("editor");
   await pair.getByText("Place in room").click();
+  await fillSize(pair, { w: 50, d: 30, h: 70 });
+  await shot("dimensions-photo");
+  await pair.getByText("Place in room").click();
   await walk.getByText("Teal vase").waitFor();
   const [before] = await objects();
+  assert.equal(before.source, "photo");
+  assert.deepEqual([before.w, before.depth, before.h], [0.5, 0.3, 0.7]);
+  await assertWorldSize(before, { w: 0.5, d: 0.3, h: 0.7 });
   await desktop.waitForTimeout(2500);
   await shot("arrange");
   const point = await (await room()).evaluate(() => {
@@ -144,8 +210,8 @@ try {
   assert(moved.x !== before.x || moved.y !== before.y, "Photo object did not move");
   await walk.locator('[data-turn="15"]').click();
   const sliders = walk.locator(".ar-slider input");
-  await sliders.first().press("ArrowRight");
-  await sliders.nth(2).press("ArrowRight");
+  await sliders.nth(1).press("ArrowRight");
+  await sliders.nth(3).press("ArrowRight");
   await walk.locator(".ar-dup").click();
   assert.equal((await objects()).length, 2);
   await walk.locator(".ar-del").click();
@@ -162,6 +228,8 @@ try {
   assert.deepEqual(await objects(), [after]);
   await walk.locator(".w3-capture").click();
   await pair.locator("input[type=file]").setInputFiles(file);
+  await pair.getByText("Place in room").click();
+  await fillSize(pair, { w: 50, d: 30, h: 70 });
   await pair.getByText("Place in room").click();
   await walk.locator(".ar-sel").waitFor();
   assert.equal((await objects()).length, 2);
@@ -187,7 +255,88 @@ try {
   else assert.equal(saved.fp, "another-tour");
   assert(!saved.items.some(f => f.type === "photoObject"));
   assert.deepEqual(errors, []);
-  console.log(`${id}: QR transfer, cutout, drag, editing, persistence, direct upload and undo passed`);
+  await walk.locator(".w3-capture").click();
+  await pair.locator("input[type=file]").setInputFiles(file);
+  await pair.getByText("Place in room").click();
+  await fillSize(pair, { w: 50, d: 30, h: 70 });
+  await shot("dimensions-photo-same-device");
+  await pair.getByText("Place in room").click();
+  await walk.getByText("Photo object").waitFor();
+  const [photoPiece] = await objects();
+  await assertWorldSize(photoPiece, { w: 0.5, d: 0.3, h: 0.7 });
+  await walk.locator(".ar-photo").click();
+  await pair.getByText("3D scan file (GLB)").click();
+  await scan("model");
+  await phone.locator('input[type="file"]').setInputFiles({
+    name: "vase-white.glb", mimeType: "model/gltf-binary", buffer: fs.readFileSync(glbFile),
+  });
+  await phone.getByText("Send to tour").waitFor();
+  await phone.getByText("Send to tour").click();
+  await phone.getByText("Model sent").waitFor();
+  await pair.getByText("Enter measured size").waitFor();
+  await fillSize(pair, { w: 60, d: 40, h: 90 });
+  await shot("dimensions-model");
+  await pair.getByText("Place in room").click();
+  await walk.getByText("vase-white.glb").waitFor();
+  const modelPiece = (await objects()).find(item => item.source === "model");
+  assert(modelPiece);
+  assert.deepEqual([modelPiece.w, modelPiece.depth, modelPiece.h], [0.6, 0.4, 0.9]);
+  await assertWorldSize(modelPiece, { w: 0.6, d: 0.4, h: 0.9 });
+  await assertBlockedFootprint(modelPiece, 1);
+  const lift = walk.locator(".ar-slider input").nth(3);
+  for (let i = 0; i < 11; i++) await lift.press("ArrowRight");
+  await assertBlockedFootprint(modelPiece, 2);
+  for (let i = 0; i < 11; i++) await lift.press("ArrowLeft");
+  await assertBlockedFootprint(modelPiece, 1);
+  const modelPoint = await (await room()).evaluate(asset => {
+    const { camera, furniture, THREE } = Tour.__w3;
+    const node = furniture.children.find(n => n.userData.item?.asset === asset);
+    const point = new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3()).project(camera);
+    return [(point.x + 1) / 2, (1 - point.y) / 2];
+  }, modelPiece.asset);
+  const canvasRect = await walk.locator(".w3-canvas").boundingBox();
+  const modelX = canvasRect.x + canvasRect.width * modelPoint[0];
+  const modelY = canvasRect.y + canvasRect.height * modelPoint[1];
+  await desktop.mouse.move(modelX, modelY);
+  await desktop.mouse.down();
+  await desktop.mouse.move(modelX + 80, modelY, { steps: 5 });
+  await desktop.mouse.up();
+  await (await room()).waitForFunction(({ asset, x, y }) => {
+    const item = Tour.P.furnishing.find(f => f.asset === asset);
+    return item && (item.x !== x || item.y !== y);
+  }, { asset: modelPiece.asset, x: modelPiece.x, y: modelPiece.y });
+  const movedModel = (await objects()).find(item => item.asset === modelPiece.asset);
+  assert(movedModel.x !== modelPiece.x || movedModel.y !== modelPiece.y, "GLB did not move");
+  await assertWorldSize(movedModel, { w: 0.6, d: 0.4, h: 0.9 });
+  await assertBlockedFootprint(movedModel, 1);
+  await desktop.waitForTimeout(2500);
+  await shot("scan-pieces");
+  await walk.locator(".ar-photo").click();
+  await pair.getByText("3D scan file (GLB)").click();
+  await pair.locator('input[type="file"]').setInputFiles(glbFile);
+  await pair.getByText("Enter measured size").waitFor();
+  await fillSize(pair, { w: 60, d: 40, h: 90 });
+  await pair.getByText("Place in room").click();
+  await (await room()).waitForFunction(() => Tour.P.furnishing.filter(f => f.type === "photoObject").length === 3);
+  const directModel = (await objects()).find(item => item.source === "model" && item.asset !== modelPiece.asset);
+  assert(directModel);
+  assert.deepEqual([directModel.w, directModel.depth, directModel.h], [0.6, 0.4, 0.9]);
+  await assertWorldSize(directModel, { w: 0.6, d: 0.4, h: 0.9 });
+  await assertBlockedFootprint(directModel, 1);
+  await walk.locator(".ar-del").click();
+  await (await room()).waitForFunction(() => Tour.P.furnishing.filter(f => f.type === "photoObject").length === 2);
+  await desktop.waitForTimeout(2500);
+  await desktop.reload({ waitUntil: "domcontentloaded" });
+  await waitForTour();
+  const reloaded = await objects();
+  assert.equal(reloaded.length, 2);
+  const persistedModel = reloaded.find(item => item.source === "model");
+  const persistedPhoto = reloaded.find(item => item.source === "photo");
+  assert.deepEqual([persistedModel.w, persistedModel.depth, persistedModel.h], [0.6, 0.4, 0.9]);
+  assert.deepEqual([persistedPhoto.w, persistedPhoto.depth, persistedPhoto.h], [0.5, 0.3, 0.7]);
+  await assertWorldSize(persistedModel, { w: 0.6, d: 0.4, h: 0.9 });
+  await assertBlockedFootprint(persistedModel, 1);
+  console.log(`${id}: QR and same-device GLB, cutout, drag, editing, and persistence passed`);
   if (process.argv.includes("--video")) {
     const clip = (mode, seconds = 4) => {
       const name = `${mode}-${seconds}.mp4`, file = output + name;
@@ -222,7 +371,14 @@ try {
     assert.equal(await pair.locator(".cap-frames img").count(), 8);
     await pair.getByLabel("Object name").fill("Eight views");
     await pair.getByText("Place in room").click();
+    await fillSize(pair, { w: 50, d: 30, h: 70 });
+    await shot("dimensions-orbit");
+    await pair.getByText("Place in room").click();
     await walk.getByText("Eight views").waitFor();
+    const orbitPiece = (await objects()).find(item => item.source === "orbit");
+    assert(orbitPiece);
+    assert.deepEqual([orbitPiece.w, orbitPiece.depth, orbitPiece.h], [0.5, 0.3, 0.7]);
+    await assertWorldSize(orbitPiece, { w: 0.5, d: 0.3, h: 0.7 });
     await shot("orbit");
     await walk.locator(".ar-panel .dc-done").click();
     await walk.locator(".w3-room-video").click();
@@ -234,7 +390,7 @@ try {
     await walk.locator(".mode-walk").click();
     await desktop.reload({ waitUntil: "domcontentloaded" });
     await waitForTour();
-    assert.equal((await objects())[0].name, "Eight views");
+    assert.equal((await objects()).find(item => item.source === "orbit").name, "Eight views");
     assert(await (await room()).evaluate(() => Tour.__w3.furniture.children.some(m =>
       m.material.map?.image?.width === 2048 && m.material.map.image.height === 1024)));
     await walk.locator(".w3-room-video").click();
@@ -251,8 +407,12 @@ try {
     await pair.getByText(/3–45 second/).waitFor();
     await pair.locator("input[type=file]").setInputFiles(clip("orbit"));
     await pair.getByText("Use this view only").click();
+    await desktop.waitForTimeout(500);
+    await pair.getByText("Enter measured size").waitFor();
+    await fillSize(pair, { w: 50, d: 30, h: 70 });
+    await pair.getByText("Place in room").click();
     await walk.locator(".ar-sel").waitFor();
-    assert.equal((await objects()).length, 2);
+    assert.equal((await objects()).length, 4);
     assert.deepEqual(errors, []);
     console.log(`${id}: QR video, room and object reload, removal and single-view fallback passed`);
   }

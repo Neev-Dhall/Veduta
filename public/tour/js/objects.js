@@ -3,7 +3,9 @@
 (function () {
   const T = window.Tour;
   const assets = new Map();
+  const assetSources = new Map();
   let database;
+  let loaderScript;
   function open() {
     if (!database) database = new Promise((resolve, reject) => {
       const req = indexedDB.open("veduta-layouts", 1);
@@ -50,18 +52,34 @@
       tx.onabort = () => reject(tx.error);
     });
   };
-  const loadAsset = src => Array.isArray(src) ? Promise.all(src.map(url => T.loadImage(url))) : T.loadImage(src);
+  const loadModel = async (src) => {
+    const THREE = window.THREE;
+    if (!THREE.GLTFLoader) await (loaderScript = loaderScript || new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = new URL("vendor/GLTFLoader-r128.js", document.baseURI).href;
+        script.onload = resolve; script.onerror = reject; document.head.appendChild(script);
+      }));
+    const bytes = await (await fetch(src)).arrayBuffer();
+    return new Promise((resolve, reject) => new THREE.GLTFLoader().parse(bytes, "", resolve, reject))
+      .then((gltf) => gltf.scene);
+  };
+  const loadAsset = src => Array.isArray(src) ? Promise.all(src.map(url => T.loadImage(url))) :
+    /^data:model\/gltf-binary;base64,/.test(src) ? loadModel(src) : T.loadImage(src);
   T.loadPhotoObjects = async (fp) => {
     const saved = await T.loadCapture(fp);
     if (!saved) return null;
-    await Promise.all(saved.images.map(async ([id, src]) => assets.set(id, await loadAsset(src))));
+    await Promise.all(saved.images.map(async ([id, src]) => {
+      assetSources.set(id, src);
+      assets.set(id, await loadAsset(src));
+    }));
     return saved.items;
   };
   function imagesFor(items) {
     const ids = new Set(items.map(it => it.asset));
     return Array.from(ids, id => {
       const asset = assets.get(id);
-      return [id, Array.isArray(asset) ? asset.map(img => img.src) : asset.src];
+      const src = assetSources.get(id);
+      return [id, src || (Array.isArray(asset) ? asset.map(img => img.src) : asset.src)];
     });
   }
   T.storePhotoObjects = async (fp, items, committed) => {
@@ -127,12 +145,30 @@
   }
 
   T.photoPiece = (THREE, group, item, aniso) => {
-    const image = assets.get(item.asset);
-    if (!image) return false;
+    const asset = assets.get(item.asset);
+    if (!asset) return false;
+    if (item.source === "model") {
+      const model = asset.clone(true);
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+      if (!(size.x > 0 && size.y > 0 && size.z > 0)) return false;
+      model.position.set(-center.x, -box.min.y, -center.z);
+      const normalized = new THREE.Group();
+      normalized.scale.set(1 / size.x, 1 / size.y, 1 / size.z);
+      normalized.add(model);
+      const sized = new THREE.Group();
+      sized.add(normalized);
+      group.add(sized);
+      group.userData.modelSize = sized;
+      T.sizePhoto(group, item);
+      return true;
+    }
+    const image = asset;
     if (Array.isArray(image)) {
       T.orbitMesh(THREE, group, image, aniso);
       T.sizePhoto(group, item);
-      return !item.elev;
+      return true;
     }
     const map = new THREE.Texture(image);
     map.encoding = THREE.sRGBEncoding; map.anisotropy = aniso; map.needsUpdate = true;
@@ -148,17 +184,27 @@
     for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]];
     for (const shape of [front, back]) group.add(new THREE.Mesh(shape, material));
     T.sizePhoto(group, item);
-    return !item.elev;
+    return true;
   };
-  T.sizePhoto = (group, item) => {
+  T.photoWidth = (item) => {
     const asset = assets.get(item.asset);
     const image = Array.isArray(asset) ? asset[0] : asset;
-    group.scale.set(item.h * image.width / image.height, item.h, item.depth);
-    group.position.y = item.h / 2;
+    return item.w || item.h * (image && image.width / image.height || 1);
+  };
+  T.sizePhoto = (group, item) => {
+    const width = T.photoWidth(item);
+    if (item.source === "model") {
+      group.scale.set(1, 1, 1);
+      group.position.y = 0;
+      group.userData.modelSize.scale.set(width, item.h, item.depth);
+    } else {
+      group.scale.set(width, item.h, item.depth);
+      group.position.y = item.h / 2;
+    }
     const shadow = group.parent?.children[1];
     if (shadow) {
       shadow.visible = !item.elev;
-      shadow.scale.set(group.scale.x + 0.18, item.depth + 0.18, 1);
+      shadow.scale.set(width + 0.18, item.depth + 0.18, 1);
       shadow.rotation.z = group.rotation.y;
     }
   };
@@ -166,7 +212,7 @@
   T.captureObject = (root, place, room = null) => {
     const dialog = document.createElement("dialog");
     dialog.className = "object-dialog";
-    dialog.setAttribute("aria-label", room ? "Capture room panorama" : "Add an object");
+    dialog.setAttribute("aria-label", room ? "Capture room panorama" : "Scan furniture");
     const frame = document.createElement("iframe");
     frame.title = room ? "Room studio" : "Object studio";
     const saved = room?.media.findIndex(m => m.sweep);
@@ -194,18 +240,23 @@
         } catch { frame.contentWindow?.postMessage({ type: "veduta:save-error" }, location.origin); }
         return;
       }
-      const valid = src => /^data:image\/(webp|png);base64,/.test(src);
-      if (msg?.type !== "veduta:object" || !valid(msg.src)) return;
-      if (msg.views && !(Array.isArray(msg.views) && msg.views.length === 8 && msg.views.every(valid))) return;
-      const images = await loadAsset(msg.views || msg.src);
-      const image = msg.views ? images[0] : images;
+      const valid = src => typeof src === "string" && /^data:image\/(webp|png);base64,/.test(src);
+      const model = msg?.source === "model";
+      if (msg?.type !== "veduta:object") return;
+      if (model ? typeof msg.src !== "string" || !/^data:model\/gltf-binary;base64,/.test(msg.src) || msg.src.length > 36 * 1024 * 1024 : !valid(msg.src)) return;
+      if (msg.views && !(msg.source === "orbit" && Array.isArray(msg.views) && msg.views.length === 8 && msg.views.every(valid))) return;
+      if (!model && !msg.views && msg.source !== "photo") return;
+      if (!msg.size || !["w", "d", "h"].every(key => Number.isFinite(msg.size[key]))) return;
+      let images;
+      try { images = await loadAsset(msg.views || msg.src); } catch { return; }
       if (!dialog.open || !dialog.isConnected) return;
       const asset = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
       assets.set(asset, images);
-      const h = Math.max(0.05, Math.min(1, 1.2 * image.height / image.width));
+      assetSources.set(asset, msg.views || msg.src);
       dialog.close();
-      const depth = msg.views ? h * images[2].width / images[2].height : Math.min(h, h * image.width / image.height) * 0.5;
-      place({ asset, name: msg.name, h, depth: Math.max(0.03, Math.min(1.5, depth)) });
+      const size = Object.fromEntries(["w", "d", "h"].map(key => [key, Math.max(0.01, Math.min(5, msg.size[key]))]));
+      place({ asset, name: typeof msg.name === "string" ? msg.name.slice(0, 40) : "Scanned furniture",
+        source: msg.source, w: size.w, depth: size.d, h: size.h, elev: 0 });
     }
     window.addEventListener("message", handle);
     dialog.addEventListener("close", () => {

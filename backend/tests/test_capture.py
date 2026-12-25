@@ -30,6 +30,15 @@ def upload(client, pair, raw):
     return client.post("/captures/photo", data={"ticket": pair["ticket"]}, files={"photo": ("object.jpg", raw)})
 
 
+def upload_model(client, pair, raw, name="vase.glb", content_type="model/gltf-binary"):
+    return client.post("/captures/photo", data={"ticket": pair["ticket"], "mode": "model"},
+                       files={"photo": (name, raw, content_type)})
+
+
+def model_fixture():
+    return (Path(__file__).resolve().parents[2] / "public/tour/assets/models/vase-white.glb").read_bytes()
+
+
 def test_photo_transfer(client):
     pair = client.post("/captures").json()
     other = client.post("/captures").json()
@@ -101,3 +110,49 @@ def test_frame_sheet(client, mode, rows, monkeypatch):
     monkeypatch.setattr(capture.time, "time", lambda: now)
     assert client.post("/captures/receive", json=pair).status_code == 410
     assert send(valid) == 410
+
+
+@pytest.mark.parametrize("content_type", ["model/gltf-binary", "application/octet-stream"])
+def test_model_transfer(client, content_type):
+    pair = client.post("/captures", params={"mode": "model"}).json()
+    raw = model_fixture()
+    assert pair["mode"] == "model"
+    assert client.post("/captures/receive", json=pair).status_code == 204
+    assert upload_model(client, pair, raw, content_type=content_type).is_success
+    received = client.post("/captures/receive", json=pair)
+    assert received.content == raw
+    assert received.headers["content-type"] == "model/gltf-binary"
+    assert client.post("/captures/receive", json={"ticket": pair["ticket"]}).status_code == 422
+    assert client.post("/captures/close", json=pair).status_code == 204
+
+
+def bad_models():
+    raw = model_fixture()
+    bad_magic = b"nope" + raw[4:]
+    bad_length = bytearray(raw)
+    bad_length[8:12] = (len(raw) - 1).to_bytes(4, "little")
+    return [bad_magic, bytes(bad_length)]
+
+
+@pytest.mark.parametrize("bad", bad_models())
+def test_invalid_model_header(client, bad):
+    pair = client.post("/captures", params={"mode": "model"}).json()
+    assert upload_model(client, pair, bad).status_code == 400
+
+
+def test_model_size_limit(client):
+    pair = client.post("/captures", params={"mode": "model"}).json()
+    raw = bytes(25 * 1024 * 1024 + 1)
+    assert upload_model(client, pair, raw).status_code == 413
+
+
+def test_capture_modes_reject_other_asset_types(client):
+    model_pair = client.post("/captures", params={"mode": "model"}).json()
+    image = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(image, "PNG")
+    assert upload_model(client, model_pair, image.getvalue(), "photo.png", "image/png").status_code == 400
+
+    photo_pair = client.post("/captures").json()
+    response = client.post("/captures/photo", data={"ticket": photo_pair["ticket"]},
+                           files={"photo": ("vase.glb", model_fixture(), "model/gltf-binary")})
+    assert response.status_code == 400

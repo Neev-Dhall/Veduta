@@ -343,7 +343,7 @@ try {
     const clip = (mode, seconds = 4) => {
       const name = `${mode}-${seconds}.mp4`, file = output + name;
       const input = mode === "orbit"
-        ? "color=white:s=288x512:r=16,drawbox=x=44:y=56:w=200:h=400:color=teal:t=fill,hue=H=2*PI*t/4"
+        ? "color=white:s=288x512:r=16:d=2,drawbox=x=44:y=56:w=200:h=400:color=teal:t=fill[front];color=white:s=288x512:r=16:d=2,drawbox=x=94:y=56:w=100:h=400:color=teal:t=fill[rear];[front][rear]concat=n=2:v=1:a=0,hue=H=2*PI*t/4"
         : "testsrc2=s=288x512:r=16";
       execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", input,
         "-t", String(seconds), "-c:v", "libx264", "-pix_fmt", "yuv420p", file]);
@@ -371,6 +371,23 @@ try {
     await sendClip("orbit");
     await pair.getByAltText("View 8").click();
     assert.equal(await pair.locator(".cap-frames img").count(), 8);
+    const frameWidths = await pair.locator(".cap-frames img").evaluateAll(async images => {
+      await Promise.all(images.map(image => image.decode()));
+      return images.map(image => {
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const row = ctx.getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data;
+        let left = canvas.width, right = -1;
+        for (let x = 0; x < canvas.width; x++) if (row[x * 4] < 240) {
+          left = Math.min(left, x); right = x;
+        }
+        return right < left ? 0 : right - left + 1;
+      });
+    });
+    assert(frameWidths[4] <= frameWidths[0] * 0.6,
+      `Expected a narrower rear orbit view, got ${frameWidths[0]} px front and ${frameWidths[4]} px rear`);
     await pair.getByLabel("Object name").fill("Eight views");
     await pair.getByText("Place in room").click();
     await fillSize(pair, { w: 50, d: 30, h: 70 });

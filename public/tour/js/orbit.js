@@ -68,6 +68,17 @@
         }
       }
     }
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < positions.length; i += 3) {
+      minX = Math.min(minX, positions[i]); maxX = Math.max(maxX, positions[i]);
+      minZ = Math.min(minZ, positions[i + 2]); maxZ = Math.max(maxZ, positions[i + 2]);
+    }
+    const centerX = (minX + maxX) / 2, centerZ = (minZ + maxZ) / 2;
+    const scaleX = 1 / (maxX - minX), scaleZ = 1 / (maxZ - minZ);
+    for (let i = 0; i < positions.length; i += 3) {
+      positions[i] = (positions[i] - centerX) * scaleX;
+      positions[i + 2] = (positions[i + 2] - centerZ) * scaleZ;
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));

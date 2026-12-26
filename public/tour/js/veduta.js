@@ -684,7 +684,7 @@
   // A grid to check placements against: the built model's (1 wall, 0 outside, 2+ floor), in plan pixels.
   function gridOf(model) {
     const g = T.decodeGrid(model.grid), GW = model.grid.w, GH = model.grid.h, C = model.cell;
-    return { mpp: model.metresPerPx, at: (x, y) => { const cx = Math.floor(x / C), cy = Math.floor(y / C); return cx < 0 || cy < 0 || cx >= GW || cy >= GH ? 0 : g[cy * GW + cx]; } };
+    return { mpp: model.metresPerPx, cell: C, at: (x, y) => { const cx = Math.floor(x / C), cy = Math.floor(y / C); return cx < 0 || cy < 0 || cx >= GW || cy >= GH ? 0 : g[cy * GW + cx]; } };
   }
 
   // Put a room's pieces where they fit: on floor, inside the room, clear of each other and of its doorways.

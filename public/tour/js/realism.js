@@ -276,8 +276,8 @@
         const dx = (x + 0.5) / MW - 0.5, dy = (y + 0.5) / MH - 0.5, k = Math.max(0.15, 1 - 2.2 * (dx * dx + dy * dy));
         meterW[y * MW + x] = k; meterSum += k;
       }
-      const KEY = 0.3, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
-      const BASE = 1.53, RANGE = 2.6; let contrast = BASE, contrastWant = BASE, meterRange = 0;
+      const KEY = 0.265, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
+      const BASE = 1.53, RANGE = 3.0; let contrast = BASE, contrastWant = BASE, meterRange = 0;
       let adapt = 1, meterTarget = 1, lastT = null, meterN = 0, meterLog = null;
       // white balance, also as a camera does it: a room lit by warm lamps is corrected most of the way to neutral
       const wbNow = new THREE.Vector3(1, 1, 1), wbWant = new THREE.Vector3(1, 1, 1), WB = 0.58;
@@ -300,7 +300,7 @@
           // contrast, set as a photographer would at the desk: a room of pale walls and furniture has little range of its own,
           // so it gets more, until its shadows sit where they do in listing photographs
           seen.sort((a, b) => a - b); const range = seen[Math.floor(seen.length * 0.55)] - seen[Math.floor(seen.length * 0.1)];
-          contrastWant = Math.min(2.02, Math.max(1.42, RANGE / Math.max(0.6, range)));
+          contrastWant = Math.min(2.2, Math.max(1.5, RANGE / Math.max(0.6, range)));
           // turning the contrast up must not make the middle brighter: aim lower so it lands in the same place
           const mid = 0.18 * Math.pow((0.18 * Math.pow(KEY / 0.18, BASE)) / 0.18, 1 / contrastWant); meterRange = range;
           meterTarget = Math.min(EV_HI, Math.max(EV_LO, mid / Math.pow(2, meterLog)));

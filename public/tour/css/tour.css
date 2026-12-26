@@ -540,6 +540,7 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
   .w3-style > * { flex: none; pointer-events: auto; }
   .w3-help { left: calc((100% - 250px - var(--gap)) / 2); max-width: calc(100% - 3 * var(--gap) - 250px); }
   .w3 .w3-dock { left: calc(var(--gap) + 128px); bottom: var(--gap); max-width: calc(100% - 3 * var(--gap) - 378px); gap: 8px; }
+  body.plan-large .w3 .w3-dock { max-width: calc(100% - 2 * var(--gap) - 128px - min(62vw, 760px) - 16px); }
   .w3-views { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .w3-views::-webkit-scrollbar { display: none; }
   .w3-views button { flex: none; }

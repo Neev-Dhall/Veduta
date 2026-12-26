@@ -152,7 +152,7 @@
           if (hit === null) return null;
           ds.push(hit);
         }
-        if (Math.max(...ds) - Math.min(...ds) > Math.max(0.08, cs * 1.5)) return null;
+        if (Math.max(...ds) - Math.min(...ds) > (C ? 0.01 : step * 1.5)) return null;
         return Math.max(...ds);
       },
       span: (s, kind = "solid") => longest(walls[s][kind]), across: (s) => (s % 2 ? W : D),

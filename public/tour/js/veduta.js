@@ -973,17 +973,18 @@
     const G = T.decodeGrid(M.grid), GW = M.grid.w, GH = M.grid.h, C = M.cell, mpp = M.metresPerPx, m = (v) => v / mpp;
     const cellAt = (x, y) => { const cx = Math.floor(x / C), cy = Math.floor(y / C); return cx < 0 || cy < 0 || cx >= GW || cy >= GH ? 0 : G[cy * GW + cx]; };
     const isFloor = (x, y) => cellAt(x, y) >= 2;
-    const clear = (x, y) => isFloor(x, y) && [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, b]) => isFloor(x + a * m(0.3), y + b * m(0.3)));
     const facing = (fx, fy, tx, ty) => Math.round((Math.atan2(-(tx - fx), -(ty - fy)) * 180) / Math.PI);
     for (const r of P.rooms) {
       if (r.views && r.views.length) continue;
       const [x0, y0, x1, y1] = boxOf(r), W = (x1 - x0) * mpp, D = (y1 - y0) * mpp;
-      if (W < 0.9 || D < 0.9) continue;
+      if (W < 0.6 || D < 0.6) continue;
+      const pad = m(Math.min(0.3, Math.min(W, D) * 0.28));
+      const clear = (x, y) => isFloor(x, y) && [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, b]) => isFloor(x + a * pad, y + b * pad));
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, views = [];
       // a clear place to stand near (x, y), in this room: nudged towards its middle until it's off the walls
       // (in a narrow room, a point a metre in from one wall can be through the other, in the next room)
       const mine = (x, y) => !r.outline || T.roomAtPoint(P, x, y) === r;
-      const spot = (x, y) => { for (let k = 0; k <= 10; k++) { const t = k * 0.06, px = x + (cx - x) * t, py = y + (cy - y) * t; if (clear(px, py) && mine(px, py)) return [px, py]; } return null; };
+      const spot = (x, y) => { for (let k = 0; k <= 15; k++) { const t = k * 0.06, px = x + (cx - x) * t, py = y + (cy - y) * t; if (clear(px, py) && mine(px, py)) return [px, py]; } return null; };
       const add = (label, at, look, pitch) => { if (at) views.push({ label, x: Math.round(at[0]), y: Math.round(at[1]), deg: look(at), pitch }); };
       // can you see from a to b without a wall in the way?
       const sees = (a, b) => { const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (C / 2))); for (let k = 0; k <= n; k++) if (!isFloor(a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n)) return false; return true; };
@@ -997,10 +998,12 @@
       const doors = [];
       for (const s of sides) {
         const lo = s.ax === "x" ? x0 : y0, hi = s.ax === "x" ? x1 : y1;
+        const margin = Math.min(m(0.25), (hi - lo) * 0.15);
+        const reach = m(Math.min(0.45, (s.ax === "x" ? D : W) * 0.4));
         let run = 0;
-        for (let t = lo + m(0.25); t <= hi - m(0.25) + C; t += C) {
-          let open = t <= hi - m(0.25);
-          for (let d = -m(0.45); d <= m(0.45) && open; d += C / 2) {
+        for (let t = lo + margin; t <= hi - margin + C; t += C) {
+          let open = t <= hi - margin;
+          for (let d = -reach; d <= reach && open; d += C / 2) {
             const px = s.ax === "x" ? t : s.e + s.n[0] * d, py = s.ax === "x" ? s.e + s.n[1] * d : t;
             if (!isFloor(px, py)) open = false;
           }
@@ -1014,37 +1017,58 @@
       for (const d of doors) {
         const { s, mid: t } = d;
         // in a small room you stand just inside and look straight in: its middle is too close to aim at
-        const small = Math.min(W, D) < 3, inset = m(Math.min(0.9, (s.ax === "x" ? D : W) / 2));
-        const at = spot(s.ax === "x" ? t : s.e - s.n[0] * inset, s.ax === "x" ? s.e - s.n[1] * inset : t);
+        const small = Math.min(W, D) < 3, span = s.ax === "x" ? D : W, wide = s.ax === "x" ? W : D;
         // ...unless that's across its narrow side (a corridor entered from the side): then down its length, the longer way
-        const across = (s.ax === "x" ? D : W) < (s.ax === "x" ? W : D);
+        const across = wide >= span * 1.4;
+        const inset = m(Math.min(0.9, !across && span < 1.5 ? span * 0.2 : span / 2));
+        const at = spot(s.ax === "x" ? t : s.e - s.n[0] * inset, s.ax === "x" ? s.e - s.n[1] * inset : t);
         const look = !small ? (p) => facing(p[0], p[1], mid[0], mid[1])
           : !across ? (p) => facing(p[0], p[1], p[0] - s.n[0], p[1] - s.n[1])
           : s.ax === "x" ? (p) => facing(p[0], p[1], p[0] - x0 > x1 - p[0] ? x0 : x1, p[1])
           : (p) => facing(p[0], p[1], p[0], p[1] - y0 > y1 - p[1] ? y0 : y1);
-        if (at && sees(at, mid)) { door = d; add("From the doorway", at, look, small ? -10 : undefined); break; }
+        const pitch = !small ? undefined : !across && span < 1.3 ? -26 : -10;
+        if (at && sees(at, mid)) { door = d; add("From the doorway", at, look, pitch); break; }
       }
       // a small room's first view is the one that takes in most of what's in it: just inside the door can be too
       // close to the basin or the bed, or face across the room's narrow side, so its corners are tried too
       if (Math.min(W, D) < 3) {
-        const items = (P.furnishing || []).filter((f) => f.room === r.id && f.type !== "rug");
+        const items = (P.furnishing || []).filter((f) => f.room === r.id && !["rug", "print", "mirror"].includes(f.type));
+        const minDist = Math.min(0.6, Math.min(W, D) * 0.35);
+        const tiny = Math.max(W, D) < 1.5;
+        const reach = (v, throughDoors) => {
+          const a = (v.deg * Math.PI) / 180, fx = -Math.sin(a), fy = -Math.cos(a);
+          let t = 0;
+          for (; t < 5; t += 0.1) { const px = v.x + fx * m(t), py = v.y + fy * m(t); if (!isFloor(px, py) || (!throughDoors && !mine(px, py))) break; }
+          return t;
+        };
         const score = (v) => {
           const a = (v.deg * Math.PI) / 180, fx = -Math.sin(a), fy = -Math.cos(a);
           let n = 0;
           for (const it of items) {
             const dx = it.x - v.x, dy = it.y - v.y, dist = Math.hypot(dx, dy) * mpp;
-            if (dist < 0.6 || (dx * fx + dy * fy) * mpp < dist * Math.cos((38 * Math.PI) / 180)) continue;
-            n += dist >= 1 ? 1 : 0.5;   // in frame, and far enough off to be seen whole
+            if (dist < minDist) continue;
+            const align = ((dx * fx + dy * fy) * mpp) / dist;
+            if (align < Math.cos((38 * Math.PI) / 180)) continue;
+            n += (dist >= 1 ? 1 : 0.5) * (0.7 + 0.3 * align);   // in frame, centered, and far enough off to be seen whole
           }
-          return n;
+          // unfurnished tiny vestibules open onto the home through their doorway rather than staring at a blank wall 0.5 m away
+          const openBonus = !items.length && tiny ? Math.min(reach(v, true), 4) * 0.15 : 0;
+          return n + Math.min(reach(v, false), 4) * 0.05 + openBonus;
         };
         let best = views[0] ? { v: views[0], n: score(views[0]) } : null;
+        const cInX = m(Math.min(0.45, W * 0.32)), cInY = m(Math.min(0.45, D * 0.32));
         for (const [kx, ky] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
-          const at = spot(kx + Math.sign(cx - kx) * m(0.45), ky + Math.sign(cy - ky) * m(0.45));
+          const at = spot(kx + Math.sign(cx - kx) * cInX, ky + Math.sign(cy - ky) * cInY);
           if (!at) continue;
-          const far = [x0 + x1 - kx, y0 + y1 - ky], v = { label: "From the corner", x: Math.round(at[0]), y: Math.round(at[1]), deg: facing(at[0], at[1], far[0], far[1]), pitch: -10 };
+          const far = [x0 + x1 - kx, y0 + y1 - ky], v = { label: "From the corner", x: Math.round(at[0]), y: Math.round(at[1]), deg: facing(at[0], at[1], far[0], far[1]), pitch: Math.min(W, D) < 1.3 && items.length ? -22 : -10 };
           const n = score(v);
           if (sees(at, mid) && (!best || n > best.n)) best = { v, n };
+          if (!items.length && tiny && door) {
+            const dPt = door.s.ax === "x" ? [door.mid, door.s.e] : [door.s.e, door.mid];
+            const vd = { label: "From the corner", x: Math.round(at[0]), y: Math.round(at[1]), deg: facing(at[0], at[1], dPt[0], dPt[1]), pitch: -10 };
+            const nd = score(vd);
+            if (sees(at, mid) && (!best || nd > best.n)) best = { v: vd, n: nd };
+          }
         }
         if (best && best.v !== views[0]) views.unshift(best.v);
       }

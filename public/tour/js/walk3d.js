@@ -1003,13 +1003,18 @@
         const el = document.createElement("div"); el.className = "w3-height"; el.setAttribute("role", "group"); el.setAttribute("aria-label", "Floor the flat is on");
         el.innerHTML = `<button type="button" class="w3-floor-down" aria-label="One floor down">−</button><span aria-live="polite"></span><button type="button" class="w3-floor-up" aria-label="One floor up">+</button>`;
         const line = el.querySelector("span"), note = document.createElement("p"); note.className = "w3-height-note";
+        const credit = document.createElement("p"); credit.className = "w3-map-credit"; credit.hidden = true;
         const step = (d) => placeInfo && T.Building.setFloor(P, Math.max(-1, Math.min(60, placeInfo.floor + d))).then((i) => alive() && setOutside(i));
         el.querySelector(".w3-floor-down").addEventListener("click", () => step(-1)); el.querySelector(".w3-floor-up").addEventListener("click", () => step(1));
         const style = root.querySelector(".w3-style"); if (style) style.append(el, note);
+        const dock = root.querySelector(".w3-dock"); if (dock) dock.append(credit);
         return (i) => {
           line.textContent = `${i.floorName} · ${Math.max(0, Math.round(i.eye))} m up`;
-          el.title = T.Building.describe(i); note.textContent = i.found ? `Building about ${Math.round(i.heightNow)} m tall. Map © OpenStreetMap contributors${i.basis === "surveyed" ? "; height: Environment Agency survey" : ""}.` : "";
+          el.title = T.Building.describe(i);
+          note.textContent = i.found ? `Building about ${Math.round(i.heightNow)} m tall.` : "";
           note.hidden = !note.textContent;
+          credit.textContent = i.found ? `Map © OpenStreetMap contributors${i.basis === "surveyed" ? "; height: Environment Agency survey" : ""}` : "";
+          credit.hidden = !credit.textContent;
         };
       })();
       setOutside(T.Building.place(P, { found: false, buildings: [] }));

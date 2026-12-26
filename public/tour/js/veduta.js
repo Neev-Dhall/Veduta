@@ -1098,7 +1098,7 @@
           for (const it of list) {
             const d = dimsOf(it), rad = ((it.rot || 0) * Math.PI) / 180, ca = Math.cos(rad), sa = Math.sin(rad);
             const dx = px - it.x, dy = py - it.y;
-            if (Math.abs(dx * ca + dy * sa) <= m(d[0]) / 2 + padPx && Math.abs(-dx * sa + dy * ca) <= m(d[1]) / 2 + padPx) return true;
+            if (Math.abs(dx * ca - dy * sa) <= m(d[0]) / 2 + padPx && Math.abs(dx * sa + dy * ca) <= m(d[1]) / 2 + padPx) return true;
           }
           return false;
         };

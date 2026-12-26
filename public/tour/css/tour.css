@@ -175,10 +175,10 @@ body.plan-large .w3-dock { max-width: calc(100% - 2 * var(--gap) - min(62vw, 760
 .w3-furnish-note:empty { opacity: 0; padding: 0; border: 0; box-shadow: none; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .w3-furn[aria-pressed="false"] { background: var(--on-glass); color: var(--brass-ink); }
 .w3-help {
-  position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100% - 32px));
+  position: absolute; z-index: 7; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100% - 32px));
   display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center;
   padding: 18px 20px; border-radius: var(--radius-panel); background: var(--glass-strong); border: 1px solid var(--hairline);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: opacity 0.4s;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.36); transition: opacity 0.4s;
 }
 .w3-help p { margin: 0; font-size: 15px; color: var(--on-glass); }
 .w3-help button { border: 0; border-radius: var(--radius-pill); padding: 7px 18px; background: var(--brass); color: var(--brass-ink); font-weight: 600; cursor: pointer; }
@@ -386,7 +386,7 @@ body.plan-large .rv-bar { max-width: calc(100% - 2 * var(--gap) - min(62vw, 760p
 .w3-style .w3-capture { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: #302419; background: #f8f3e8; }
 .w3-capture::before { content: "+"; font-size: 19px; line-height: 1; }
 .w3-style .w3-capture:hover { background: #fff; }
-.is-arranging .w3-style, .is-arranging .w3-dock, .is-arranging .w3-help, .is-decorating .w3-style { display: none; }
+.is-arranging .w3-style, .is-arranging .w3-dock, .is-arranging .w3-help, .is-decorating .w3-style, .is-decorating .w3-help { display: none; }
 body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
 .ar-title { overflow-wrap: anywhere; }
 .ar-panel .dc-head { position: sticky; top: -14px; z-index: 1; background: var(--stone); padding-block: 8px; }
@@ -509,7 +509,6 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
   .w3-photos { padding: 8px; }
   .w3-photos-title { margin-bottom: 6px; font-size: 12px; }
   .w3-thumbs img, .w3-thumbs button img { width: 72px; height: 48px; }
-  .w3-help { z-index: 4; }
   /* Street: Go inside sits on the left so the Floor plan button stays clear */
   .sv-ext .tx-enter { align-self: flex-start; }
 }

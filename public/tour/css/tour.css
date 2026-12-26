@@ -172,6 +172,7 @@ body.plan-large .w3-dock { max-width: calc(100% - 2 * var(--gap) - min(62vw, 760
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   pointer-events: none;
 }
+.w3-furnish-note:empty { opacity: 0; padding: 0; border: 0; box-shadow: none; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .w3-furn[aria-pressed="false"] { background: var(--on-glass); color: var(--brass-ink); }
 .w3-help {
   position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100% - 32px));

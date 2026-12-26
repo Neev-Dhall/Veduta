@@ -638,7 +638,7 @@
           const f = fan(x, z); for (let a = 0; a < RAYS; a++) { const v = sees(f, a); if (v > top.score) Object.assign(top, { score: v, x, z, yaw: (a / RAYS) * 2 * Math.PI }); }
         }
         const floor = lift * 8.2;
-        top.rate = (x, z, yaw) => (top.score > floor ? (sees(fan(x, z), ((Math.round((yaw / (2 * Math.PI)) * RAYS) % RAYS) + RAYS) % RAYS) - floor) / (top.score - floor) : top.score ? 0 : 1);
+        top.rate = (x, z, yaw) => (top.score > floor ? (sees(fan(x, z), ((Math.round((yaw / (2 * Math.PI)) * RAYS) % RAYS) + RAYS) % RAYS) - floor) / (top.score - floor) : 1);
         best.set(room.id, top); return top;
       }
       function enter(room, walk) {

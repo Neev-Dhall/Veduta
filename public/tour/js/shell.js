@@ -67,6 +67,10 @@
     P.furnishing = clone(arranged.concat(state?.photoObjects || []));
     for (const [id, sweep] of state?.sweeps || []) T.roomById(P, id)?.media.push(sweep);
     if (P.look && T.Interior) T.Interior.finish(P);   // everything but the hand-made sample flat
+    if (P.look && T.vedutaInternals?.autoViews && (Object.values(patches).some((pt) => Array.isArray(pt.furnishing)) || Array.isArray(state?.layout))) {
+      for (const r of P.rooms) r.views = undefined;
+      try { T.vedutaInternals.autoViews(P); } catch (e) { console.warn("Viewpoints couldn’t be worked out", e); }
+    }
     return P;
   };
   // which floor plan a layout saved on this device belongs to

@@ -1084,7 +1084,16 @@
         const TALL = new Set(["wardrobe", "bookcase", "shelving"]);
         const solid = (P.furnishing || []).filter((f) => f.room === r.id && dimsOf(f));
         const tall = solid.filter((f) => TALL.has(f.type));
-        const focal = solid.filter((f) => !TALL.has(f.type));
+        const focal = [];
+        for (const f of solid) {
+          if (TALL.has(f.type)) continue;
+          // a long kitchen run with o.tall has a 1.2 m eye-height fridge/oven tower at one end (furnish2.js)
+          if (f.type === "counter" && f.tall && (f.len || 3) > 2.9) {
+            const rad = ((f.rot || 0) * Math.PI) / 180, dir = f.tallAt || 1, ox = m(dir * ((f.len || 3) / 2 - 0.6)), wx = m(-0.6 * dir);
+            tall.push({ type: "wardrobe", x: f.x + Math.cos(rad) * ox, y: f.y - Math.sin(rad) * ox, rot: f.rot, len: 1.2 });
+            focal.push(Object.assign({}, f, { x: f.x + Math.cos(rad) * wx, y: f.y - Math.sin(rad) * wx }));
+          } else focal.push(f);
+        }
         const inPiece = (px, py, list, padPx) => {
           for (const it of list) {
             const d = dimsOf(it), rad = ((it.rot || 0) * Math.PI) / 180, ca = Math.cos(rad), sa = Math.sin(rad);

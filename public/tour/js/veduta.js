@@ -1143,6 +1143,7 @@
             if (d < 0.65) continue;
             const align = ((dx * fx + dy * fy) * mpp) / d;
             if (align < Math.cos((34 * Math.PI) / 180)) continue;
+            if (!sees(at, [it.x, it.y])) continue;
             if (tall.length && [0.33, 0.55, 0.78].some((t) => inPiece(at[0] + dx * t, at[1] + dy * t, tall, m(0.04)))) continue;
             sc += (d >= 1.0 ? 1.6 : 0.8) * (0.6 + 0.4 * align);
           }

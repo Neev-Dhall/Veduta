@@ -379,7 +379,7 @@
       // coffered ceilings with warm cove lighting, downlights, and a warm light in each room
       const lamps = [];   // every fitting, for the light bake: position, colour and strength, reach, beam
       const warm = (k) => ({ r: k, g: 0.66 * k, b: 0.36 * k });
-      const cove = new THREE.MeshStandardMaterial({ color: lin("#fff2d8"), emissive: lin(baked ? "#ffc27a" : "#f3c98a"), emissiveIntensity: baked ? 3.2 : 2.2 });
+      const cove = new THREE.MeshStandardMaterial({ color: lin("#fff2d8"), emissive: lin(baked ? "#ffc27a" : "#f3c98a"), emissiveIntensity: baked ? 2.1 : 1.35 });
       const soffit = new THREE.MeshStandardMaterial({ color: lin("#f3f1ec"), roughness: 0.95, envMapIntensity: 0.3 });
       const downlight = new THREE.MeshBasicMaterial({ color: baked ? new THREE.Color(7, 5.9, 4.4) : new THREE.Color(3, 2.85, 2.6) });
       const trim = new THREE.MeshStandardMaterial({ color: lin("#f4f2ee"), roughness: 0.35 }), trimGeo = new THREE.TorusGeometry(0.043, 0.007, 8, 28);
@@ -390,8 +390,12 @@
         g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
         return new THREE.CanvasTexture(c);
       };
-      const washMat = new THREE.MeshBasicMaterial({ map: gradTex(false), color: lin("#ffcf8f").multiplyScalar(0.45), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-      const haloMat = new THREE.MeshBasicMaterial({ map: gradTex(true), color: lin("#ffe2b8").multiplyScalar(FX && FX.hdr ? 0.07 : 0.12), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const washMat = FX && FX.hdr
+        ? new THREE.MeshBasicMaterial({ map: gradTex(false), color: lin("#ffcf8f").multiplyScalar(0.32), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+        : new THREE.MeshBasicMaterial({ map: gradTex(false), color: lin("#ffe9c4").multiplyScalar(1.7), transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+      const haloMat = FX && FX.hdr
+        ? new THREE.MeshBasicMaterial({ map: gradTex(true), color: lin("#ffe2b8").multiplyScalar(0.07), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+        : new THREE.MeshBasicMaterial({ map: gradTex(true), color: lin("#ffedd0").multiplyScalar(1.65), transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide });
       const halos = [];
       // glowing strip on the ceiling running inward from a cove: a = edge direction angle, (x, z) its centre
       const wash = (len, x, z, a) => {

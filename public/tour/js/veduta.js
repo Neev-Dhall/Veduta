@@ -684,7 +684,7 @@
   // A grid to check placements against: the built model's (1 wall, 0 outside, 2+ floor), in plan pixels.
   function gridOf(model) {
     const g = T.decodeGrid(model.grid), GW = model.grid.w, GH = model.grid.h, C = model.cell;
-    return { mpp: model.metresPerPx, at: (x, y) => { const cx = Math.floor(x / C), cy = Math.floor(y / C); return cx < 0 || cy < 0 || cx >= GW || cy >= GH ? 0 : g[cy * GW + cx]; } };
+    return { mpp: model.metresPerPx, cell: C, at: (x, y) => { const cx = Math.floor(x / C), cy = Math.floor(y / C); return cx < 0 || cy < 0 || cx >= GW || cy >= GH ? 0 : g[cy * GW + cx]; } };
   }
 
   // Put a room's pieces where they fit: on floor, inside the room, clear of each other and of its doorways.
@@ -1081,8 +1081,95 @@
       if (win) {
         const dist = [[win.y - y0, [0, -1]], [y1 - win.y, [0, 1]], [win.x - x0, [-1, 0]], [x1 - win.x, [1, 0]]].sort((a, b) => a[0] - b[0]);
         const n = dist[0][1];   // outward, towards the window
-        const from = spot(win.x - n[0] * m(1.0), win.y - n[1] * m(1.0));
-        if (from && sees(from, mid)) add("From the window", from, (p) => facing(p[0], p[1], mid[0], mid[1]));
+        const TALL = new Set(["wardrobe", "bookcase", "shelving"]);
+        const solid = (P.furnishing || []).filter((f) => f.room === r.id && dimsOf(f));
+        const tall = solid.filter((f) => TALL.has(f.type));
+        const focal = [];
+        for (const f of solid) {
+          if (TALL.has(f.type)) continue;
+          // a long kitchen run with o.tall has a 1.2 m eye-height fridge/oven tower at one end (furnish2.js)
+          if (f.type === "counter" && f.tall && (f.len || 3) > 2.9) {
+            const rad = ((f.rot || 0) * Math.PI) / 180, dir = f.tallAt || 1, ox = m(dir * ((f.len || 3) / 2 - 0.6)), wx = m(-0.6 * dir);
+            tall.push({ type: "wardrobe", x: f.x + Math.cos(rad) * ox, y: f.y - Math.sin(rad) * ox, rot: f.rot, len: 1.2 });
+            focal.push(Object.assign({}, f, { x: f.x + Math.cos(rad) * wx, y: f.y - Math.sin(rad) * wx }));
+          } else focal.push(f);
+        }
+        const inPiece = (px, py, list, padPx) => {
+          for (const it of list) {
+            const d = dimsOf(it), rad = ((it.rot || 0) * Math.PI) / 180, ca = Math.cos(rad), sa = Math.sin(rad);
+            const dx = px - it.x, dy = py - it.y;
+            if (Math.abs(dx * ca - dy * sa) <= m(d[0]) / 2 + padPx && Math.abs(dx * sa + dy * ca) <= m(d[1]) / 2 + padPx) return true;
+          }
+          return false;
+        };
+        // Pick a clear spot along the window wall and an inward angle that avoids staring straight into a close tall wardrobe/bookcase
+        const span = n[0] ? W : D, edge = n[0] < 0 ? x0 : n[0] > 0 ? x1 : n[1] < 0 ? y0 : y1;
+        const alo = n[0] ? y0 : x0, ahi = n[0] ? y1 : x1, wAlong = n[0] ? win.y : win.x;
+        const padAlong = Math.min(m(0.4), (ahi - alo) * 0.25);
+        const clampAlong = (v) => Math.max(alo + padAlong, Math.min(ahi - padAlong, v));
+        const depths = [Math.min(0.55, span * 0.22), Math.min(0.85, span * 0.32), Math.min(1.0, span * 0.42)];
+        const alongs = [wAlong, wAlong - m(0.6), wAlong + m(0.6), wAlong - m(1.2), wAlong + m(1.2), alo + m(0.45), ahi - m(0.45)].map(clampAlong);
+        const freeSpots = [], wallSpots = [];
+        for (const dp of depths) for (const al of alongs) {
+          const at = spot(n[0] ? edge - n[0] * m(dp) : al, n[0] ? al : edge - n[1] * m(dp));
+          if (!at || !sees(at, mid)) continue;
+          if (!inPiece(at[0], at[1], solid, m(0.24))) freeSpots.push(at);
+          else wallSpots.push(at);
+        }
+        const candidates = freeSpots.length ? freeSpots : wallSpots;
+        const scoreWin = (at, deg) => {
+          const a = (deg * Math.PI) / 180, fx = -Math.sin(a), fy = -Math.cos(a);
+          let sc = 0;
+          for (let off = -24; off <= 24; off += 6) {
+            const ra = a + (off * Math.PI) / 180, rfx = -Math.sin(ra), rfy = -Math.cos(ra), cw = 1.4 - Math.abs(off) / 30;
+            let hit = false;
+            for (let d = 0.15; d <= 4.2; d += 0.15) {
+              const px = at[0] + rfx * m(d), py = at[1] + rfy * m(d);
+              if (!isFloor(px, py) || !mine(px, py)) {
+                if (d < 1.3) sc -= (1.3 - d) * 1.4 * cw;
+                sc += Math.min(d, 3.6) * 0.22 * cw;
+                hit = true; break;
+              }
+              if (tall.length && inPiece(px, py, tall, m(0.05))) {
+                if (d < 2.8) sc -= (2.8 - d) * 2.4 * cw;
+                sc += Math.min(d, 3.6) * 0.1 * cw;
+                hit = true; break;
+              }
+            }
+            if (!hit) sc += 3.6 * 0.22 * cw;
+          }
+          for (const it of focal) {
+            const dx = it.x - at[0], dy = it.y - at[1], d = Math.hypot(dx, dy) * mpp;
+            if (d < 0.65) continue;
+            const align = ((dx * fx + dy * fy) * mpp) / d;
+            if (align < Math.cos((34 * Math.PI) / 180)) continue;
+            if (!sees(at, [it.x, it.y])) continue;
+            if (tall.length && [0.33, 0.55, 0.78].some((t) => inPiece(at[0] + dx * t, at[1] + dy * t, tall, m(0.04)))) continue;
+            sc += (d >= 1.0 ? 1.6 : 0.8) * (0.6 + 0.4 * align);
+          }
+          const lat = Math.abs((n[0] ? at[1] : at[0]) - wAlong) * mpp;
+          sc -= lat * 0.35;
+          const md = Math.hypot(mid[0] - at[0], mid[1] - at[1]) * mpp;
+          if (md > 0.2) sc += ((((mid[0] - at[0]) * fx + (mid[1] - at[1]) * fy) * mpp) / md) * 0.4;
+          return sc;
+        };
+        let bestWin = null;
+        for (const at of candidates) {
+          const base = facing(at[0], at[1], mid[0], mid[1]);
+          const degs = [base, base - 18, base + 18, base - 36, base + 36, base - 54, base + 54];
+          for (const it of focal) degs.push(facing(at[0], at[1], it.x, it.y));
+          for (const deg of degs) {
+            const a = (deg * Math.PI) / 180, fx = -Math.sin(a), fy = -Math.cos(a);
+            if (fx * -n[0] + fy * -n[1] <= 0.25) continue;   // always look inward from the window
+            const sc = scoreWin(at, deg);
+            if (!bestWin || sc > bestWin.sc) bestWin = { at, deg, sc };
+          }
+        }
+        if (bestWin) add("From the window", bestWin.at, () => bestWin.deg);
+        else {
+          const from = spot(win.x - n[0] * m(1.0), win.y - n[1] * m(1.0));
+          if (from && sees(from, mid)) add("From the window", from, (p) => facing(p[0], p[1], mid[0], mid[1]));
+        }
         const out = spot(win.x - n[0] * m(0.7), win.y - n[1] * m(0.7));
         add("Looking outside", out, (p) => facing(p[0], p[1], p[0] + n[0], p[1] + n[1]), 0);
       }

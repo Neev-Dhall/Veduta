@@ -128,6 +128,33 @@
       floor: (r) => { const nu = Math.ceil((r[2] - r[0]) / 0.07), nv = Math.ceil((r[3] - r[1]) / 0.07), i = 0.045; for (let b = 0; b <= nv; b++) for (let a = 0; a <= nu; a++) if (at(r[0] + i + ((r[2] - r[0] - 2 * i) * a) / nu, r[1] + i + ((r[3] - r[1] - 2 * i) * b) / nv) < 2) return false; return true; },
       // how far a wall stands into the room's outline (measured outlines are often a few centimetres out)
       proud: (s) => { for (let d = 0; d < 0.24; d += 0.02) { let bad = 0, n = 0; for (const [a, b] of walls[s].solid) for (let t = a + 0.05; t < b; t += 0.1) { const e = d + 0.03; if (t < 0.28 || t > walls[s].len - 0.28) continue; n++; if (at(...(s === 0 ? [t, e] : s === 1 ? [W - e, t] : s === 2 ? [t, D - e] : [e, t])) < 2) bad++; } if (bad <= n * 0.1) return d; } return 0; },
+      // interior wall face distance inward from room.px edge s (in metres) across [t - w/2, t + w/2], or null if not a flat solid wall
+      wallFace: (s, t, w = 0) => {
+        const C = grid.cell, cs = (C || 1) * mpp, step = Math.min(0.015, cs * 0.4), maxIn = Math.min(0.45, (s % 2 ? W : D) * 0.45), minOut = -0.25;
+        const n = w > 0.06 ? 5 : 1, ds = [];
+        for (let i = 0; i < n; i++) {
+          const u = n === 1 ? t : t - w / 2 + 0.02 + ((w - 0.04) * i) / (n - 1);
+          const toPx = (d) => (s === 0 ? [x0 + u / mpp, y0 + d / mpp] : s === 1 ? [x1 - d / mpp, y0 + u / mpp] : s === 2 ? [x0 + u / mpp, y1 - d / mpp] : [x0 + d / mpp, y0 + u / mpp]);
+          let d = maxIn;
+          if (grid.at(...toPx(d)) < 2) return null;
+          let hit = null;
+          for (d -= step; d >= minOut; d -= step) {
+            const [px, py] = toPx(d), c = grid.at(px, py);
+            if (c === 1) {
+              if (C) {
+                const cx = Math.floor(px / C), cy = Math.floor(py / C);
+                hit = s === 0 ? ((cy + 1) * C - y0) * mpp : s === 2 ? (y1 - cy * C) * mpp : s === 3 ? ((cx + 1) * C - x0) * mpp : (x1 - cx * C) * mpp;
+              } else hit = d + step;
+              break;
+            }
+            if (c < 2) return null;
+          }
+          if (hit === null) return null;
+          ds.push(hit);
+        }
+        if (Math.max(...ds) - Math.min(...ds) > (C ? 0.01 : step * 1.5)) return null;
+        return Math.max(...ds);
+      },
       span: (s, kind = "solid") => longest(walls[s][kind]), across: (s) => (s % 2 ? W : D),
       // stand a piece with its back to wall s: t metres along it, d metres from the wall to the piece's middle
       put(type, s, t, d, o = {}) {
@@ -270,13 +297,14 @@
       if (q && S.across(q.k) > 2.9) S.put("sideboard", q.k, mid(q.q), 0.25, { len: Math.min(2, size(q.q) - 0.2), color: L.lacquer });
       LAY.greenery(S, 1);
     },
-    bathroom(S, L) {
+    bathroom(S, L, _home, room) {
+      const tile = ((L && L.rooms && room && L.rooms[room.id] && L.rooms[room.id].tiles) || (room && room.tiles)) === "none" ? 0 : 0.02;
       const set = suite(S);
       if (set && (set.length === 3 || (set.length === 2 && S.area < 2.5))) {
         for (const q of set) S.put(q.type, q.s, q.t, q.d / 2 + q.e, Object.assign({ sure: true }, q.type === "bath" ? { len: q.w, w: q.d } : q.type === "shower" ? { w: q.w, d: q.d } : q.type === "vanity" ? { len: q.w, basins: q.w > 1.2 ? 2 : 1 } : {}));
         // a towel rail on a bare stretch of wall
         const bare = [0, 1, 2, 3].flatMap((s) => S.walls[s].solid.flatMap(([a, b]) => { let from = a; const cuts = set.filter((q) => { const n = s === 0 ? q.r[1] < 0.4 : s === 2 ? q.r[3] > S.D - 0.4 : s === 1 ? q.r[2] > S.W - 0.4 : q.r[0] < 0.4; return n; }).map((q) => (s % 2 ? [q.r[1], q.r[3]] : [q.r[0], q.r[2]])).sort((x, y) => x[0] - y[0]), out = []; for (const c of cuts.concat([[b, b]])) { if (Math.min(c[0], b) - from > 0.7) out.push({ s, t: (from + Math.min(c[0], b)) / 2, l: Math.min(c[0], b) - from }); from = Math.max(from, c[1]); } return out; })).sort((x, y) => y.l - x.l)[0];
-        if (bare && S.area > 3) S.put("towels", bare.s, bare.t, 0.06, {});
+        if (bare && S.area > 3) { const d = S.wallFace(bare.s, bare.t, 0.5); if (d !== null) S.put("towels", bare.s, bare.t, d + tile, {}); }
         return;
       }
       // a cloakroom: the WC on the wall away from the door, and a small basin if there's a wall for it
@@ -297,7 +325,7 @@
       };
       const rest = [0, 1, 2, 3].filter((k) => !tub || k !== tub.k).map((k) => { const back = tub && (k + 2) % 4 !== tub.k ? 0.95 : 0; let q = S.span(k); if (q && back) { const near = (k % 2 === 0 ? (tub.k === 3 ? 0 : 1) : tub.k === 0 ? 0 : 1), len = k % 2 ? S.D : S.W; q = near ? [q[0], Math.min(q[1], len - back)] : [Math.max(q[0], back), q[1]]; } return { k, q: q && clearOf(k, q) }; }).filter((e) => size(e.q) > 0.45).sort((a, b) => size(b.q) - size(a.q));
       if (rest[0]) { const q = rest[0].q, l = size(q), both = l > 1.5 || (l > 0.92 && !(rest[1] && size(rest[1].q) > 0.6)), v = Math.min(l > 2.3 ? 1.4 : 0.9, both ? (l > 1.5 ? l - 0.75 : l - 0.46) : l - 0.05); if (v >= 0.45) S.put("vanity", rest[0].k, both ? q[0] + v / 2 : mid(q), 0.27, { len: v, basins: v > 1.2 ? 2 : 1 }); const w = both ? { k: rest[0].k, t: q[1] - (l > 1.5 ? 0.36 : 0.21) } : rest[1] && { k: rest[1].k, t: mid(rest[1].q) }; if (w) S.put("wc", w.k, w.t, 0.37); }
-      if (rest[1] && S.area > 4.5) S.put("towels", rest[1].k, mid(rest[1].q), 0.06, {});
+      if (rest[1] && S.area > 4.5) { const d = S.wallFace(rest[1].k, mid(rest[1].q), 0.5); if (d !== null) S.put("towels", rest[1].k, mid(rest[1].q), d + tile, {}); }
     },
     hall(S, L) {
       const wide = Math.min(S.W, S.D), long = Math.max(S.W, S.D), along = S.W >= S.D;
@@ -388,7 +416,9 @@
         const spots = pair ? [-1, 1] : [0], one = pair ? Math.min(0.62, span / 2 - 0.06) : clamp(span, 0.42, Math.min(1.25, L - 0.2, Math.max(0.5, S.across(e.s) * 0.36))), total = pair ? one * 2 + 0.14 : one;
         const at = e.low ? clamp((e.low.a + e.low.b) / 2, e.c + total / 2 + 0.06, Math.max(e.c + total / 2 + 0.06, e.d - total / 2 - 0.06)) : (e.c + e.d) / 2; if (total > L - 0.1) continue;
         if (e.low && Math.abs(at - (e.low.a + e.low.b) / 2) > (e.low.b - e.low.a) / 2) continue;   // nowhere near the piece it belongs over
-        spots.forEach((k) => { const w = one, h = pair || w < 0.75 ? w * 1.32 : w * 0.72, t = at + k * (w / 2 + 0.07); S.items.length = 0; const it = S.put(mirror ? "mirror" : "print", e.s, t, 0.0, { w: +w.toFixed(2), h: +Math.min(1.05, h).toFixed(2), elev: e.low && e.low.it.type === "bed" ? 1.72 : e.low ? 1.6 : 1.52, seed: (n = (n * 31 + 17) % 9973), colours: look.art, frame: look.trimDark ? "#16120f" : look.wood }); out.push(it); });
+        const tile = room.type === "bathroom" && room.tiles !== "none" && !(look && look.rooms && look.rooms[room.id] && look.rooms[room.id].tiles === "none") ? 0.02 : 0;
+        const facesAt = spots.map((k) => S.wallFace(e.s, at + k * (one / 2 + 0.07), one)); if (facesAt.some((d) => d === null)) continue;
+        spots.forEach((k, i) => { const w = one, h = pair || w < 0.75 ? w * 1.32 : w * 0.72, t = at + k * (w / 2 + 0.07); S.items.length = 0; const it = S.put(mirror ? "mirror" : "print", e.s, t, facesAt[i] + tile, { w: +w.toFixed(2), h: +Math.min(1.05, h).toFixed(2), elev: e.low && e.low.it.type === "bed" ? 1.72 : e.low ? 1.6 : 1.52, seed: (n = (n * 31 + 17) % 9973), colours: look.art, frame: look.trimDark ? "#16120f" : look.wood }); out.push(it); });
         hung += 1;
       }
     }

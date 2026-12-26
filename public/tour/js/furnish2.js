@@ -381,7 +381,7 @@
       },
       // heated rail with folded towels
       towels(g, o) {
-        const br = metal(LK.tap, 0.15), w = 0.5; [-1, 1].forEach((k) => RB(g, 0.025, 1.15, 0.025, 0.01, br, k * w / 2, 0.65, 0.05)); for (let i = 0; i < 6; i++) RB(g, w, 0.018, 0.018, 0.008, br, 0, 0.72 + i * 0.2, 0.05);
+        const br = metal(LK.tap, 0.15), w = 0.5; [-1, 1].forEach((k) => { RB(g, 0.025, 1.15, 0.025, 0.01, br, k * w / 2, 0.65, 0.05); [0.78, 1.64].forEach((y) => RB(g, 0.022, 0.022, 0.05, 0.004, br, k * w / 2, y, 0.025)); }); for (let i = 0; i < 6; i++) RB(g, w, 0.018, 0.018, 0.008, br, 0, 0.72 + i * 0.2, 0.05);
         SB(g, w - 0.08, 0.5, 0.05, 0.022, linen(o.color || "#f4f1ea"), 0, 1.12, 0.06, { crown: 0.006, crease: 0.004, seed: 4 }); SB(g, w - 0.16, 0.3, 0.045, 0.02, linen(o.accent || LK.accent || "#cbbfa8"), 0.02, 0.76, 0.065, { crown: 0.005, crease: 0.004, seed: 6 }); return false;
       },
       floorLamp(g) {

@@ -164,6 +164,7 @@
           else if (r < 105 && Math.abs(r - b) < 14) v = 0.9 + 0.14 * soft(mx / 3.4, my / 3.4, 41) + 0.08 * soft(mx / 0.6, my / 0.6, 43) + grain * (hash(x, y + 19) > 0.93 ? 0.5 : 0.16);   // tarmac
           else if (r > 190) v = 0.94 + grain * 0.1;   // road markings, worn
           else { const sx = (mx / 0.6) % 1, sy = (my / 0.6 + (Math.floor(mx / 0.6) % 2) * 0.5) % 1; v = (sx < 0.03 || sy < 0.03 ? 0.8 : 0.93 + 0.1 * hash(Math.floor(mx / 0.6) + 3, Math.floor(my / 0.6 + (Math.floor(mx / 0.6) % 2) * 0.5))) + 0.06 * soft(mx / 1.7, my / 1.7, 47) + grain * 0.08; }   // paving
+          const f = Math.min(1, Math.min(x, y, S - 1 - x, S - 1 - y) / (S * 0.12)); v = 1 + (v - 1) * f; w *= f;   // fades out at the edge, where the coarse map takes over
           d[i] = Math.min(255, r * v + w); d[i + 1] = Math.min(255, gr * v); d[i + 2] = Math.min(255, b * v - w * 0.5);
         }
       }
@@ -171,8 +172,9 @@
       const gt = new THREE.CanvasTexture(cv); gt.encoding = THREE.sRGBEncoding; gt.anisotropy = 16; return gt;
       };
       const SPAN = 640, ground = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, SPAN), outMat({ map: paint(SPAN, coarse ? 1024 : 2048, false) })); ground.rotation.x = -Math.PI / 2; ground.position.set(W / 2, GY, D / 2); ground.userData.solid = true; group.add(ground);
-      // the same map again at a few centimetres a pixel, for the ground right under the windows
-      const NEAR = coarse ? 60 : 90, close = new THREE.Mesh(new THREE.PlaneGeometry(NEAR, NEAR), outMat({ map: paint(NEAR, coarse ? 1024 : 2048, true), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); close.rotation.x = -Math.PI / 2; close.position.set(W / 2, GY + 0.01, D / 2); close.userData.solid = true; group.add(close);
+      // the same map again at a few centimetres a pixel, for the ground right under the windows (kept to a megapixel:
+      // this is redrawn on the main thread whenever the floor changes)
+      const NEAR = 48, close = new THREE.Mesh(new THREE.PlaneGeometry(NEAR, NEAR), outMat({ map: paint(NEAR, 1024, true), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); close.rotation.x = -Math.PI / 2; close.position.set(W / 2, GY + 0.01, D / 2); close.userData.solid = true; group.add(close);
       const far = new THREE.Mesh(new THREE.RingGeometry(SPAN * 0.49, 2600, 48), outMat({ color: lin("#7f8275") })); far.rotation.x = -Math.PI / 2; far.position.set(W / 2, GY - 0.4, D / 2); group.add(far);
       // cars along the kerbs
       const cars = []; lines.filter((r) => !r.foot && r.w >= 5.5).forEach((r, ri) => { const p = r.p.map(at); for (let a = 0; a + 1 < p.length; a++) { const dx = p[a + 1][0] - p[a][0], dz = p[a + 1][1] - p[a][1], l = Math.hypot(dx, dz); for (let t = 4; t < l - 4 && cars.length < 360; t += 5.6) for (const sd of [-1, 1]) if (hash(ri * 31 + a, Math.round(t) * sd) > 0.5) cars.push([p[a][0] + (dx * t) / l - (dz / l) * sd * (r.w / 2 - 1), p[a][1] + (dz * t) / l + (dx / l) * sd * (r.w / 2 - 1), Math.atan2(dz, dx), hash(ri + a, Math.round(t * 3) + sd)]); } });

@@ -176,11 +176,14 @@
     }`;
   function addDetail(m) {
     if (m.userData.detail !== undefined) return;
-    const ok = m.isMeshStandardMaterial && !m.bumpMap && !m.normalMap && !m.transparent && !m.isMeshPhysicalMaterial
-      && m.metalness < 0.5 && m.roughness > 0.3 && !(m.emissiveIntensity > 0.2 && m.emissive && m.emissive.getHex());
+    // scanned surfaces (surfaces.js) bring their own weave and grain, but one picture repeated across a room is
+    // perfectly even: those get only the broad, room-scale variation, which also hides the repeat
+    const scan = !!m.userData.surface;
+    const ok = m.isMeshStandardMaterial && (scan || (!m.bumpMap && !m.normalMap)) && !m.transparent && !m.isMeshPhysicalMaterial
+      && m.metalness < 0.5 && (scan || m.roughness > 0.3) && !(m.emissiveIntensity > 0.2 && m.emissive && m.emissive.getHex());
     m.userData.detail = ok;
     if (!ok) return;
-    const amt = Math.min(1, (m.roughness - 0.3) / 0.6);
+    const amt = scan ? 1 : Math.min(1, (m.roughness - 0.3) / 0.6);
     const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey ? m.customProgramCacheKey() : "";
     m.onBeforeCompile = (sh, r) => {
       if (prev) prev(sh, r);
@@ -191,9 +194,11 @@
           float dBroad = dNoise(vDetailW * 1.7) * 0.6 + dNoise(vDetailW * 4.3) * 0.4;
           float dPx = length(fwidth(vDetailW));   // metres per pixel: fade detail the screen can't resolve
           float dFine = mix(0.5, dNoise(vDetailW * 60.0), 1.0 - smoothstep(0.004, 0.012, dPx));
-          diffuseColor.rgb *= 1.0 + ((dBroad - 0.5) * 0.035 + (dFine - 0.5) * 0.03) * uDetail;`)
+          float dWide = dNoise(vDetailW * 0.55 + 7.3);   // metres across: uneven fading, wear and cleaning
+          diffuseColor.rgb *= 1.0 + ((dBroad - 0.5) * ${scan ? "0.08" : "0.035"} + (dWide - 0.5) * ${scan ? "0.1" : "0.03"} + (dFine - 0.5) * ${scan ? "0.0" : "0.03"}) * uDetail;`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = clamp(roughnessFactor * (1.0 + (dBroad - 0.5) * 0.25 * uDetail), 0.04, 1.0);`)
+          roughnessFactor = clamp(roughnessFactor * (1.0 + ((dBroad - 0.5) * 0.25 + (dWide - 0.5) * 0.2) * uDetail), 0.04, 1.0);`);
+      if (!scan) sh.fragmentShader = sh.fragmentShader
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           {
             float dHgt = (dNoise(vDetailW * 140.0) + dNoise(vDetailW * 330.0) * 0.5) * 0.0007 * uDetail * (1.0 - smoothstep(0.0015, 0.005, dPx));
@@ -204,7 +209,7 @@
             normal = normalize(abs(dDet) * normal - dGrad);
           }`);
     };
-    m.customProgramCacheKey = () => "detail|" + prevKey;   // materials with different hooks must not share a program
+    m.customProgramCacheKey = () => (scan ? "detailS|" : "detail|") + prevKey;   // materials with different hooks must not share a program
     m.needsUpdate = true;
   }
 

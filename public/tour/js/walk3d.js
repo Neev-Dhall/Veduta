@@ -632,13 +632,13 @@
         });
         const sees = (f, a) => { let v = 0; for (let k = -4; k <= 4; k++) v += f[(a + k + RAYS) % RAYS] * (k === -4 || k === 4 ? (P.look ? 0.6 : 0) : 1); return v; };
         const wet = P.look ? P.furnishing.filter((q) => q.room === room.id && q.type === "shower") : [];
-        const top = { blocked: F.blocked, score: 0, x: 0, z: 0, yaw: 0 }, step = Math.max(0.35, Math.sqrt(((x1 - x0) * (z1 - z0)) / 140));
+        const top = { blocked: F.blocked, score: 0, x: 0, z: 0, yaw: 0 }, step = Math.max(0.15, Math.min(0.35, Math.min(x1 - x0, z1 - z0) / 4), Math.sqrt(((x1 - x0) * (z1 - z0)) / 140));
         for (let z = z0 + step / 2; z < z1; z += step) for (let x = x0 + step / 2; x < x1; x += step) {
           if (!free(x, z) || !within(x, z) || wet.some((q) => Math.abs(q.x * s - x) < 0.6 && Math.abs(q.y * s - z) < 0.6)) continue;   // (not from inside the shower)
           const f = fan(x, z); for (let a = 0; a < RAYS; a++) { const v = sees(f, a); if (v > top.score) Object.assign(top, { score: v, x, z, yaw: (a / RAYS) * 2 * Math.PI }); }
         }
         const floor = lift * 8.2;
-        top.rate = (x, z, yaw) => (top.score > floor ? (sees(fan(x, z), ((Math.round((yaw / (2 * Math.PI)) * RAYS) % RAYS) + RAYS) % RAYS) - floor) / (top.score - floor) : top.score ? 0 : 1);
+        top.rate = (x, z, yaw) => (top.score > floor ? (sees(fan(x, z), ((Math.round((yaw / (2 * Math.PI)) * RAYS) % RAYS) + RAYS) % RAYS) - floor) / (top.score - floor) : 1);
         best.set(room.id, top); return top;
       }
       function enter(room, walk) {
@@ -679,7 +679,10 @@
         if (!best) return;
         let bestA = 0, bestL = -1;
         for (let a = 0; a < 24; a++) {
-          const ang = (a * Math.PI) / 12, l = rayLength(best[0], best[1], ang);
+          const ang = (a * Math.PI) / 12, dx = -Math.sin(ang), dz = -Math.cos(ang);
+          let inRoom = 0;
+          while (inRoom < 12 && cellAt(best[0] + dx * inRoom, best[1] + dz * inRoom) >= 2 && T.roomAtPoint(P, (best[0] + dx * inRoom) / s, (best[1] + dz * inRoom) / s) === room) inRoom += 0.1;
+          const l = inRoom * 10 + rayLength(best[0], best[1], ang);
           if (l > bestL) { bestL = l; bestA = ang; }
         }
         const to = { x: best[0], z: best[1], yaw: bestA, pitch: -0.05 };
@@ -1022,18 +1025,21 @@
         const to = { x: x * s, z: y * s, yaw: (deg * Math.PI) / 180, pitch: (pitchDeg * Math.PI) / 180 };
         // Viewpoints are worked out before the room is furnished, so one can land in furniture or right behind
         // a wardrobe. Stand where you're clear and can see at least a couple of metres ahead, as near as possible.
-        const ahead = (x, z) => { const dx = -Math.sin(to.yaw), dz = -Math.cos(to.yaw); let t = 0; while (t < 3 && open(x + dx * t, z + dz * t)) t += 0.1; return t; };
+        const ahead = (x, z) => { const dx = -Math.sin(to.yaw), dz = -Math.cos(to.yaw); let t = 0; while (t < 3 && cellAt(x + dx * t, z + dz * t) >= 2 && piece(Math.floor((x + dx * t) / cs), Math.floor((z + dz * t) / cs)) < 2) t += 0.1; return t; };
         const want = Math.min(2.2, ahead(to.x, to.z) + (free(to.x, to.z) ? 0 : 3));
         if (!free(to.x, to.z) || ahead(to.x, to.z) < Math.min(2.2, want)) {
           let bestSpot = null, bestScore = -Infinity;
           const home = T.roomAtPoint(P, x, y);
           // (a viewpoint can itself be a little way inside a wall: then only what lies past the wall counts)
           const reachable = (nx, nz) => { const l = Math.hypot(nx - to.x, nz - to.z), n = Math.ceil(l / 0.05), from = cellAt(to.x, to.z) < 2 ? Math.ceil((n * 0.4) / l) : 0; for (let k = from; k <= n; k++) if (cellAt(to.x + ((nx - to.x) * k) / n, to.z + ((nz - to.z) * k) / n) < 2) return false; return true; };
-          for (let r = 0.1; r < 1.6; r += 0.1) for (let a = 0; a < 16; a++) {
-            const nx = to.x + Math.cos((a * Math.PI) / 8) * r, nz = to.z + Math.sin((a * Math.PI) / 8) * r;
-            if (!free(nx, nz) || !reachable(nx, nz) || (home && T.roomAtPoint(P, nx / s, nz / s) !== home)) continue;
-            const sc = Math.min(ahead(nx, nz), 2.5) - r * 0.8;   // a clear view, without moving far
-            if (sc > bestScore) { bestScore = sc; bestSpot = [nx, nz]; }
+          for (const fit of [free, open]) {
+            for (let r = 0.1; r < 1.6; r += 0.1) for (let a = 0; a < 16; a++) {
+              const nx = to.x + Math.cos((a * Math.PI) / 8) * r, nz = to.z + Math.sin((a * Math.PI) / 8) * r;
+              if (!fit(nx, nz) || !reachable(nx, nz) || (home && T.roomAtPoint(P, nx / s, nz / s) !== home)) continue;
+              const sc = Math.min(ahead(nx, nz), 2.5) - r * 0.8;   // a clear view, without moving far
+              if (sc > bestScore) { bestScore = sc; bestSpot = [nx, nz]; }
+            }
+            if (bestSpot) break;
           }
           if (bestSpot && (!free(to.x, to.z) || bestScore > ahead(to.x, to.z))) { to.x = bestSpot[0]; to.z = bestSpot[1]; }
         }

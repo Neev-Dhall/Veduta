@@ -73,6 +73,15 @@
     tr.open = null; return made;
   }
 
+  function windowDress(room, look, len) {
+    const type = room ? room.type : "other", st = (room && look && look.rooms && look.rooms[room.id]) || {};
+    const wet = type === "bathroom" || type === "utility";
+    const said = st.curtains, cloth = !wet && type !== "kitchen" && type !== "hall" && len >= 0.55;
+    return ["none", "curtains", "blinds", "shutters"].includes(said) ? said : cloth ? "curtains" : wet || type === "kitchen" ? "blinds" : "none";
+  }
+  // curtain panel + rod finial reach past each window jamb (matches openings.js)
+  const curtainReach = (len) => 0.26 + 0.3 * Math.min(1.35, Math.max(0.62, len * 0.2 + 0.4));
+
   // The model's glass as whole windows: jagged pieces of one opening become one straight pane, each with the room it
   // lights, its sill and head, and how it's dressed. Everything that draws or lights a window reads these.
   function windows(P, look) {
@@ -102,8 +111,7 @@
       const type = room ? room.type : "other", st = (room && look.rooms && look.rooms[room.id]) || {}, wt = st.window_type;
       const door = (onto && len >= 0.75) || wt === "full" || (wt == null && len > 2.6 && ["living", "dining", "kitchen", "bedroom"].includes(type) && look.trimDark), wet = type === "bathroom" || type === "utility";
       const head = Math.min(H - 0.22, door ? 2.25 : wt === "sash" ? 2.4 : 2.2), sill = door ? 0 : wet ? 1.15 : type === "kitchen" ? 1.08 : type === "bedroom" || type === "study" ? 0.78 : 0.6;
-      const said = st.curtains, cloth = !wet && type !== "kitchen" && type !== "hall" && len >= 0.55;
-      const dress = ["none", "curtains", "blinds", "shutters"].includes(said) ? said : cloth ? "curtains" : wet || type === "kitchen" ? "blinds" : "none";
+      const dress = windowDress(room, look, len);
       return { rect: r, horiz, len, side, room: room ? room.id : null, deep: Math.max(1, deep) * cs, sill, head, door: !!door, dress, cloth: T.Look.hex(st.curtain_color) || look.curtain, sash: wt === "sash" || (wt == null && look.ceiling === "cornice" && !door) };
     }).filter((q) => q.side);
   }
@@ -406,7 +414,9 @@
       for (const w of S.walls) for (const [a, b] of w.solid) {
         // what stands against this stretch
         const near = own.map((it) => { const q = T.Interior.sizeOf(it); if (!q) return null; const turned = Math.round((it.rot || 0) / 90) % 2, hw = (turned ? q[1] : q[0]) / 2, hd = (turned ? q[0] : q[1]) / 2, u = (it.x - x0) * m, v = (it.y - y0) * m, off = (w.s === 0 ? v - hd : w.s === 2 ? S.D - v - hd : w.s === 1 ? S.W - u - hw : u - hw), t = w.s % 2 ? v : u, h = w.s % 2 ? hd : hw; return off < 0.4 ? { it, a: t - h, b: t + h } : null; }).filter(Boolean);
-        let free = [[a, b]]; near.filter((q) => TALL.has(q.it.type) || (q.it.type === "console" && q.it.mirror !== false)).forEach((q) => { free = free.flatMap(([c, d]) => [[c, Math.min(d, q.a - 0.12)], [Math.max(c, q.b + 0.12), d]].filter((e) => e[1] - e[0] > 0.55)); });
+        let free = [[a, b]];
+        w.windows.forEach(([wa, wb]) => { if (windowDress(room, look, wb - wa) !== "curtains") return; const r = curtainReach(wb - wa); free = free.flatMap(([c, d]) => [[c, Math.min(d, wa - r)], [Math.max(c, wb + r), d]].filter((e) => e[1] - e[0] > 0.55)); });
+        near.filter((q) => TALL.has(q.it.type) || (q.it.type === "console" && q.it.mirror !== false)).forEach((q) => { free = free.flatMap(([c, d]) => [[c, Math.min(d, q.a - 0.12)], [Math.max(c, q.b + 0.12), d]].filter((e) => e[1] - e[0] > 0.55)); });
         free.forEach(([c, d]) => { const low = near.filter((q) => LOW[q.it.type] && q.b > c && q.a < d).sort((p, q) => q.b - q.a - (p.b - p.a))[0]; faces.push({ s: w.s, c, d, low, v: (low ? 3 : 0) + Math.min(3, d - c) }); });
       }
       faces.sort((p, q) => q.v - p.v);

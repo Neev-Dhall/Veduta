@@ -1308,16 +1308,17 @@
   let lastNote = "";
   function showNote() {
     const n = document.querySelector(".view-walk .w3-furnish-note");
-    if (n && lastNote) { n.hidden = false; n.textContent = lastNote; }
+    if (!n) return;
+    n.textContent = lastNote;
   }
   function addFurnishButton() {
     if (T.embedConfig.localOnly) return;
-    const P = T.P, style = document.querySelector(".view-walk .w3-style");
+    const P = T.P, walk = document.querySelector(".view-walk"), style = walk && walk.querySelector(".w3-style");
     if (!P || !style || style.querySelector(".w3-furnish")) return;
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "w3-deco w3-furnish"; btn.textContent = "Furnish from photos";
-    const note = document.createElement("p"); note.className = "w3-furnish-note"; note.hidden = true;
-    style.insertBefore(btn, style.querySelector("p")); style.appendChild(note);
+    const note = document.createElement("p"); note.className = "w3-furnish-note"; note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
+    style.insertBefore(btn, style.querySelector("p")); walk.appendChild(note);
     let roomId = null;
     const update = (id) => {
       roomId = id;
@@ -1329,7 +1330,7 @@
     btn.addEventListener("click", async () => {
       const room = T.roomById(T.P, roomId);
       if (!room) return;
-      btn.disabled = true; btn.textContent = "Looking at the photos…"; note.hidden = true;
+      btn.disabled = true; btn.textContent = "Looking at the photos…"; lastNote = ""; note.textContent = "";
       try {
         const res = await T.embedRequest("veduta:furnish", { roomId: room.id });
         const out = T.uploadsInternals.toFurnishing(T.P, room, res);
@@ -1343,7 +1344,7 @@
         showNote();
       } catch (e) {
         btn.disabled = false; btn.textContent = "Furnish from photos";
-        note.hidden = false; note.textContent = (e && e.message) || "Couldn’t analyse the photos just now. Try again.";
+        note.textContent = (e && e.message) || "Couldn’t analyse the photos just now. Try again.";
       }
     });
     if (T.P) update(location.hash.replace(/^#(room|photos)-/, "") || T.P.startRoom);

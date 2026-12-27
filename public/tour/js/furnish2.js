@@ -512,20 +512,21 @@
         RB(g, 0.32, 0.06, 0.2, 0.02, linen("#ffffff"), -L / 2 + 0.3, 0.56, -W / 2 + 0.16);
       },
       vanity(g, o) {
-        const L = o.len || 1.6, n = o.basins || 2, wd = wood(darkOak, 0.45), tr = travertine(), cer = ceramic();
-        RB(g, L, 0.45, 0.48, 0.01, wd, 0, 0.35, 0);
-        RB(g, L + 0.04, 0.1, 0.52, 0.01, tr, 0, 0.8, 0);
+        const L = o.len || 1.6, D = o.d ? Math.max(0.32, o.d - 0.03) : 0.52, n = o.basins || 2, wd = wood(darkOak, 0.45), tr = travertine(), cer = ceramic();
+        const bw = Math.min(0.44, L - 0.06), bd = Math.min(0.32, D - 0.14), back = -D / 2 + 0.06;
+        RB(g, L, 0.45, D - 0.04, 0.01, wd, 0, 0.35, 0);
+        RB(g, L + 0.04, 0.1, D, 0.01, tr, 0, 0.8, 0);
         for (let i = 0; i < n; i++) {
           const x = -L / 2 + ((i + 0.5) * L) / n;
-          RB(g, 0.44, 0.012, 0.32, 0.03, cer, x, 0.9, 0.02);
-          RB(g, 0.36, 0.01, 0.24, 0.02, matte("#d9d6cf", 0.4), x, 0.902, 0.02);
+          RB(g, bw, 0.012, bd, 0.03, cer, x, 0.9, 0.02);
+          RB(g, Math.max(0.24, bw - 0.08), 0.01, Math.max(0.14, bd - 0.08), 0.02, matte("#d9d6cf", 0.4), x, 0.902, 0.02);
           const ch = metal(LK.tap, 0.12);
-          CY(g, 0.016, 0.016, 0.2, ch, x, 0.9, -0.2, 12);
-          const sp = CY(g, 0.012, 0.012, 0.13, ch, x, 1.08, -0.16, 12); sp.rotation.x = Math.PI / 2;
+          CY(g, 0.016, 0.016, 0.2, ch, x, 0.9, back, 12);
+          const sp = CY(g, 0.012, 0.012, Math.min(0.13, D * 0.26), ch, x, 1.08, back + 0.04, 12); sp.rotation.x = Math.PI / 2;
         }
-        RB(g, L - 0.12, 0.8, 0.12, 0.01, wd, 0, 1.15, -0.2);
-        RB(g, L - 0.22, 0.72, 0.01, 0.002, mirror(), 0, 1.19, -0.137);
-        [-1, 1].forEach((sd) => { RB(g, 0.035, 0.72, 0.02, 0.01, glow("#fff6e4", "#ffe6bd", 2.2), sd * (L / 2 - 0.09), 1.19, -0.13); lamp(g, sd * (L / 2 - 0.09), 1.55, -0.08, 0.55, { reach: 3.5 }); });
+        RB(g, L - 0.12, 0.8, 0.12, 0.01, wd, 0, 1.15, back);
+        RB(g, L - 0.22, 0.72, 0.01, 0.002, mirror(), 0, 1.19, back + 0.063);
+        [-1, 1].forEach((sd) => { RB(g, 0.035, 0.72, 0.02, 0.01, glow("#fff6e4", "#ffe6bd", 2.2), sd * (L / 2 - 0.09), 1.19, back + 0.07); lamp(g, sd * (L / 2 - 0.09), 1.55, back + 0.12, 0.55, { reach: 3.5 }); });
       },
       // a walk-in shower: low white tray, a clear glass screen along its open side, a ceiling-height riser and head
       shower(g, o) {

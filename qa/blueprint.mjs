@@ -87,13 +87,22 @@ for (const c of CASES) {
   assert.equal(rooms[2].src.floor, 1, "landing beside an upstairs bedroom should be upstairs");
 }
 
-// A bathroom too small for shower, toilet and basin together gets the toilet and basin, not a toilet alone.
-for (const [w, d, upright] of [[1.4, 1.9, true], [1.9, 1.4, false]]) {
+// Compact bathrooms on rectangle-only plans must keep a toilet and basin (never a bare shower, or bath/shower without a toilet).
+{
   const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth });
-  const rooms = upright ? [room("hall", "Hall", 0, 0, 1.2, 6), room("bath", "Bathroom", 1.2, 1, w, d), room("bed", "Bedroom", 1.2 + w, 0, 4, 6)]
-    : [room("hall", "Hall", 0, 0, 6, 1.2), room("bath", "Bathroom", 1, 1.2, w, d), room("bed", "Bedroom", 0, 1.2 + d, 6, 4)];
-  const prop = await tourWin.Tour.fromVeduta({ projectId: "compact-bath", title: "Compact bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });
-  const types = prop.furnishing.filter((f) => f.room === "bath").map((f) => f.type);
-  assert(types.includes("wc") && types.includes("vanity"), `${w} x ${d} m bathroom should have a toilet and basin: ${JSON.stringify(types)}`);
+  for (const [w, d, upright] of [[1.2, 2.2, true], [1.3, 2.4, true], [1.4, 1.9, true], [1.5, 2.2, true], [1.7, 1.9, true], [1.9, 1.4, false], [1.9, 2.4, false], [2.2, 2.5, false]]) {
+    const rooms = upright ? [room("hall", "Hall", 0, 0, 1.2, 6), room("bath", "Bathroom", 1.2, 1, w, d), room("bed", "Bedroom", 1.2 + w, 0, 4, 6)]
+      : [room("hall", "Hall", 0, 0, 6, 1.2), room("bath", "Bathroom", 1, 1.2, w, d), room("bed", "Bedroom", 0, 1.2 + d, 6, 4)];
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "compact-bath", title: "Compact bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });
+    const types = prop.furnishing.filter((f) => f.room === "bath" && f.type !== "towels").map((f) => f.type);
+    assert(types.includes("wc") && types.includes("vanity"), `${w} x ${d} m pass-through bathroom should have a toilet and basin: ${JSON.stringify(types)}`);
+  }
+  for (const w of [1.2, 1.4, 1.6, 1.8, 2.0, 2.4]) for (const d of [1.2, 1.4, 1.8, 2.2, 2.4]) for (const upright of [true, false]) {
+    const rooms = upright ? [room("hall", "Hall", 0, 0, 1.5, 6), room("bath", "Bathroom", 1.5, 0, w, d), room("bed", "Bedroom", 1.5, d, 4, 6 - d)]
+      : [room("hall", "Hall", 0, 0, 6, 1.5), room("bath", "Bathroom", 0, 1.5, w, d), room("bed", "Bedroom", w, 1.5, 6 - w, 4)];
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "single-door-bath", title: "Single-door bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });
+    const types = prop.furnishing.filter((f) => f.room === "bath" && f.type !== "towels").map((f) => f.type);
+    assert(types.includes("wc") && types.includes("vanity"), `${w} x ${d} m single-door bathroom should have a toilet and basin: ${JSON.stringify(types)}`);
+  }
 }
 console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

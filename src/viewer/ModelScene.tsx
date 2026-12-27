@@ -40,6 +40,7 @@ const isWet = (r: Room) =>
   /bath|shower|wc|toilet|utility|cloak|en.?suite/i.test(r.name) ||
   (/kitchen/i.test(r.name) && !/living|dining|reception|lounge|family|open.?plan|studio/i.test(r.name))
 const isOutdoor = (r: Room) => /terrace|balcony|patio|deck|garden(?! ?room)/i.test(r.name)
+const isStone = (r: Room) => isWet(r) || isOutdoor(r) || /garage|car ?port|workshop/i.test(r.name)
 
 /** A canvas texture drawn once and shared: oak planks for living rooms, stone tiles for wet rooms. */
 function canvasTexture(draw: (g: CanvasRenderingContext2D, n: number) => void, n = 1024) {
@@ -109,13 +110,13 @@ function floorTextures() {
 
 /** The room's floor texture, repeated to the room's size so planks and tiles keep their real scale. */
 function useFloorMap(room: Room) {
-  const wet = isWet(room) || isOutdoor(room)
+  const stone = isStone(room)
   return useMemo(() => {
-    const t = (wet ? floorTextures().stone : floorTextures().wood).clone()
+    const t = (stone ? floorTextures().stone : floorTextures().wood).clone()
     t.needsUpdate = true
     t.repeat.set(room.width / FLOOR_TILE, room.depth / FLOOR_TILE)
     return t
-  }, [wet, room.width, room.depth])
+  }, [stone, room.width, room.depth])
 }
 
 /** Wall pieces for one room: each edge inset by half a wall thickness, so neighbours sit side by side. */

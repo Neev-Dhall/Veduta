@@ -71,9 +71,14 @@
       for (let x = b.x0; x < b.x1; x++) { set(x, b.y0, 1); set(x, b.y1 - 1, 1); }
       for (let y = b.y0; y < b.y1; y++) { set(b.x0, y, 1); set(b.x1 - 1, y, 1); }
     });
-    const doorCells = Math.round(0.9 / cm), winCells = Math.round(1.3 / cm), gap = Math.round(3 / cm);
+    const doorCells = Math.round(0.9 / cm), winCells = Math.round(1.3 / cm);
     const floorOf = (b) => FLOOR[b.r.type] || 2;
-    // doorways where two rooms share at least a metre of wall
+    // doorways: avoid turning bathrooms, WCs, cupboards and bedrooms into multi-door pass-throughs
+    const isHall = (r) => r.type === "hall" || /\b(hall|hallway|landing|corridor|entry|foyer|vestibule)\b/i.test(r.name || "");
+    const isEnsuite = (r) => /en.?suite/i.test(r.name || "");
+    const isSingleDoor = (r) => r.type === "bathroom" || r.type === "wardrobe" || r.type === "utility" || /\b(wc|toilet|cloak|store|pantry|larder|dressing)\b/i.test(r.name || "");
+    const isPublic = (r) => isHall(r) || r.type === "living" || r.type === "kitchen" || r.type === "dining" || r.type === "terrace";
+    const edges = [];
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i], b = boxes[j];
       const vert = Math.abs(a.x1 - b.x0) <= 1 || Math.abs(b.x1 - a.x0) <= 1;
@@ -82,14 +87,47 @@
         const lo = Math.max(a.y0, b.y0) + 2, hi = Math.min(a.y1, b.y1) - 2;
         if (hi - lo < doorCells + 2) continue;
         const mid = Math.round((lo + hi) / 2), xa = a.x1 <= b.x0 + 1 ? a.x1 - 1 : a.x0, xb = a.x1 <= b.x0 + 1 ? b.x0 : b.x1 - 1;
-        for (let y = mid - (doorCells >> 1); y < mid + (doorCells >> 1); y++) { set(xa, y, floorOf(a)); set(xb, y, floorOf(b)); }
+        edges.push({ i, j, a, b, span: hi - lo, cut: () => { for (let y = mid - (doorCells >> 1); y < mid + (doorCells >> 1); y++) { set(xa, y, floorOf(a)); set(xb, y, floorOf(b)); } } });
       } else if (horiz) {
         const lo = Math.max(a.x0, b.x0) + 2, hi = Math.min(a.x1, b.x1) - 2;
         if (hi - lo < doorCells + 2) continue;
         const mid = Math.round((lo + hi) / 2), ya = a.y1 <= b.y0 + 1 ? a.y1 - 1 : a.y0, yb = a.y1 <= b.y0 + 1 ? b.y0 : b.y1 - 1;
-        for (let x = mid - (doorCells >> 1); x < mid + (doorCells >> 1); x++) { set(x, ya, floorOf(a)); set(x, yb, floorOf(b)); }
+        edges.push({ i, j, a, b, span: hi - lo, cut: () => { for (let x = mid - (doorCells >> 1); x < mid + (doorCells >> 1); x++) { set(x, ya, floorOf(a)); set(x, yb, floorOf(b)); } } });
       }
     }
+    const chosen = new Set();
+    // 1. Public-to-public and hall-to-bedroom links (never bedroom-to-bedroom directly)
+    edges.forEach((e, idx) => {
+      const ra = e.a.r, rb = e.b.r;
+      if (isSingleDoor(ra) || isSingleDoor(rb)) return;
+      if (ra.type === "bedroom" && rb.type === "bedroom") return;
+      if (isPublic(ra) && isPublic(rb)) { chosen.add(idx); return; }
+      if (isHall(ra) || isHall(rb)) { chosen.add(idx); return; }
+    });
+    // 2. Bedrooms without a hall link connect to one adjacent public room (living/kitchen/dining)
+    boxes.forEach((b, idx) => {
+      if (b.r.type !== "bedroom") return;
+      const hasLink = [...chosen].some((k) => edges[k].i === idx || edges[k].j === idx);
+      if (hasLink) return;
+      const cands = edges.map((e, k) => ({ e, k, other: e.i === idx ? e.b.r : e.j === idx ? e.a.r : null })).filter((x) => x.other && isPublic(x.other) && x.other.type !== "terrace");
+      cands.sort((x, y) => y.e.span - x.e.span);
+      if (cands[0]) chosen.add(cands[0].k);
+    });
+    // 3. Single-door rooms (bathrooms, WCs, wardrobes, utilities) get ONE best doorway
+    boxes.forEach((b, idx) => {
+      if (!isSingleDoor(b.r)) return;
+      const already = [...chosen].some((k) => edges[k].i === idx || edges[k].j === idx);
+      if (already) return;
+      const cands = edges.map((e, k) => ({ e, k, other: e.i === idx ? e.b.r : e.j === idx ? e.a.r : null })).filter((x) => x.other && x.other.type !== "terrace");
+      const score = (other) => {
+        if (isEnsuite(b.r) || b.r.type === "wardrobe" || /dressing/i.test(b.r.name || "")) return other.type === "bedroom" ? 30 : isHall(other) ? 20 : 5;
+        if (b.r.type === "bathroom") return isHall(other) ? 40 : isPublic(other) ? 25 : other.type === "bedroom" ? 15 : 5;
+        return isHall(other) ? 35 : other.type === "kitchen" ? 30 : isPublic(other) ? 20 : 5;
+      };
+      cands.sort((x, y) => score(y.other) - score(x.other) || y.e.span - x.e.span);
+      if (cands[0]) chosen.add(cands[0].k);
+    });
+    chosen.forEach((k) => edges[k].cut());
     // windows on outside walls: wall cells with outside directly beyond them
     const outsideBeyond = (x, y, dx, dy) => { const nx = x + dx, ny = y + dy; return nx < 0 || ny < 0 || nx >= GW || ny >= GH || g[ny * GW + nx] === 0; };
     boxes.forEach((b) => {
@@ -706,12 +744,64 @@
       return [x - hw, y - hd, x + hw, y + hd];
     };
     const placed = [], tight = (rx1 - rx0) * (ry1 - ry0) * mpp * mpp < 5.5 ? 0.24 : 0.5;   // a box room has to make do with less space inside its door
+    // cluster doorway probes into distinct doorways, with an inward seed point for walkability BFS
+    const doorSeeds = [];
+    for (const [dx, dy, nx, ny] of doors) {
+      const prev = doorSeeds.find((s) => s.nx === nx && s.ny === ny && Math.hypot(s.x - dx, s.y - dy) < m(0.55));
+      if (prev) { prev.sx += dx; prev.sy += dy; prev.n++; prev.x = prev.sx / prev.n; prev.y = prev.sy / prev.n; }
+      else doorSeeds.push({ x: dx, y: dy, sx: dx, sy: dy, n: 1, nx, ny });
+    }
+    // coarse walkability grid (0.14 m step, player radius R = 0.22 m matching walk3d.js)
+    const WSTEP = m(0.14), WR = m(0.22), wCols = Math.max(2, Math.ceil((rx1 - rx0) / WSTEP)), wRows = Math.max(2, Math.ceil((ry1 - ry0) / WSTEP));
+    const baseWalk = new Uint8Array(wCols * wRows);
+    const cellFree = (cx, cy) => {
+      const x = rx0 + (cx + 0.5) * WSTEP, y = ry0 + (cy + 0.5) * WSTEP;
+      if (grid.at(x, y) < 2) return false;
+      return grid.at(x + WR, y) >= 2 && grid.at(x - WR, y) >= 2 && grid.at(x, y + WR) >= 2 && grid.at(x, y - WR) >= 2;
+    };
+    let baseCount = 0;
+    for (let j = 0; j < wRows; j++) for (let i = 0; i < wCols; i++) if (cellFree(i, j)) { baseWalk[j * wCols + i] = 1; baseCount++; }
+    const seedCells = doorSeeds.map((s) => {
+      // find nearest walkable cell just inside the doorway
+      let best = -1, bd = Infinity;
+      const tx = s.x - s.nx * m(0.3), ty = s.y - s.ny * m(0.3);
+      for (let j = 0; j < wRows; j++) for (let i = 0; i < wCols; i++) if (baseWalk[j * wCols + i]) {
+        const d = Math.hypot(rx0 + (i + 0.5) * WSTEP - tx, ry0 + (j + 0.5) * WSTEP - ty);
+        if (d < bd) { bd = d; best = j * wCols + i; }
+      }
+      return best;
+    }).filter((idx, k, arr) => idx >= 0 && arr.indexOf(idx) === k);
+    const minReach = Math.min(Math.round(0.55 / (0.14 * 0.14)), Math.max(4, Math.floor(baseCount * 0.15)));
+    const bfsVisited = new Uint8Array(wCols * wRows), bfsQueue = new Int32Array(wCols * wRows);
+    const keepsWalkable = (cand) => {
+      if (!seedCells.length || baseCount < 8) return true;
+      const rects = cand ? placed.concat([cand]) : placed;
+      const blocked = (idx) => {
+        if (!baseWalk[idx]) return true;
+        const x = rx0 + ((idx % wCols) + 0.5) * WSTEP, y = ry0 + (Math.floor(idx / wCols) + 0.5) * WSTEP;
+        for (const p of rects) if (x >= p[0] - WR && x <= p[2] + WR && y >= p[1] - WR && y <= p[3] + WR) return true;
+        return false;
+      };
+      if (blocked(seedCells[0])) return false;
+      bfsVisited.fill(0);
+      let head = 0, tail = 0;
+      bfsVisited[seedCells[0]] = 1; bfsQueue[tail++] = seedCells[0];
+      while (head < tail) {
+        const u = bfsQueue[head++], ux = u % wCols, uy = (u - ux) / wCols;
+        if (ux > 0 && !bfsVisited[u - 1] && !blocked(u - 1)) { bfsVisited[u - 1] = 1; bfsQueue[tail++] = u - 1; }
+        if (ux + 1 < wCols && !bfsVisited[u + 1] && !blocked(u + 1)) { bfsVisited[u + 1] = 1; bfsQueue[tail++] = u + 1; }
+        if (uy > 0 && !bfsVisited[u - wCols] && !blocked(u - wCols)) { bfsVisited[u - wCols] = 1; bfsQueue[tail++] = u - wCols; }
+        if (uy + 1 < wRows && !bfsVisited[u + wCols] && !blocked(u + wCols)) { bfsVisited[u + wCols] = 1; bfsQueue[tail++] = u + wCols; }
+      }
+      for (const sc of seedCells) if (!bfsVisited[sc]) return false;
+      return tail >= minReach;
+    };
     const fits = (r, own, sure) => {
       const inset = m(sure ? 0.08 : 0.04);
       if (r[0] < rx0 - m(0.1) || r[1] < ry0 - m(0.1) || r[2] > rx1 + m(0.1) || r[3] > ry1 + m(0.1)) return false;
       for (let y = r[1] + inset; y <= r[3] - inset; y += m(0.08)) for (let x = r[0] + inset; x <= r[2] - inset; x += m(0.08)) if (grid.at(x, y) < 2) return false;
       for (const p of placed) if (p !== own && r[0] < p[2] - m(0.05) && p[0] < r[2] - m(0.05) && r[1] < p[3] - m(0.05) && p[1] < r[3] - m(0.05)) return false;
-      // the way in stays clear: nothing across a doorway or in the 0.5 m inside it, though a unit can stand
+      // the way in stays clear: nothing across a doorway or in the clearance inside it, though a unit can stand
       // beside the frame (small rooms with doors on several walls would have no wall left otherwise)
       if (!sure) for (const [dx, dy, nx] of doors) {   // (sure: worked out against the doors already)
         const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
@@ -772,7 +862,7 @@
         if ((lens[lens.length - 1] || start) > minL + 0.01) lens.push(minL);
       }
       let spot = null, it = it0;
-      if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
+      if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true) && keepsWalkable(r)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
       if (!spot) for (const len of lens) {
       it = len === baseLen ? it0 : Object.assign({}, it0, { [prop]: len });
       const rots = [it.rot || 0, (it.rot || 0) + 180, (it.rot || 0) + 90, (it.rot || 0) + 270].map((v) => ((v % 360) + 360) % 360);
@@ -782,7 +872,7 @@
           const n = rad ? Math.max(8, Math.round(rad * 24)) : 1;
           for (const rot of rad ? rots : [rots[0]]) for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2, x = it.x + Math.cos(a) * m(rad), y = it.y + Math.sin(a) * m(rad), r = rectOf(it, x, y, rot);
-            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter" || it.type === "desk"))) { spot = { x, y, rot, r, win: wantWall && behindWindow > 0 }; break search; }
+            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter" || it.type === "desk")) && keepsWalkable(r)) { spot = { x, y, rot, r, win: wantWall && behindWindow > 0 }; break search; }
           }
         }
         if (spot) break;

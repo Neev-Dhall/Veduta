@@ -4,6 +4,8 @@
    Returns { group, blocked } where blocked marks plan cells you can't walk through. */
 (function () {
   const T = window.Tour;
+  const PROC_CACHE = new Map();
+  const GEO_CACHE = new Map();
 
   T.buildFurniture = function (THREE, P, opts) {
     const { s, cs, GW, GH, aniso = 4 } = opts;
@@ -20,33 +22,40 @@
       if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); }
       return t;
     };
+    const cachedCanvasTex = (key, w, h, draw, repeat) => {
+      let c = PROC_CACHE.get(key);
+      if (!c) { c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h); PROC_CACHE.set(key, c); }
+      const t = new THREE.CanvasTexture(c);
+      if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); }
+      return t;
+    };
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const veined = (base, vein, n) => srgb(canvasTex(1024, 1024, (g, w, h) => {
+    const veined = (base, vein, n) => srgb(cachedCanvasTex(`v:${base}:${vein}:${n}`, 512, 512, (g, w, h) => {
       g.fillStyle = base; g.fillRect(0, 0, w, h);
       // soft clouding, then veins that wander, each drawn at every wrapped position so it repeats
       const at = (f) => { for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) { g.save(); g.translate(dx, dy); f(); g.restore(); } };
-      for (let i = 0; i < 26; i++) { const x = rnd() * w, y = rnd() * h, r = 60 + rnd() * 190, a = 0.03 + rnd() * 0.05; at(() => { const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(120,116,112,${a})`); q.addColorStop(1, "rgba(120,116,112,0)"); g.fillStyle = q; g.fillRect(x - r, y - r, 2 * r, 2 * r); }); }
+      for (let i = 0; i < 20; i++) { const x = rnd() * w, y = rnd() * h, r = 30 + rnd() * 95, a = 0.03 + rnd() * 0.05; at(() => { const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(120,116,112,${a})`); q.addColorStop(1, "rgba(120,116,112,0)"); g.fillStyle = q; g.fillRect(x - r, y - r, 2 * r, 2 * r); }); }
       g.strokeStyle = vein; g.lineCap = "round";
       for (let i = 0; i < n; i++) {
-        let x = rnd() * w, y = rnd() * h, dir = 0.5 + (rnd() - 0.5) * 0.7; const wd = 0.5 + rnd() * rnd() * 5, al = 0.08 + rnd() * 0.22, pts = [[x, y]];
-        for (let k = 0; k < 46; k++) { dir += (rnd() - 0.5) * 0.5; dir += (0.5 - dir) * 0.08; x += Math.cos(dir) * 13; y += Math.sin(dir) * 13; pts.push([x, y]); }
+        let x = rnd() * w, y = rnd() * h, dir = 0.5 + (rnd() - 0.5) * 0.7; const wd = 0.35 + rnd() * rnd() * 2.6, al = 0.08 + rnd() * 0.22, pts = [[x, y]];
+        for (let k = 0; k < 32; k++) { dir += (rnd() - 0.5) * 0.5; dir += (0.5 - dir) * 0.08; x += Math.cos(dir) * 9; y += Math.sin(dir) * 9; pts.push([x, y]); }
         at(() => { for (let k = 1; k < pts.length; k++) { g.globalAlpha = al * Math.sin((k / pts.length) * Math.PI); g.lineWidth = wd * (0.6 + 0.4 * Math.sin(k * 0.7 + i)); g.beginPath(); g.moveTo(...pts[k - 1]); g.lineTo(...pts[k]); g.stroke(); } });
       }
       g.globalAlpha = 1;
     }, 0.8));
     let marbleTex = null;
-    const marble = () => (marbleTex = marbleTex || veined("#efede8", "#77726d", 30));
+    const marble = () => (marbleTex = marbleTex || veined("#efede8", "#77726d", 24));
     // a hand-tufted rug: loops carved into a dense pile (each has a lit and a shaded edge), with the pile's own grain
-    const rugCircles = (base, line) => srgb(canvasTex(1024, 1024, (g, w, h) => {
+    const rugCircles = (base, line) => srgb(cachedCanvasTex(`r:${base}:${line}`, 512, 512, (g, w, h) => {
       g.fillStyle = base; g.fillRect(0, 0, w, h);
       for (let y = 0; y < 7; y++) for (let x = -1; x < 8; x++) {
-        const cx = 80 + x * 145 + (y % 2) * 70, cy = 75 + y * 145, a = 0.4 + rnd() * 0.25;
-        [[-3, "rgba(255,255,255,0.35)", 7], [3, "rgba(60,48,36,0.35)", 7], [0, line, 9]].forEach(([d, c, lw]) => { g.globalAlpha = a; g.strokeStyle = c; g.lineWidth = lw; g.beginPath(); g.ellipse(cx + d, cy + d, 62, 44, 0, 0, Math.PI * 2); g.stroke(); });
+        const cx = 40 + x * 72.5 + (y % 2) * 35, cy = 37.5 + y * 72.5, a = 0.4 + rnd() * 0.25;
+        [[-1.5, "rgba(255,255,255,0.35)", 3.5], [1.5, "rgba(60,48,36,0.35)", 3.5], [0, line, 4.5]].forEach(([d, c, lw]) => { g.globalAlpha = a; g.strokeStyle = c; g.lineWidth = lw; g.beginPath(); g.ellipse(cx + d, cy + d, 31, 22, 0, 0, Math.PI * 2); g.stroke(); });
       }
       g.globalAlpha = 1;
       const im = g.getImageData(0, 0, w, h), d = im.data;
-      for (let i = 0; i < w * h; i++) { const n = 1 + (rnd() - 0.5) * 0.2 + Math.sin(((i / w) | 0) * 0.021 + Math.sin((i % w) * 0.013) * 2) * 0.022; for (let c = 0; c < 3; c++) d[i * 4 + c] = Math.min(255, d[i * 4 + c] * n); }
+      for (let i = 0; i < w * h; i++) { const n = 1 + (rnd() - 0.5) * 0.2 + Math.sin(((i / w) | 0) * 0.042 + Math.sin((i % w) * 0.026) * 2) * 0.022; for (let c = 0; c < 3; c++) d[i * 4 + c] = Math.min(255, d[i * 4 + c] * n); }
       g.putImageData(im, 0, 0);
     }, 1));
 
@@ -77,7 +86,7 @@
     const leaf = (hex) => M("leaf" + hex, () => new THREE.MeshStandardMaterial({ color: lin(hex), roughness: 0.8, envMapIntensity: 0.3 }));
 
     // ---- geometry ----
-    const geoCache = new Map();
+    const geoCache = GEO_CACHE;
     // UVs in metres from each vertex's place on its face; the longer side runs up the picture, the way timber grain does
     function metres(g) {
       const p = g.attributes.position, uv = g.attributes.uv, per = p.count / 6, b = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
@@ -98,7 +107,7 @@
     }
     // how finely a soft shape is divided: by its size, and more coarsely on a phone
     const LITE = window.matchMedia("(pointer: coarse)").matches ? 0.65 : 1;
-    const fine = (big) => Math.max(5, Math.round((big < 0.35 ? 7 : big < 0.75 ? 10 : big < 1.3 ? 13 : 16) * LITE));
+    const fine = (big) => Math.max(4, Math.round((big < 0.35 ? 5 : big < 0.75 ? 7 : big < 1.3 ? 9 : 11) * LITE));
     // upholstery: a rounded box that swells in the middle and creases a little
     function soft(w, h, d, r, o = {}) {
       const key = "soft" + [w, h, d, r, o.crown || 0, o.crease || 0, o.seed || 0, o.back ? 1 : 0].map((v) => v.toFixed(3)).join();
@@ -118,7 +127,7 @@
     // a scatter cushion: thick in the middle, thin at the seam, corners drawn out into points
     function cushionGeo(size, thick, seed) {
       const key = `cush${size},${thick},${seed}`; if (geoCache.has(key)) return geoCache.get(key);
-      const N = Math.round(18 * LITE), pos = [], uv = [], idx = [], sd = seed * 5.1;
+      const N = Math.round(11 * LITE), pos = [], uv = [], idx = [], sd = seed * 5.1;
       for (const side of [1, -1]) for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
         const a = (i / N) * 2 - 1, b = (j / N) * 2 - 1, fill = Math.pow(Math.max(0, (1 - a * a * a * a) * (1 - b * b * b * b)), 0.55);
         const x = a * (1 - 0.075 * (1 - b * b) * Math.abs(a)) * size / 2, y = b * (1 - 0.075 * (1 - a * a) * Math.abs(b)) * size / 2, corner = Math.pow(Math.abs(a * b), 1.5);
@@ -137,7 +146,7 @@
     }
     // bedding: a cover lying over a block and hanging down its sides and foot, with loft, creases and a rippled hem
     function drape(w, l, drop, foot, loft, seed) {
-      const nu = Math.round(60 * LITE), nv = Math.round(52 * LITE), pos = [], uv = [], idx = [], ew = w / 2, r = 0.05;
+      const nu = Math.round(36 * LITE), nv = Math.round(32 * LITE), pos = [], uv = [], idx = [], ew = w / 2, r = 0.05;
       const fold = (t, half) => { const a = Math.abs(t), s2 = Math.sign(t); if (a <= half - r) return [t, 0]; const q = a - (half - r), arc = r * Math.PI / 2; if (q < arc) { const th = q / r; return [s2 * (half - r + Math.sin(th) * r), -(1 - Math.cos(th)) * r]; } return [s2 * half, -r - (q - arc)]; };
       for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
         const a = ((i / nu) * 2 - 1) * (ew + drop), b = (j / nv) * (l + (foot ? drop : 0)) - l / 2;
@@ -151,7 +160,7 @@
       for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const q = j * (nu + 1) + i; idx.push(q, q + nu + 1, q + 1, q + 1, q + nu + 1, q + nu + 2); }
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
     }
-    function roundedBox(w, h, d, r, n = Math.min(w, h, d) < 0.05 ? 4 : 8) {
+    function roundedBox(w, h, d, r, n = Math.min(w, h, d) < 0.05 ? 3 : 5) {
       r = Math.max(0.001, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001));
       const key = [w, h, d, r, n].map((v) => v.toFixed(3)).join(",");
       if (geoCache.has(key)) return geoCache.get(key);
@@ -176,7 +185,7 @@
     // RB: rounded box sitting on y (bottom), centred on x/z
     const RB = (p, w, h, d, r, mat, x = 0, y = 0, z = 0) => mesh(p, roundedBox(w, h, d, r), mat, x, y + h / 2, z);
     const round = (g, r) => { const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) if (Math.abs(n.getY(i)) > 0.99) uv.setXY(i, p.getX(i), p.getZ(i)); else uv.setXY(i, uv.getX(i) * 2 * Math.PI * r, p.getY(i)); return g; };
-    const CY = (p, rTop, rBot, h, mat, x = 0, y = 0, z = 0, seg = 32) => mesh(p, round(new THREE.CylinderGeometry(rTop, rBot, h, seg), Math.max(rTop, rBot)), mat, x, y + h / 2, z);
+    const CY = (p, rTop, rBot, h, mat, x = 0, y = 0, z = 0, seg = 20) => mesh(p, round(new THREE.CylinderGeometry(rTop, rBot, h, seg), Math.max(rTop, rBot)), mat, x, y + h / 2, z);
     // SB: soft upholstery sitting on y; o: { crown, crease, seed }
     const SB = (p, w, h, d, r, mat, x = 0, y = 0, z = 0, o = {}) => mesh(p, soft(w, h, d, r, o), mat, x, y + h / 2, z);
     // a scanned model (models.js), stood on y; false if the library isn't here
@@ -188,7 +197,7 @@
     };
     // a lamp for the light bake: colour and strength, how far it reaches, and a beam (pow) along an axis if it has one
     const lamp = (p, x, y, z, k = 1, o = {}) => { (p.userData.lamps = p.userData.lamps || []).push(Object.assign({ x, y, z, r: 1.0 * k, g: 0.72 * k, b: 0.42 * k, reach: 4 }, o)); };
-    const SP = (p, r, mat, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = mesh(p, new THREE.SphereGeometry(r, 20, 14), mat, x, y, z); m.scale.set(sx, sy, sz); return m; };
+    const SP = (p, r, mat, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = mesh(p, new THREE.SphereGeometry(r, 14, 10), mat, x, y, z); m.scale.set(sx, sy, sz); return m; };
     const leg = (p, x, z, h, mat, top = 0.022, bot = 0.016) => CY(p, top, bot, h, mat, x, 0, z, 12);
     const legs4 = (p, w, d, h, mat, inset = 0.07) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => leg(p, a * (w / 2 - inset), b * (d / 2 - inset), h, mat));
 
@@ -200,7 +209,7 @@
     };
     // a drum shade lit from inside: open top and bottom, brightest by the bulb
     const shadeMat = () => M("shade", () => new THREE.MeshStandardMaterial({ color: lin("#f3e8d6"), emissive: lin("#ffd9a6"), emissiveMap: srgb(canvasTex(8, 128, (g, w, h) => { const q = g.createLinearGradient(0, 0, 0, h); q.addColorStop(0, "#b9b0a2"); q.addColorStop(0.55, "#ffffff"); q.addColorStop(1, "#c9bfae"); g.fillStyle = q; g.fillRect(0, 0, w, h); })), emissiveIntensity: 1.5, roughness: 0.95, side: THREE.DoubleSide, envMapIntensity: 0.3 }));
-    const shade = (p, rt, rb, h, x, y, z) => { mesh(p, new THREE.CylinderGeometry(rt, rb, h, 40, 1, true), shadeMat(), x, y + h / 2, z); lamp(p, x, y + h * 0.5, z, 0.55); };
+    const shade = (p, rt, rb, h, x, y, z) => { mesh(p, new THREE.CylinderGeometry(rt, rb, h, 24, 1, true), shadeMat(), x, y + h / 2, z); lamp(p, x, y + h * 0.5, z, 0.55); };
     const lampTable = (p, x, z, y, base = "#5b4733") => {
       SP(p, 0.115, gloss(base), x, y + 0.125, z, 1, 1.08, 1);
       CY(p, 0.05, 0.06, 0.015, brassy(0.3), x, y, z, 24);
@@ -366,7 +375,8 @@
       // an abstract print in the home's own colours, framed with a wide mount
       print(g, o) {
         const w = o.w || 0.6, h = o.h || 0.8, y = o.elev || 1.5, cols = o.colours || ["#2c3550", "#8a7560", "#c9a55a", "#e3dccf"], fr = 0.024;
-        const tex = M("print" + (o.seed || 0) + w + h, () => srgb(canvasTex(Math.round(720 * Math.min(1, w / h)), Math.round(720 * Math.min(1, h / w)), (c, W, Hh) => {
+        const pKey = `p:${o.seed || 0}:${w}:${h}:${cols.join(",")}`;
+        const tex = M("print" + pKey, () => srgb(cachedCanvasTex(pKey, Math.round(360 * Math.min(1, w / h)), Math.round(360 * Math.min(1, h / w)), (c, W, Hh) => {
           let sd = ((o.seed || 1) * 7919) % 2147483647 || 1; const r = () => ((sd = (sd * 16807) % 2147483647) / 2147483647), pick = () => cols[Math.floor(r() * cols.length)], kind = Math.floor(r() * 5), u = Math.max(W, Hh) / 360;
           // ink and paint are never one flat value: each shape is laid a little heavier at one end than the other
           const tone = (hex, k) => { if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex; const n = parseInt(hex.slice(1), 16), f = (v) => Math.max(0, Math.min(255, Math.round(v * k))); return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`; };
@@ -756,9 +766,10 @@
         nm.getNormalMatrix(mw);
         const P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, I = g.index;
         for (let i = 0; i < P.count; i++) {
-          v.fromBufferAttribute(P, i).applyMatrix4(mw); pos.set([v.x, v.y, v.z], (vo + i) * 3);
-          if (N) { v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nor.set([v.x, v.y, v.z], (vo + i) * 3); }
-          if (U) uv.set([U.getX(i), U.getY(i)], (vo + i) * 2);
+          const o3 = (vo + i) * 3;
+          v.fromBufferAttribute(P, i).applyMatrix4(mw); pos[o3] = v.x; pos[o3 + 1] = v.y; pos[o3 + 2] = v.z;
+          if (N) { v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nor[o3] = v.x; nor[o3 + 1] = v.y; nor[o3 + 2] = v.z; }
+          if (U) { const o2 = (vo + i) * 2; uv[o2] = U.getX(i); uv[o2 + 1] = U.getY(i); }
         }
         for (let k = 0; k < I.count; k++) idx[io + k] = I.getX(k) + vo;
         vo += P.count; io += I.count;

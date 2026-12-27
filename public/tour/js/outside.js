@@ -19,7 +19,10 @@
     modern: { wall: "#b3a48e", mortar: "#c9bda9", trim: "#8b8175", frame: "#3b3d3f", win: [0.62, 0.72], sash: false },
     glass: { wall: "#77828a", mortar: null, trim: "#5d666d", frame: "#4d565d", win: [0.94, 0.80], sash: false },
   };
+  const FACADE_CACHE = new Map();
   function facade(name, S) {
+    const key = name + ":" + S;
+    if (FACADE_CACHE.has(key)) return FACADE_CACHE.get(key);
     const s = STYLES[name], c = document.createElement("canvas"); c.width = c.height = S; const g = c.getContext("2d"), n = 4, w = S / n, seed = name.length * 31 + name.charCodeAt(0);
     g.fillStyle = s.wall; g.fillRect(0, 0, S, S);
     const im = g.getImageData(0, 0, S, S), d = im.data;
@@ -53,6 +56,7 @@
       g.fillStyle = "rgba(0,0,0,.28)"; g.fillRect(x + f, y + f, ww - 2 * f, w * 0.02);   // shade under the head
     }
     if (s.cornice) for (let j = 0; j < n; j += 2) { g.fillStyle = "rgba(255,255,255,.35)"; g.fillRect(0, j * w, S, w * 0.03); g.fillStyle = "rgba(0,0,0,.18)"; g.fillRect(0, j * w + w * 0.03, S, w * 0.012); }
+    FACADE_CACHE.set(key, c);
     return c;
   }
   const styleOf = (b, k) => {
@@ -133,7 +137,7 @@
       }
       const mesh = (S, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(S.pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(S.nor, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(S.uv, 2)); g.setAttribute("color", new THREE.Float32BufferAttribute(S.col, 3)); const m = new THREE.Mesh(g, mat); m.userData.solid = true; group.add(m); return m; };
       const aniso = 8, outMat = (opts) => { const m = new THREE.MeshLambertMaterial(opts); m.userData.outside = true; return m; };
-      Object.entries(sets).forEach(([name, S]) => { const t = new THREE.CanvasTexture(facade(name, coarse ? 512 : 1024)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding; t.anisotropy = aniso; mesh(S, outMat({ map: t, vertexColors: true })); });
+      Object.entries(sets).forEach(([name, S]) => { const t = new THREE.CanvasTexture(facade(name, 512)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding; t.anisotropy = aniso; mesh(S, outMat({ map: t, vertexColors: true })); });
       if (roofs.pos.length) mesh(roofs, outMat({ vertexColors: true, side: THREE.DoubleSide }));
       const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
       if (stacks.length) { const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), outMat({ color: 0xffffff }), stacks.length), c = new THREE.Color(); stacks.forEach(([x, y, z, w, h, d, a, k], i) => { m4.compose(new THREE.Vector3(x, y, z), qt.setFromAxisAngle(up, a), new THREE.Vector3(w, h, d)); im.setMatrixAt(i, m4); im.setColorAt(i, k < 0 ? c.setRGB(-k, -k, -k * 0.98) : c.setRGB(k * 1.05, k * 0.85, k * 0.66)); }); group.add(im); }
@@ -142,7 +146,10 @@
       // ---- ground: a painted map of streets, pavements, gardens and parks ----
       const lines = data.roads.filter((r) => r.p.length > 1);
       const paint = (SPAN, S, fine) => {
-      const cv = document.createElement("canvas"); cv.width = cv.height = S; const g = cv.getContext("2d"), px = ([x, z]) => [((x - W / 2) / SPAN + 0.5) * S, ((z - D / 2) / SPAN + 0.5) * S], k = S / SPAN;
+      const gKey = `g:${W.toFixed(1)}:${D.toFixed(1)}:${SPAN}:${S}:${fine ? 1 : 0}:${list.length}:${real ? 1 : 0}:${o.north || 0}`;
+      let cv = FACADE_CACHE.get(gKey);
+      if (cv) { const gt = new THREE.CanvasTexture(cv); gt.encoding = THREE.sRGBEncoding; gt.anisotropy = 16; return gt; }
+      cv = document.createElement("canvas"); cv.width = cv.height = S; const g = cv.getContext("2d"), px = ([x, z]) => [((x - W / 2) / SPAN + 0.5) * S, ((z - D / 2) / SPAN + 0.5) * S], k = S / SPAN;
       g.fillStyle = "#7d8069"; g.fillRect(0, 0, S, S);
       const path = (p) => { g.beginPath(); p.forEach((q, i) => (i ? g.lineTo(...px(q)) : g.moveTo(...px(q)))); };
       list.forEach(({ p }) => { path(p); g.closePath(); g.fillStyle = "#8f8b82"; g.strokeStyle = "#8f8b82"; g.lineWidth = 5 * k; g.lineJoin = "round"; g.stroke(); g.fill(); });
@@ -169,24 +176,23 @@
         }
       }
       g.putImageData(im, 0, 0);
+      if (FACADE_CACHE.size > 24) FACADE_CACHE.clear();
+      FACADE_CACHE.set(gKey, cv);
       const gt = new THREE.CanvasTexture(cv); gt.encoding = THREE.sRGBEncoding; gt.anisotropy = 16; return gt;
       };
-      const SPAN = 640, ground = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, SPAN), outMat({ map: paint(SPAN, coarse ? 1024 : 2048, false) })); ground.rotation.x = -Math.PI / 2; ground.position.set(W / 2, GY, D / 2); ground.userData.solid = true; group.add(ground);
-      // the same map again at a few centimetres a pixel, for the ground right under the windows (kept to a megapixel:
-      // this is redrawn on the main thread whenever the floor changes)
-      const NEAR = 48, close = new THREE.Mesh(new THREE.PlaneGeometry(NEAR, NEAR), outMat({ map: paint(NEAR, 1024, true), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); close.rotation.x = -Math.PI / 2; close.position.set(W / 2, GY + 0.01, D / 2); close.userData.solid = true; group.add(close);
+      const SPAN = 640, ground = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, SPAN), outMat({ map: paint(SPAN, coarse ? 512 : 1024, false) })); ground.rotation.x = -Math.PI / 2; ground.position.set(W / 2, GY, D / 2); ground.userData.solid = true; group.add(ground);
+      // the same map again at a few centimetres a pixel, for the ground right under the windows
+      const NEAR = 48, close = new THREE.Mesh(new THREE.PlaneGeometry(NEAR, NEAR), outMat({ map: paint(NEAR, coarse ? 512 : 768, true), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); close.rotation.x = -Math.PI / 2; close.position.set(W / 2, GY + 0.01, D / 2); close.userData.solid = true; group.add(close);
       const far = new THREE.Mesh(new THREE.RingGeometry(SPAN * 0.49, 2600, 48), outMat({ color: lin("#7f8275") })); far.rotation.x = -Math.PI / 2; far.position.set(W / 2, GY - 0.4, D / 2); group.add(far);
-      // cars along the kerbs
-      const cars = []; lines.filter((r) => !r.foot && r.w >= 5.5).forEach((r, ri) => { const p = r.p.map(at); for (let a = 0; a + 1 < p.length; a++) { const dx = p[a + 1][0] - p[a][0], dz = p[a + 1][1] - p[a][1], l = Math.hypot(dx, dz); for (let t = 4; t < l - 4 && cars.length < 360; t += 5.6) for (const sd of [-1, 1]) if (hash(ri * 31 + a, Math.round(t) * sd) > 0.5) cars.push([p[a][0] + (dx * t) / l - (dz / l) * sd * (r.w / 2 - 1), p[a][1] + (dz * t) / l + (dx / l) * sd * (r.w / 2 - 1), Math.atan2(dz, dx), hash(ri + a, Math.round(t * 3) + sd)]); } });
+      // cars along the kerbs (only within visible street range; clean low-poly silhouettes keep draw cost tiny)
+      const cars = []; lines.filter((r) => !r.foot && r.w >= 5.5).forEach((r, ri) => { const p = r.p.map(at); for (let a = 0; a + 1 < p.length; a++) { const dx = p[a + 1][0] - p[a][0], dz = p[a + 1][1] - p[a][1], l = Math.hypot(dx, dz); for (let t = 4; t < l - 4 && cars.length < 140; t += 5.6) for (const sd of [-1, 1]) { const cx = p[a][0] + (dx * t) / l - (dz / l) * sd * (r.w / 2 - 1), cz = p[a][1] + (dz * t) / l + (dx / l) * sd * (r.w / 2 - 1); if (Math.hypot(cx - W / 2, cz - D / 2) < 110 && hash(ri * 31 + a, Math.round(t) * sd) > 0.5) cars.push([cx, cz, Math.atan2(dz, dx), hash(ri + a, Math.round(t * 3) + sd)]); } } });
       if (cars.length) {
         const body = (geo, y, mat, hex) => { const m = new THREE.InstancedMesh(geo, mat, cars.length), c = new THREE.Color(); cars.forEach(([x, z, a, k2], i) => { m4.compose(new THREE.Vector3(x, GY + y, z), qt.setFromAxisAngle(up, -a), new THREE.Vector3(1, 1, 1)); m.setMatrixAt(i, m4); m.setColorAt(i, c.set(hex || ["#d9dadb", "#1e2023", "#6d7378", "#2c4668", "#7c2421", "#b9bcbe"][Math.floor(k2 * 6)]).convertSRGBToLinear()); }); m.userData.car = true; group.add(m); };
         const paint = outMat({ color: 0xffffff }), glass = outMat({ color: 0xffffff }); glass.userData.glass = true;
-        // side profiles pushed out to the car's width: bodywork with wheel arches, a raked glass cabin, a roof, and wheels
-        const profile = (pts, wide, bevel, arches) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); if (arches) { s.lineTo(1.72, 0.2); s.absarc(1.32, 0.2, 0.36, 0, Math.PI, false); s.lineTo(-0.96, 0.2); s.absarc(-1.32, 0.2, 0.36, 0, Math.PI, false); } s.closePath(); const g = new THREE.ExtrudeGeometry(s, { depth: wide - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelSegments: 2, curveSegments: 7, steps: 1 }); g.translate(0, 0, -(wide - bevel * 2) / 2); return g; };
-        body(profile([[-2.05, 0.24], [-2.1, 0.62], [-1.95, 0.84], [-1.2, 0.92], [0.95, 0.9], [1.75, 0.76], [2.06, 0.6], [2.08, 0.24]], 1.74, 0.09, true), 0, paint);
-        body(profile([[-1.72, 0.9], [-1.2, 1.36], [0.12, 1.38], [0.92, 0.9]], 1.5, 0.1), 0, glass, "#20262c");
-        body(profile([[-1.2, 1.36], [-0.95, 1.44], [-0.05, 1.45], [0.14, 1.37]], 1.42, 0.07), 0, paint);
-        const wheel = new THREE.CylinderGeometry(0.31, 0.31, 1.7, 18); wheel.rotateX(Math.PI / 2); const back = wheel.clone(); wheel.translate(1.32, 0.31, 0); back.translate(-1.32, 0.31, 0);
+        const profile = (pts, wide) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); s.closePath(); const g = new THREE.ExtrudeGeometry(s, { depth: wide, bevelEnabled: false, steps: 1 }); g.translate(0, 0, -wide / 2); return g; };
+        body(profile([[-2.05, 0.26], [-2.08, 0.62], [-1.92, 0.84], [-1.2, 0.92], [0.95, 0.9], [1.75, 0.76], [2.04, 0.58], [2.06, 0.26]], 1.72), 0, paint);
+        body(profile([[-1.68, 0.9], [-1.18, 1.38], [0.12, 1.4], [0.9, 0.9]], 1.48), 0, glass, "#20262c");
+        const wheel = new THREE.CylinderGeometry(0.31, 0.31, 1.74, 8); wheel.rotateX(Math.PI / 2); const back = wheel.clone(); wheel.translate(1.32, 0.31, 0); back.translate(-1.32, 0.31, 0);
         body(wheel, 0, glass, "#17181a"); body(back, 0, glass, "#17181a");
       }
 

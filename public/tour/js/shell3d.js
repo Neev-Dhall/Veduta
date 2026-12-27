@@ -27,6 +27,19 @@
     f([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0, 1, 0], [[x0, z1], [x1, z1], [x1, z0], [x0, z0]]);
     f([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
   };
+  // same six-face box rotated in the XZ plane around (cx, cz) by angle a (proper Y-axis rotation: det = +1)
+  const rotBoxQuads = (list, cx, cz, a, x0, x1, y0, y1, z0, z1) => {
+    const c = Math.cos(a), s = Math.sin(a);
+    const P = (x, y, z) => [cx + x * c - z * s, y, cz + x * s + z * c];
+    const N = (x, y, z) => [x * c - z * s, y, x * s + z * c];
+    const f = (pts, n, uv) => list.push({ p: pts.map((q) => P(q[0], q[1], q[2])), n: N(n[0], n[1], n[2]), uv });
+    f([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+    f([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [0, 0, -1], [[x1, y0], [x0, y0], [x0, y1], [x1, y1]]);
+    f([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1, 0, 0], [[z1, y0], [z0, y0], [z0, y1], [z1, y1]]);
+    f([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0], [[z0, y0], [z1, y0], [z1, y1], [z0, y1]]);
+    f([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0, 1, 0], [[x0, z1], [x1, z1], [x1, z0], [x0, z0]]);
+    f([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+  };
   // a moulding along a wall: prof is [out from the wall, height] pairs from the bottom up. The wall runs along x (or z)
   // from a to e at line c, facing n (+1 or -1), all in metres
   const moulding = (list, alongX, c, a, e, n, prof) => {
@@ -124,10 +137,67 @@
       const sk = new THREE.Mesh(geometry(THREE, skirt), skMat); sk.receiveShadow = true; sk.userData.noGI = true; group.add(sk);
       const crownMat = std({ color: lin("#f4f1ea"), roughness: 0.9, envMapIntensity: 0.35 });
 
-      // ---- doorways: wall above, lining and architraves ----
-      const HEAD = Math.min(2.1, H - 0.2), doors = doorways(G, GW, GH, cs, null, !!L), lintels = [], over = new Map(), frame = [];
-      const proud = (cx, cz) => { const r = T.roomAtPoint(P, (cx + 0.5) * M.cell, (cz + 0.5) * M.cell); return r && r.wallColor ? 0.004 : 0; };   // painted walls have a skin 4 mm out (decorate.js); stay level with it
-      const colourAt = (cx, cz) => { const r = T.roomAtPoint(P, (cx + 0.5) * M.cell, (cz + 0.5) * M.cell); return (r && r.wallColor) || o.wallColour || "#ece7de"; };
+      // ---- doorways: wall above, lining, architraves, and ajar internal door leaves ----
+      const HEAD = Math.min(2.1, H - 0.2), doors = doorways(G, GW, GH, cs, null, !!L), lintels = [], over = new Map(), frame = [], leaf = [], hardware = [];
+      const roomAt = (cx, cz) => T.roomAtPoint(P, (cx + 0.5) * M.cell, (cz + 0.5) * M.cell);
+      const proud = (cx, cz) => { const r = roomAt(cx, cz); return r && r.wallColor ? 0.004 : 0; };   // painted walls have a skin 4 mm out (decorate.js); stay level with it
+      const colourAt = (cx, cz) => { const r = roomAt(cx, cz); return (r && r.wallColor) || o.wallColour || "#ece7de"; };
+      const privacy = (r) => !r ? 0 : r.type === "bathroom" ? 30 : (r.type === "wardrobe" || r.type === "utility") ? 25 : (r.type === "bedroom" || r.type === "study") ? 20 : r.type === "kitchen" ? 10 : r.type === "hall" ? 0 : 5;
+      const indoorAtM = (x, z) => INDOOR(at(Math.floor(x / cs), Math.floor(z / cs)));
+      const addDoorLeaf = (d, x0, x1, z0, z1, LI) => {
+        const w = d.along === "x" ? x1 - x0 : z1 - z0;
+        if (w < 0.62 || w > 1.18) return;
+        const leafW = w - 2 * LI - 0.01, leafH = HEAD - LI - 0.008;
+        if (leafW < 0.52 || leafH < 1.6) return;
+        const ra = d.along === "x" ? roomAt((d.x0 + d.x1) >> 1, d.z1 + 1) : roomAt(d.x1 + 1, (d.z0 + d.z1) >> 1);
+        const rb = d.along === "x" ? roomAt((d.x0 + d.x1) >> 1, d.z0 - 2) : roomAt(d.x0 - 2, (d.z0 + d.z1) >> 1);
+        if ((ra && ra.type === "terrace") || (rb && rb.type === "terrace")) return;
+        // open-plan wide passage between living/dining/kitchen stays open without a door leaf
+        const pub = (r) => r && (r.type === "living" || r.type === "dining" || r.type === "kitchen");
+        if (pub(ra) && pub(rb) && w > 1.02) return;
+        // pick the swing (into the more private room, swung ~82° open so the doorway stays unobstructed & clear of walls)
+        const OPEN = 82 * Math.PI / 180;
+        let best = null;
+        for (const side of [1, -1]) for (const end of [0, 1]) {
+          let hx, hz, ang, wallCheckX, wallCheckZ;
+          if (d.along === "x") {
+            hx = end === 0 ? x0 + LI + 0.02 : x1 - LI - 0.02;
+            hz = side > 0 ? z1 - 0.018 : z0 + 0.018;
+            ang = end === 0 ? (side > 0 ? OPEN : -OPEN) : (side > 0 ? Math.PI - OPEN : -Math.PI + OPEN);
+            wallCheckX = end === 0 ? x0 - 0.25 : x1 + 0.25; wallCheckZ = hz + side * 0.2;
+          } else {
+            hx = side > 0 ? x1 - 0.018 : x0 + 0.018;
+            hz = end === 0 ? z0 + LI + 0.02 : z1 - LI - 0.02;
+            ang = end === 0 ? (side > 0 ? Math.PI / 2 - OPEN : Math.PI / 2 + OPEN) : (side > 0 ? -Math.PI / 2 + OPEN : -Math.PI / 2 - OPEN);
+            wallCheckX = hx + side * 0.2; wallCheckZ = end === 0 ? z0 - 0.25 : z1 + 0.25;
+          }
+          const c = Math.cos(ang), s = Math.sin(ang);
+          let clear = true;
+          for (const t of [0.22, 0.5, 0.78, 1.04]) for (const off of [-0.06, 0, 0.06]) {
+            const px = hx + (t * leafW) * c - off * s, pz = hz + (t * leafW) * s + off * c;
+            if (!indoorAtM(px, pz)) { clear = false; break; }
+          }
+          if (!clear) continue;
+          const room = side > 0 ? ra : rb;
+          const sc = privacy(room) + (!indoorAtM(wallCheckX, wallCheckZ) ? 4 : 0);
+          if (!best || sc > best.sc) best = { hx, hz, ang, sc };
+        }
+        if (!best) return;
+        const { hx, hz, ang } = best, S = Math.min(0.11, leafW * 0.16), T2 = 0.02, P2 = 0.011;
+        // recessed 2-panel door leaf
+        rotBoxQuads(leaf, hx, hz, ang, 0, leafW, 0.008, leafH, -P2, P2);
+        rotBoxQuads(leaf, hx, hz, ang, 0, S, 0.008, leafH, -T2, T2);
+        rotBoxQuads(leaf, hx, hz, ang, leafW - S, leafW, 0.008, leafH, -T2, T2);
+        rotBoxQuads(leaf, hx, hz, ang, S, leafW - S, 0.008, 0.22, -T2, T2);
+        rotBoxQuads(leaf, hx, hz, ang, S, leafW - S, 0.84, 1.02, -T2, T2);
+        rotBoxQuads(leaf, hx, hz, ang, S, leafW - S, leafH - 0.12, leafH, -T2, T2);
+        // lever handle on both sides at 0.99 m
+        const lx = leafW - 0.065;
+        rotBoxQuads(hardware, hx, hz, ang, lx - 0.02, lx + 0.02, 0.92, 1.07, -0.026, 0.026);
+        rotBoxQuads(hardware, hx, hz, ang, lx - 0.01, lx + 0.01, 0.982, 1.006, -0.048, 0.048);
+        rotBoxQuads(hardware, hx, hz, ang, lx - 0.11, lx + 0.01, 0.986, 1.004, -0.056, -0.042);
+        rotBoxQuads(hardware, hx, hz, ang, lx - 0.11, lx + 0.01, 0.986, 1.004, 0.042, 0.056);
+      };
       doors.forEach((d) => {
         const x0 = d.x0 * cs, x1 = d.x1 * cs, z0 = d.z0 * cs, z1 = d.z1 * cs, AR = 0.07, TH = 0.018, LI = 0.028;
         if (CROWN) { const h = d.along === "x"; [[h ? z1 : x1, 1], [h ? z0 : x0, -1]].forEach(([c, n]) => moulding(crown, h, c, d.w0 * cs, d.w1 * cs, n, CROWN)); }
@@ -146,12 +216,23 @@
           boxQuads(frame, x0 - 0.002, x1 + 0.002, 0, HEAD, z0, z0 + LI); boxQuads(frame, x0 - 0.002, x1 + 0.002, 0, HEAD, z1 - LI, z1); boxQuads(frame, x0 - 0.002, x1 + 0.002, HEAD - LI, HEAD, z0, z1);
           [[x1, x1 + TH], [x0 - TH, x0]].forEach(([a, b]) => { boxQuads(frame, a, b, 0, HEAD + AR - 0.012, z0 - AR + 0.012, z0 + 0.012); boxQuads(frame, a, b, 0, HEAD + AR - 0.012, z1 - 0.012, z1 + AR - 0.012); boxQuads(frame, a, b, HEAD - 0.012, HEAD + AR - 0.012, z0 + 0.012, z1 - 0.012); });
         }
+        addDoorLeaf(d, x0, x1, z0, z1, LI);
       });
       over.forEach((qs, hex) => { const m = std({ envMapIntensity: 0.5, shadowSide: THREE.DoubleSide }); surfaces.apply(m, "plaster", { color: hex }); const me = new THREE.Mesh(geometry(THREE, qs), m); me.receiveShadow = me.castShadow = true; me.userData.noGI = true; group.add(me); });
       if (frame.length) {
         const m = std({ envMapIntensity: 0.8 });
         if (pale) { m.color = lin(trimHex); m.roughness = 0.4; } else surfaces.apply(m, "timber-dark", { color: L ? T.Look.mix(L.trim, "#ffffff", 0.06) : "#3a2a21", rough: 0.36 });
         const me = new THREE.Mesh(geometry(THREE, frame), m); me.receiveShadow = me.castShadow = true; me.userData.noGI = true; group.add(me);
+      }
+      if (leaf.length) {
+        const m = std({ envMapIntensity: 0.8 });
+        const leafHex = L ? (pale ? T.Look.mix(L.wood || "#423122", trimHex, 0.18) : T.Look.mix(L.trim, "#000000", 0.08)) : "#3d2c21";
+        surfaces.apply(m, "timber-dark", { color: leafHex, rough: 0.42 });
+        const me = new THREE.Mesh(geometry(THREE, leaf), m); me.receiveShadow = me.castShadow = true; me.userData.noGI = true; me.name = "door-leaves"; group.add(me);
+      }
+      if (hardware.length) {
+        const m = std({ color: lin(L && L.metal === "chrome" ? "#cfd3d8" : "#c7a35a"), metalness: 0.88, roughness: 0.26, envMapIntensity: 1.2 });
+        const me = new THREE.Mesh(geometry(THREE, hardware), m); me.castShadow = true; me.userData.noGI = true; me.name = "door-hardware"; group.add(me);
       }
 
       if (crown.length) { const me = new THREE.Mesh(geometry(THREE, crown), crownMat); me.receiveShadow = true; me.userData.noGI = true; me.name = "cornice"; group.add(me); }

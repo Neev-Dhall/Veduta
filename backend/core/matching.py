@@ -246,8 +246,11 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[f
         rs = rects(kx, ky)
         return sum(max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])) for i, a in enumerate(rs) for b in rs[i + 1:])
 
-    rs = rects(1.0, 1.0)
-    if area >= 0.5 * (max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)):
+    storeys: dict[Any, list[tuple[float, float, float, float]]] = {}   # drawn apart on the sheet: the paper between them is not a gap
+    for e, r in zip(sized, rects(1.0, 1.0)):
+        storeys.setdefault(e["r"].get("floor"), []).append(r)
+    spanned = sum((max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)) for rs in storeys.values())
+    if area >= 0.5 * spanned:
         return 1.0, 1.0   # the rooms already fill the space they span
     kx = ky = 1.0
     # a row of rooms never overlaps more as the sheet gets shorter: the sheet still has to hold its biggest room

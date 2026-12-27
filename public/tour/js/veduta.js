@@ -77,8 +77,9 @@
         if (ox <= 1 || oy <= 1 || ox * oy > 0.6 * Math.min(size(a), size(b))) continue;
         const cuts = [];
         for (const [u, v] of [[a, b], [b, a]]) for (const [lo, hi, o] of ox <= oy ? [["x0", "x1", ox]] : [["y0", "y1", oy]]) {   // across the shallower way in
-          const side = u[lo] + u[hi] < v[lo] + v[hi] ? hi : lo, left = u[hi] - u[lo] - o;   // the side of u that faces v
-          if (left >= least && (side === hi ? v[lo] > u[lo] : v[hi] < u[hi])) cuts.push({ u, side, to: side === hi ? v[lo] : v[hi], loss: o / (u[hi] - u[lo]) });
+          const side = u[lo] + u[hi] < v[lo] + v[hi] ? hi : lo, to = side === hi ? v[lo] : v[hi];   // the side of u that faces v
+          const gone = Math.max(o, side === hi ? u[hi] - to : to - u[lo]), left = u[hi] - u[lo] - gone;   // everything past the neighbour's edge goes, not just the overlap
+          if (left >= least && (side === hi ? v[lo] > u[lo] : v[hi] < u[hi])) cuts.push({ u, side, to, loss: gone / (u[hi] - u[lo]) });
         }
         const cut = cuts.sort((p, q) => p.loss - q.loss)[0];
         if (cut) { cut.u[cut.side] = cut.to; moved = true; }

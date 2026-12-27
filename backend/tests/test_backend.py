@@ -803,3 +803,20 @@ def test_fal_reimagine_through_fake_fal(monkeypatch):
     assert out == {"image": redone, "unchanged": False, "model": reimagine.DEFAULT_MODEL}
     model, args, timeout = seen[0]
     assert len(args["image_urls"]) == 2 and "a white island" in args["prompt"] and 0 < timeout <= 100
+
+
+def test_transparent_floor_plan_is_put_on_white_paper():
+    """Agents' PNG plans often have a see-through background; it must reach the model as paper, not black."""
+    from core.images import prepare_floor_plan
+
+    for mode, ink in (("LA", (0, 255)), ("RGBA", (0, 0, 0, 255))):
+        img = Image.new(mode, (200, 100), (0,) * len(ink))  # fully transparent sheet
+        for x in range(20, 180):
+            img.putpixel((x, 50), ink)  # one black wall
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        jpeg, media = prepare_floor_plan(buf.getvalue(), "plan.png", "image/png")
+        out = np.asarray(Image.open(io.BytesIO(jpeg)).convert("L"))
+        assert media == "image/jpeg"
+        assert out[10, 100] > 240, mode  # paper is white
+        assert out[50, 100] < 60, mode  # the wall is still dark

@@ -122,6 +122,15 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
     const types = prop.furnishing.filter((f) => f.room === "bath" && f.type !== "towels").map((f) => f.type);
     assert(types.includes("wc") && types.includes("vanity"), `${w} x ${d} m pass-through bathroom should have a toilet and basin: ${JSON.stringify(types)}`);
   }
+  // 1.0 m-wide pass-through bathrooms over 2 m long cannot fit a WC beside the 0.44 m walk path, so they keep a walkable slimline basin instead of ending up empty.
+  for (const [w, d, upright] of [[1.0, 2.1, false], [1.0, 2.4, false], [1.9, 1.0, true], [2.4, 1.0, true]]) {
+    const rooms = upright ? [room("hall", "Hall", 0, 0, 1.2, 6), room("bath", "Bathroom", 1.2, 1, w, d), room("bed", "Bedroom", 1.2 + w, 0, 4, 6)]
+      : [room("hall", "Hall", 0, 0, 6, 1.2), room("bath", "Bathroom", 1, 1.2, w, d), room("bed", "Bedroom", 0, 1.2 + d, 6, 4)];
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "narrow-bath", title: "Narrow pass-through bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });
+    const items = prop.furnishing.filter((f) => f.room === "bath");
+    const basin = items.find((f) => f.type === "vanity");
+    assert(basin && basin.d <= 0.4, `${w} x ${d} m pass-through bathroom should have a slimline basin: ${JSON.stringify(items.map((f) => ({ type: f.type, d: f.d })))}`);
+  }
   for (const w of [1.2, 1.4, 1.6, 1.8, 2.0, 2.4]) for (const d of [1.2, 1.4, 1.8, 2.2, 2.4]) for (const upright of [true, false]) {
     const rooms = upright ? [room("hall", "Hall", 0, 0, 1.5, 6), room("bath", "Bathroom", 1.5, 0, w, d), room("bed", "Bedroom", 1.5, d, 4, 6 - d)]
       : [room("hall", "Hall", 0, 0, 6, 1.5), room("bath", "Bathroom", 0, 1.5, w, d), room("bed", "Bedroom", w, 1.5, 6 - w, 4)];

@@ -289,7 +289,9 @@
     // no room for all three: a toilet and a basin come before a shower with nowhere to wash your hands
     if (most && most.length === 2 && !most.some((q) => q.type === "vanity")) for (const [side, open] of [[0.17, 0], [0.02, 0], [0.02, 0.6]]) { const q = suiteOf(S, side, open, true); if (q && q.length === 2) return q; }
     // a narrow room walked through end to end: a short-projection toilet leaves a way past where a full-size one can't
-    if (S.area < 5.5 && !(most && most.length > 1)) for (const [side, open] of [[0.17, 0], [0.02, 0]]) { const q = suiteOf(S, side, open, true, SHORT_WC); if (q && q.length === 2) return q; }
+    if (S.area < 5.5 && !(most && most.length > 1)) for (const [side, open] of [[0.17, 0], [0.02, 0]]) { const q = suiteOf(S, side, open, true, SHORT_WC); if (q && q.length === 2) return q; if (q && !most) most = q; }
+    // too narrow for even a short-projection toilet beside the walk-through: keep a slim basin rather than leaving the room bare
+    if (!most && !wcOnly && S.area >= 1.9 && S.area < 5.5) for (const [side, open] of [[0.17, 0], [0.02, 0]]) { const q = suiteOf(S, side, open, true, 0); if (q) return q; }
     return most;
   }
   const SHORT_WC = 0.48;
@@ -318,9 +320,13 @@
     const ok = (a, b) => !hit(a.r, b.r) && !hit(a.r, b.f) && !hit(a.f, b.r);
     const wet = wcOnly || S.area < 2.5 ? [] : [[1.7, 0.75, 0.9], [1.6, 0.7, 0.7], [1.5, 0.7, 0.5]].flatMap(([w, d, v]) => spots("bath", w, d, true).map((q) => Object.assign(q, { v: S.area < 3.1 ? 0.2 : v })))
       .concat([[0.9, 0.9, 0.55], [0.8, 0.8, 0.4]].flatMap(([w, d, v]) => spots("shower", w, d, true).map((q) => Object.assign(q, { v }))));
-    const wcs = spots("wc", 0.42, wcDepth), basins = [S.area > 6.5 ? [1.3, 0.55] : null, S.area > 3.6 ? [0.9, 0.55] : null, [0.62, 0.55], [0.48, 0.55], small ? [0.44, 0.36] : null].filter(Boolean).flatMap(([w, d]) => spots("vanity", w, d));
+    const wcs = wcDepth ? spots("wc", 0.42, wcDepth) : [], basins = [S.area > 6.5 ? [1.3, 0.55] : null, S.area > 3.6 ? [0.9, 0.55] : null, [0.62, 0.55], [0.48, 0.55], small ? [0.62, 0.36] : null, small ? [0.44, 0.36] : null].filter(Boolean).flatMap(([w, d]) => spots("vanity", w, d));
     let best = null;
     const weigh = (list, q) => { if (best && q <= best.q) return; const items = list.filter(Boolean); if (!S.walkable(items)) return; best = { q, list: items }; };
+    if (!wcDepth) {
+      for (const b of basins) weigh([b], 1 + b.w * 0.8 + (b.facing ? 0.35 : 0) + b.away * 0.1 - (b.onWin ? 1.8 : 0));
+      return best && best.list;
+    }
     for (const w of wet.concat(null)) for (const c of wcs) {
       if (w && !ok(w, c)) continue;
       if (!S.walkable(w ? [w, c] : [c])) continue;
@@ -419,7 +425,7 @@
         for (const q of set) S.put(q.type, q.s, q.t, q.d / 2 + q.e, Object.assign({ sure: true }, q.type === "bath" ? { len: q.w, w: q.d } : q.type === "shower" ? { w: q.w, d: q.d } : q.type === "vanity" ? Object.assign({ len: q.w, basins: q.w > 1.2 ? 2 : 1 }, q.d < 0.5 ? { d: q.d } : {}, q.onWin ? { mirror: false } : {}) : q.type === "wc" && q.d < 0.72 ? { d: q.d } : {}));
         // a towel rail on a bare stretch of wall
         const bare = [0, 1, 2, 3].flatMap((s) => S.walls[s].solid.flatMap(([a, b]) => { let from = a; const cuts = set.filter((q) => { const n = s === 0 ? q.r[1] < 0.4 : s === 2 ? q.r[3] > S.D - 0.4 : s === 1 ? q.r[2] > S.W - 0.4 : q.r[0] < 0.4; return n; }).map((q) => (s % 2 ? [q.r[1], q.r[3]] : [q.r[0], q.r[2]])).sort((x, y) => x[0] - y[0]), out = []; for (const c of cuts.concat([[b, b]])) { if (Math.min(c[0], b) - from > 0.7) out.push({ s, t: (from + Math.min(c[0], b)) / 2, l: Math.min(c[0], b) - from }); from = Math.max(from, c[1]); } return out; })).sort((x, y) => y.l - x.l)[0];
-        if (bare && S.area > 3) { const d = S.wallFace(bare.s, bare.t, 0.5); if (d !== null) S.put("towels", bare.s, bare.t, d + tile, {}); }
+        if (bare && (S.area > 3 || set.length === 1)) { const d = S.wallFace(bare.s, bare.t, 0.5); if (d !== null) S.put("towels", bare.s, bare.t, d + tile, {}); }
         return;
       }
       // a cloakroom: the WC on the wall away from the door, and a small basin if there's a wall for it

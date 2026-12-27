@@ -43,7 +43,7 @@ export function Upload() {
     const images = files.filter((x) => x.type.startsWith('image/'))
     const pdf = files.find((x) => x.type === 'application/pdf')
     setError(null)
-    if (images.length > 1) joinPlanSheets(images).then(setFloorPlan, () => setError('Could not join those floor plan images. Please combine the floors into one file and try again.'))
+    if (images.length > 1) joinPlanSheets(images).then(setFloorPlan, () => { setFloorPlan(null); setError('Could not join those floor plan images. Please combine the floors into one file and try again.') })
     else if (images[0] ?? pdf) setFloorPlan(images[0] ?? pdf!)
   }
   const planDrop = useDrop((files) => {

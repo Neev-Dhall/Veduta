@@ -66,6 +66,24 @@
     const c = (m, off) => Math.round((m / mpp + off) / CELL);
     const boxes = rooms.map((r) => ({ r, x0: c(r.src.x, margin), y0: c(r.src.y, margin), x1: c(r.src.x + r.src.width, margin), y1: c(r.src.y + r.src.depth, margin) }));
     const set = (x, y, v) => { if (x >= 0 && y >= 0 && x < GW && y < GH) g[y * GW + x] = v; };
+    // Rooms read off a drawing are estimates and often run a little into each other. Left like that, each room's
+    // walls cut across its neighbour and leave slivers nobody can reach, so the room that loses the smaller share
+    // of its floor is cut back to the other's edge. A room drawn inside another (a cupboard in a hall) is left alone.
+    const least = Math.round(0.9 / cm), size = (b) => (b.x1 - b.x0) * (b.y1 - b.y0);
+    for (let pass = 0, moved = true; moved && pass < 4; pass++) {
+      moved = false;
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j], ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        if (ox <= 1 || oy <= 1 || ox * oy > 0.6 * Math.min(size(a), size(b))) continue;
+        const cuts = [];
+        for (const [u, v] of [[a, b], [b, a]]) for (const [lo, hi, o] of ox <= oy ? [["x0", "x1", ox]] : [["y0", "y1", oy]]) {   // across the shallower way in
+          const side = u[lo] + u[hi] < v[lo] + v[hi] ? hi : lo, left = u[hi] - u[lo] - o;   // the side of u that faces v
+          if (left >= least && (side === hi ? v[lo] > u[lo] : v[hi] < u[hi])) cuts.push({ u, side, to: side === hi ? v[lo] : v[hi], loss: o / (u[hi] - u[lo]) });
+        }
+        const cut = cuts.sort((p, q) => p.loss - q.loss)[0];
+        if (cut) { cut.u[cut.side] = cut.to; moved = true; }
+      }
+    }
     // floors, biggest first so rooms drawn inside others stay visible
     [...boxes].sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0)).forEach((b) => {
       for (let y = b.y0; y < b.y1; y++) for (let x = b.x0; x < b.x1; x++) set(x, y, FLOOR[b.r.type] || 2);
@@ -460,6 +478,7 @@
       return { id, main, got: rooms.map((r, i) => i === startIdx || (all[i] > 0 && (share[i].get(home) || 0) >= all[i] * 0.35)) };
     };
     const gapMax = 0.7 / mpp, farMax = 1.5 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
+    const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice
     let cut = 0;
     for (let round = 0; round < rooms.length * 2; round++) {
       const { id, main, got } = pieces(walkable());
@@ -478,7 +497,7 @@
             { horiz: true, gap: Math.max(vy0 - uy1, uy0 - vy1), lo: Math.max(ux0, vx0), hi: Math.min(ux1, vx1), a: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.min(uy1, vy0) : Math.min(vy1, uy0), b: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.max(uy1, vy0) : Math.max(vy1, uy0) },
           ];
           for (const t of tries) {
-            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL) continue;
+            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL || tried.has(`${ui} ${vi} ${t.horiz}`)) continue;
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
             const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - doorPx) / 2;
             const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
@@ -490,11 +509,12 @@
             // a short passage where the rooms were measured too far apart, but only if there's nothing nearer; and people
             // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
             const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0);
-            if (!best || score > best.score) best = { score, t, deep, at: at !== null ? at : mid };
+            if (!best || score > best.score) best = { score, t, deep, at: at !== null ? at : mid, key: `${ui} ${vi} ${t.horiz}` };
           }
         });
       });
       if (!best) break;   // an unreached room touches no reached one: leave it (the plan button still jumps there)
+      tried.add(best.key);
       const { t, at, deep } = best, a = t.a - deep[0], b = t.b + deep[1];
       const [x0, x1, y0, y1] = t.horiz ? [at - doorPx / 2, at + doorPx / 2, a, b] : [a, b, at - doorPx / 2, at + doorPx / 2];
       for (let y = Math.max(0, Math.floor(y0 / CELL)); y <= Math.min(GH - 1, Math.floor(y1 / CELL)); y++)

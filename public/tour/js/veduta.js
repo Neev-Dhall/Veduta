@@ -601,8 +601,11 @@
       if (area < 1.2 || Math.min(w, d) < 0.9 || area / (w * d) < 0.55) continue;
       const k = rooms.filter((r) => r.auto).length + 1, id = `hall-${k}`;
       const px = [x0 * CELL, y0 * CELL, (x1 + 1) * CELL, (y1 + 1) * CELL];
+      // on a sheet with several floors it belongs to the storey of the labelled room nearest to it
+      const gap = (r) => Math.max(0, r.px[0] - px[2], px[0] - r.px[2]) + Math.max(0, r.px[1] - px[3], px[1] - r.px[3]);
+      const by = rooms.filter((r) => !r.auto && r.src && Number.isInteger(r.src.floor)).sort((p, q) => gap(p) - gap(q))[0];
       rooms.push({ id, name: k === 1 ? "Hall" : `Hall ${k}`, type: "hall", auto: true, px, area: (px[2] - px[0]) * (px[3] - px[1]),
-        src: { id, name: "Hall", x: 0, y: 0, width: w, depth: d } });
+        src: { id, name: "Hall", x: 0, y: 0, width: w, depth: d, ...(by ? { floor: by.src.floor } : {}) } });
       added++;
     }
     return added;

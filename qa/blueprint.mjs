@@ -77,6 +77,16 @@ for (const c of CASES) {
   assert.deepEqual(links, { kitchen: "hall", hall: "kitchen", landing: "bed", bed: "landing" }, `storeys joined: ${JSON.stringify(links)}`);
 }
 
+// An unlabelled landing found by the trace takes the storey of the labelled room next to it.
+{
+  const GW = 20, GH = 10, CELL = 10, g = new Uint8Array(GW * GH).fill(2);
+  for (let y = 0; y < GH; y++) g[y * GW + 8] = g[y * GW + 9] = 0;
+  const room = (id, x0, x1, floor) => ({ id, name: id, type: "bedroom", px: [x0, 0, x1, 100], area: (x1 - x0) * 100, src: { id, name: id, x: 0, y: 0, width: 3, depth: 3, floor } });
+  const rooms = [room("lounge", 0, 80, 0), room("bed", 140, 200, 1)];
+  assert.equal(tourWin.Tour.vedutaInternals.addUnnamedSpaces({ GW, GH, CELL, g }, rooms, 0.03), 1);
+  assert.equal(rooms[2].src.floor, 1, "landing beside an upstairs bedroom should be upstairs");
+}
+
 // A bathroom too small for shower, toilet and basin together gets the toilet and basin, not a toilet alone.
 for (const [w, d, upright] of [[1.4, 1.9, true], [1.9, 1.4, false]]) {
   const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth });

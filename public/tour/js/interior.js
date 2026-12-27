@@ -138,12 +138,17 @@
       const [x, y, w, h] = opening.rect, horiz = w >= h, len = Math.max(w, h) * cs, st = (look.rooms && look.rooms[room.id]) || {}, wt = st.window_type;
       const style = windowStyle(room.type, st, len, look), horizontalWall = opening.wallSide % 2 === 0;
       let onto = false;
-      for (let k = 0; k < (horizontalWall ? w : h) && !onto; k++) for (let e = 0; e <= 5; e++) {
-        const cx = opening.wallSide === 1 ? x + w - 1 + e : opening.wallSide === 3 ? x - e : x + k;
-        const cy = opening.wallSide === 0 ? y - e : opening.wallSide === 2 ? y + h - 1 + e : y + k;
-        const v = at(cx, cy);
-        if (v === 5) { onto = true; break; }
-        if (v === 1 || INDOOR(v)) break;
+      for (let k = 0; k < (horizontalWall ? w : h) && !onto; k++) {
+        let left = false;
+        for (let e = 0; e <= 8; e++) {
+          const cx = opening.wallSide === 1 ? x + w - 1 + e : opening.wallSide === 3 ? x - e : x + k;
+          const cy = opening.wallSide === 0 ? y - e : opening.wallSide === 2 ? y + h - 1 + e : y + k;
+          const v = at(cx, cy);
+          if (v === 5) { onto = true; break; }
+          if (v === 1) break;
+          if (INDOOR(v)) { if (left) break; continue; }
+          left = true;
+        }
       }
       const doorRoom = ["living", "dining", "kitchen"].includes(room.type);
       const door = onto || wt === "full" || (doorRoom && len >= 0.75 && wt !== "sash");

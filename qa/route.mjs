@@ -66,12 +66,13 @@ for (const id of cases.length ? cases : ["sample"]) {
       console.log(id, "exterior door", JSON.stringify(opening)); ok = false;
     }
     const exteriorWindows = await F.evaluate(() => {
-      const make = (type, cells, mpp, windowType, terrace = false, curtains, curtainColor) => {
+      const make = (type, cells, mpp, windowType, terrace = false, curtains, curtainColor, markedCells = []) => {
         const room = { id: "room", name: "Room", type }, grid = new Uint8Array(12 * 12), roomLook = {};
         if (windowType) roomLook.window_type = windowType;
         if (curtains) roomLook.curtains = curtains;
         if (curtainColor) roomLook.curtain_color = curtainColor;
         if (terrace) grid[9 * 12 + 6] = 5;
+        for (const [x, y, value] of markedCells) grid[y * 12 + x] = value;
         const model = {
           cell: 1, metresPerPx: mpp, wallHeight: 2.7,
           grid: { w: 12, h: 12, rle: Tour.encodeGrid(grid) }, glass: [],
@@ -89,11 +90,19 @@ for (const id of cases.length ? cases : ["sample"]) {
         living: make("living", 6, 0.25),
         fullBedroom: make("bedroom", 6, 0.2, "full"),
         terraceBedroom: make("bedroom", 6, 0.2, undefined, true),
+        floorOverhangTerraceBedroom: make("bedroom", 6, 0.2, undefined, false, undefined, undefined, [
+          [3, 8, 3], [4, 8, 3], [5, 8, 3], [6, 8, 3], [7, 8, 3], [8, 8, 3],
+          [6, 9, 3], [6, 10, 5],
+        ]),
+        indoorBeyondBedroom: make("bedroom", 6, 0.2, undefined, false, undefined, undefined, [
+          [3, 8, 3], [4, 8, 3], [5, 8, 3], [6, 8, 3], [7, 8, 3], [8, 8, 3],
+          [6, 9, 3], [6, 11, 3],
+        ]),
         casementLiving: make("living", 6, 0.25, "casement"),
         sashLiving: make("living", 6, 0.25, "sash", false, "blinds", "#123456"),
       };
     });
-    const { bedroom, living, fullBedroom, terraceBedroom, casementLiving, sashLiving } = exteriorWindows;
+    const { bedroom, living, fullBedroom, terraceBedroom, floorOverhangTerraceBedroom, indoorBeyondBedroom, casementLiving, sashLiving } = exteriorWindows;
     if (!bedroom || Math.abs(bedroom.len - 1.2) > 0.001 || bedroom.door || bedroom.sill <= 0 || bedroom.dress !== "curtains") {
       console.log(id, "bedroom exterior window", JSON.stringify(bedroom)); ok = false;
     }
@@ -105,6 +114,12 @@ for (const id of cases.length ? cases : ["sample"]) {
     }
     if (!terraceBedroom || !terraceBedroom.door || terraceBedroom.sill !== 0) {
       console.log(id, "terrace bedroom exterior door", JSON.stringify(terraceBedroom)); ok = false;
+    }
+    if (!floorOverhangTerraceBedroom || !floorOverhangTerraceBedroom.door || floorOverhangTerraceBedroom.sill !== 0) {
+      console.log(id, "floor-overhang terrace bedroom exterior door", JSON.stringify(floorOverhangTerraceBedroom)); ok = false;
+    }
+    if (!indoorBeyondBedroom || indoorBeyondBedroom.door || indoorBeyondBedroom.sill <= 0) {
+      console.log(id, "indoor room beyond bedroom exterior window", JSON.stringify(indoorBeyondBedroom)); ok = false;
     }
     if (!casementLiving || !casementLiving.door || casementLiving.sill !== 0) {
       console.log(id, "casement living exterior door", JSON.stringify(casementLiving)); ok = false;

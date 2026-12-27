@@ -485,7 +485,7 @@
       share.forEach((m, i) => { let most = 0; for (const [k, v] of m) if (v > most) { most = v; main[i] = k; } });
       return { id, main, got: rooms.map((r, i) => { const start = startOf.get(storey(r)); return i === start || (all[i] > 0 && (share[i].get(main[start]) || 0) >= all[i] * 0.35); }) };
     };
-    const gapMax = 0.7 / mpp, farMax = 1.5 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
+    const gapMax = 0.7 / mpp, nearMax = 1.5 / mpp, farMax = 3 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
     const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice in the same spot
     let cut = 0;
     for (let round = 0; round < rooms.length * 2; round++) {
@@ -514,9 +514,9 @@
               const p = mid + s, da = reach(t.horiz, p, t.a, -1, first[0]), db = reach(t.horiz, p, t.b, 1, first[1]);
               if (da !== null && db !== null && (at === null || da + db < deep[0] + deep[1] - CELL)) { at = p; deep = [da, db]; }
             }
-            // a short passage where the rooms were measured too far apart, but only if there's nothing nearer; and people
+            // a passage (up to 3 m: an unlabelled hall or stairs between them) where the rooms were measured too far apart, but only if there's nothing nearer, and one over 1.5 m only as a last resort; and people
             // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
-            const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0);
+            const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0) - (t.gap > nearMax ? 2000 : 0);
             const spot = at !== null ? at : mid, key = `${ui} ${vi} ${t.horiz} ${Math.round(spot / CELL)}`;
             if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key };
           }

@@ -253,6 +253,7 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                     w = e["w"] or (e["box"][2] - e["box"][0]) * mx * skx
                     d = e["d"] or (e["box"][3] - e["box"][1]) * my * sky
                     e["box"] = [ncx - w / mx / 2, ncy - d / my / 2, ncx + w / mx / 2, ncy + d / my / 2]
+                    e["move"] = (skx, sky, gx * (1 - skx), gy * (1 - sky))   # the same move for the fixtures drawn in it
     for e in boxed:
         x0, y0, x1, y1 = e["box"]
         e["x"], e["y"], e["w"], e["d"] = x0 * mx, y0 * my, (x1 - x0) * mx, (y1 - y0) * my
@@ -329,6 +330,7 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
 
     rooms: list[dict[str, Any]] = []
     by_name: dict[str, str] = {}
+    moves: dict[str, tuple[float, float, float, float]] = {}
     taken: set[str] = set()
     for e in entries:
         r = e["r"]
@@ -342,6 +344,8 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
         if name.lower() in by_name:  # duplicate label: keep the room, give it a distinct name
             name = f"{name} ({rid.rsplit('-', 1)[-1]})"
         by_name.setdefault(name.lower(), rid)
+        if e.get("move"):
+            moves[rid] = e["move"]
         room: dict[str, Any] = {"id": rid, "name": name, "x": round(x, 3), "y": round(y, 3), "width": round(w, 3), "depth": round(d, 3)}
         if isinstance(r.get("floor"), int) and not isinstance(r.get("floor"), bool) and -3 <= r["floor"] <= 9:
             room["floor"] = r["floor"]   # which storey, so the walk-through doesn't join upstairs to downstairs
@@ -403,8 +407,9 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
             fx["room"] = room_id
         if scale:
             mx, my = scale
-            fx.update(x=round(box[0] * mx - ox, 3), y=round(box[1] * my - oy, 3),
-                      width=round((box[2] - box[0]) * mx, 3), depth=round((box[3] - box[1]) * my, 3))
+            kx, ky, tx, ty = moves.get(room_id or "", (1.0, 1.0, 0.0, 0.0))
+            fx.update(x=round((box[0] * kx + tx) * mx - ox, 3), y=round((box[1] * ky + ty) * my - oy, 3),
+                      width=round((box[2] - box[0]) * kx * mx, 3), depth=round((box[3] - box[1]) * ky * my, 3))
         fixtures.append(fx)
         if len(fixtures) >= 60:
             break

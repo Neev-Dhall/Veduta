@@ -962,3 +962,18 @@ def test_well_boxed_sparse_storey_stays_where_it_is_drawn():
     first = [room("Bedroom 1", 560, 50, 3, 1), room("Bedroom 2", 860, 50, 3, 1), room("Bedroom 3", 560, 350, 3, 1)]
     rooms = {r["id"]: r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
     assert rooms["bedroom-1"]["box"] == [0.56, 0.05, 0.68, 0.17] and rooms["bedroom-2"]["box"] == [0.86, 0.05, 0.98, 0.17], rooms
+
+
+def test_fixtures_move_with_the_rooms_of_a_scattered_storey():
+    def room(name, x, y, w, d, size, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": size, "depth_m": size, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 200, 200, 5, 0), room("Living room", 250, 50, 200, 200, 5, 0),
+              room("Dining room", 50, 250, 200, 200, 5, 0), room("Study", 250, 250, 200, 200, 5, 0)]
+    first = [room("Bedroom 1", 560, 105, 40, 30, 3, 1), room("Bathroom", 900, 105, 40, 30, 3, 1), room("Bedroom 2", 560, 445, 40, 30, 3, 1)]
+    fixtures = [{"type": "bath", "room": "Bathroom", "box_2d": [90, 930, 120, 970]}, {"type": "bed", "room": "Bedroom 2", "box_2d": [440, 550, 500, 600]},
+                {"type": "island", "room": "Kitchen", "box_2d": [120, 120, 160, 200]}]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    rooms = {r["id"]: r for r in plan["rooms"]}
+    for f in plan["fixtures"]:
+        r, cx, cy = rooms[f["room"]], f["x"] + f["width"] / 2, f["y"] + f["depth"] / 2
+        assert r["x"] < cx < r["x"] + r["width"] and r["y"] < cy < r["y"] + r["depth"], (f, r)

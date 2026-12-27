@@ -478,7 +478,7 @@
       return { id, main, got: rooms.map((r, i) => i === startIdx || (all[i] > 0 && (share[i].get(home) || 0) >= all[i] * 0.35)) };
     };
     const gapMax = 0.7 / mpp, farMax = 1.5 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
-    const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice
+    const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice in the same spot
     let cut = 0;
     for (let round = 0; round < rooms.length * 2; round++) {
       const { id, main, got } = pieces(walkable());
@@ -497,7 +497,7 @@
             { horiz: true, gap: Math.max(vy0 - uy1, uy0 - vy1), lo: Math.max(ux0, vx0), hi: Math.min(ux1, vx1), a: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.min(uy1, vy0) : Math.min(vy1, uy0), b: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.max(uy1, vy0) : Math.max(vy1, uy0) },
           ];
           for (const t of tries) {
-            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL || tried.has(`${ui} ${vi} ${t.horiz}`)) continue;
+            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL) continue;
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
             const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - doorPx) / 2;
             const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
@@ -509,7 +509,8 @@
             // a short passage where the rooms were measured too far apart, but only if there's nothing nearer; and people
             // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
             const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0);
-            if (!best || score > best.score) best = { score, t, deep, at: at !== null ? at : mid, key: `${ui} ${vi} ${t.horiz}` };
+            const spot = at !== null ? at : mid, key = `${ui} ${vi} ${t.horiz} ${Math.round(spot / CELL)}`;
+            if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key };
           }
         });
       });

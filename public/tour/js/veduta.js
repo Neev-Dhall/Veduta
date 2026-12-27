@@ -483,9 +483,10 @@
         while (st.length) { const i = st.pop(), o = owner[i]; if (o >= 0) { share[o].set(n, (share[o].get(n) || 0) + 1); all[o]++; } for (const j of [i - 1, i + 1, i - GW, i + GW]) if (ok[j] && !id[j]) { id[j] = n; st.push(j); } }
       }
       share.forEach((m, i) => { let most = 0; for (const [k, v] of m) if (v > most) { most = v; main[i] = k; } });
-      return { id, main, got: rooms.map((r, i) => { const start = startOf.get(storey(r)); return i === start || (all[i] > 0 && (share[i].get(main[start]) || 0) >= all[i] * 0.35); }) };
+      return { id, main, got: rooms.map((r, i) => { const start = startOf.get(storey(r)); return settled.has(i) || i === start || (all[i] > 0 && (share[i].get(main[start]) || 0) >= all[i] * 0.35); }) };
     };
     const gapMax = 0.7 / mpp, nearMax = 1.5 / mpp, farMax = 3 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
+    const settled = new Set();   // rooms already joined up around an earlier start on their storey
     const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice in the same spot
     let cut = 0;
     for (let round = 0; round < rooms.length * 2; round++) {
@@ -522,7 +523,17 @@
           }
         });
       });
-      if (!best) break;   // an unreached room touches no reached one: leave it (the plan button still jumps there)
+      if (!best) {
+        // Nothing left touches what's been reached. The rooms still out may be a group of their own (an annexe, or the
+        // house itself when the start was a garden drawn apart from it): join them to each other from their own start.
+        const out = rooms.map((r, i) => i).filter((i) => !got[i]), on = (k) => out.filter((i) => storey(rooms[i]) === k);
+        const first = out.find((i) => on(storey(rooms[i])).length > 1);   // a single room on its own stays as it is (the plan button still jumps there)
+        if (first === undefined) break;
+        const k = storey(rooms[first]), next = on(k).sort((p, q) => (rooms[q].type === "hall" && stand[q] >= 0.2) - (rooms[p].type === "hall" && stand[p] >= 0.2) || rooms[q].area - rooms[p].area)[0];
+        got.forEach((v, i) => { if (v && storey(rooms[i]) === k) settled.add(i); });
+        startOf.set(k, next);
+        continue;
+      }
       tried.add(best.key);
       const { t, at, deep } = best, a = t.a - deep[0], b = t.b + deep[1];
       const [x0, x1, y0, y1] = t.horiz ? [at - doorPx / 2, at + doorPx / 2, a, b] : [a, b, at - doorPx / 2, at + doorPx / 2];

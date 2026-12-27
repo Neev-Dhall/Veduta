@@ -213,7 +213,8 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
         return None
     mx, my = _median(sx), _median(sy)   # metres across the whole image, and down it
     kx, ky = _caption_scale(boxed, mx, my)
-    if min(kx, ky) < 0.95:
+    captioned = min(kx, ky) < 0.95
+    if captioned:
         # The boxes are round the room names, not the rooms: each room goes on its caption at its written size,
         # at the scale that brings the rooms together, and its box becomes where that puts it on the drawing.
         mx, my = mx * kx, my * ky
@@ -231,15 +232,17 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
             skx, sky = _caption_scale(group, mx, my)
             sized = [e for e in group if e["w"] and e["d"]]
             area = sum(e["w"] * e["d"] for e in sized)
+            undersized = sum((e["box"][2] - e["box"][0]) * mx * (e["box"][3] - e["box"][1]) * my for e in sized) < 0.5 * area
+            scattered = min(skx, sky) < 0.95 and (captioned or undersized)   # (rooms boxed at full size really are that far apart)
             caption_only = (
                 min(skx, sky) >= 0.95
+                and undersized
                 and len(sized) >= 2
                 and len(sized) >= 0.6 * len(group)
-                and sum((e["box"][2] - e["box"][0]) * mx * (e["box"][3] - e["box"][1]) * my for e in sized) < 0.5 * area
                 and _caption_overlap(sized, mx, my, 1.0, 1.0) <= 0.05 * area
             )
-            if min(skx, sky) < 0.95 or caption_only:
-                if min(skx, sky) >= 0.95:
+            if scattered or caption_only:
+                if caption_only:
                     skx = sky = 1.0
                 cxs = [(e["box"][0] + e["box"][2]) / 2 for e in group]
                 cys = [(e["box"][1] + e["box"][3]) / 2 for e in group]

@@ -953,3 +953,12 @@ def test_two_scattered_storeys_with_different_spacing_both_close_up():
         span_x = max(r["x"] + r["width"] for r in grp) - min(r["x"] for r in grp)
         span_y = max(r["y"] + r["depth"] for r in grp) - min(r["y"] for r in grp)
         assert span_x < 9.0 and span_y < 9.0, (ids, span_x, span_y, grp)
+
+
+def test_well_boxed_sparse_storey_stays_where_it_is_drawn():
+    def room(name, x, y, size, floor):
+        return {"name": name, "box_2d": [y, x, y + size * 40, x + size * 40], "width_m": size, "depth_m": size, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 5, 0), room("Living room", 250, 50, 5, 0), room("Dining room", 50, 250, 5, 0), room("Study", 250, 250, 5, 0)]
+    first = [room("Bedroom 1", 560, 50, 3, 1), room("Bedroom 2", 860, 50, 3, 1), room("Bedroom 3", 560, 350, 3, 1)]
+    rooms = {r["id"]: r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    assert rooms["bedroom-1"]["box"] == [0.56, 0.05, 0.68, 0.17] and rooms["bedroom-2"]["box"] == [0.86, 0.05, 0.98, 0.17], rooms

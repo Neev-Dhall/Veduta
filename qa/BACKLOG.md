@@ -45,6 +45,7 @@ Ordered list of general-purpose improvements for unattended runs. Each run takes
 - [ ] **Joined storeys are scaled to equal height, not equal metres** — when a developer's per-floor images are cropped differently the storeys come out at different scales; the model's dimension labels correct the AI route, the no-AI tracer has nothing to correct it with.
 - [ ] **Outbuildings join the home** — sheds, greenhouses and detached garages drawn on the sheet (Rightmove 93152454, 94168005) become rooms on the same level, metres away across a garden that is not modelled; the walk between them has no door to follow.
 - [ ] **Several PDFs or a PDF plus images cannot be joined** — only images are; a multi-page PDF goes to the model whole and is untested.
+- [ ] **No-AI tracer shrinks every sheet to 1,400 px wide** — three storeys side by side (drawn that way or joined on upload) leave each about 450 px, so thin partitions fall under the 3 px wall minimum and rooms merge; trace each storey block at its own resolution.
 - [ ] **(Low priority, requested by Neev) Make the view outside the windows as clean and realistic as possible while preserving loading speed** — covers the two outside-view items above (toy-town houses and cars, pale trunks, edge-on foliage cards) in `public/tour/js/outside.js`; time the walk's load and floor change before and after, and do not make either slower.
 
 ## Blocked / requires external services or product decisions (from README)

@@ -526,8 +526,15 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
   .app-sub { display: none; }
   .w3-style { top: 104px; }
   .w3-furnish-note { top: 160px; }
+}
+/* keep the open floor plan clear of the furnishing message when there is enough height for both */
+@media (max-width: 760px) and (min-height: 381px) and (max-height: 620px) {
   /* the open floor plan stops below the furnishing message, however many lines that wraps to (up to three) */
   body:where([data-mode="walk"]):has(.w3-furnish-note:not(:empty)) .app-plan { max-height: min(52%, calc(100% - 244px)); }
+}
+/* below 380 px (e.g. embedded tour on a landscape phone), an open floor plan takes priority over the transient message */
+@media (max-width: 760px) and (max-height: 380px) {
+  body:where([data-mode="walk"]):has(.app-plan:not([hidden])) .w3-furnish-note { opacity: 0; }
 }
 
 /* going to a room there is no way to walk to: a dip to dark in place of a hard cut */
@@ -546,7 +553,7 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
   .w3-views { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .w3-views::-webkit-scrollbar { display: none; }
   .w3-views button { flex: none; }
-  body[data-mode="walk"]:not(.plan-large) .app-plan { max-height: calc(100% - 176px); }
+  body[data-mode="walk"]:not(.plan-large) .app-plan { max-height: max(52%, calc(100% - 176px)); }
   .w3-furnish-note { top: 122px; right: var(--gap); max-width: none; padding: 5px 10px; font-size: 11.5px; line-height: 1.3; }
 }
 

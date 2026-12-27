@@ -1404,11 +1404,18 @@
   }
 
   // the message after furnishing outlives the rebuild that applies the furniture
-  let lastNote = "";
+  let lastNote = "", noteTimer = 0;
   function showNote() {
     const n = document.querySelector(".view-walk .w3-furnish-note");
     if (!n) return;
     n.textContent = lastNote;
+  }
+  // progress stays up until the next message; a result (done) clears itself once there has been time to read it
+  const NOTE_MS = 12000;
+  function say(text, done = false) {
+    clearTimeout(noteTimer);
+    lastNote = text; showNote();
+    if (done) noteTimer = setTimeout(() => say(""), NOTE_MS);
   }
   function addFurnishButton() {
     if (T.embedConfig.localOnly) return;
@@ -1429,7 +1436,7 @@
     btn.addEventListener("click", async () => {
       const room = T.roomById(T.P, roomId);
       if (!room) return;
-      btn.disabled = true; btn.textContent = "Looking at the photos…"; lastNote = ""; note.textContent = "";
+      btn.disabled = true; btn.textContent = "Looking at the photos…"; say("");
       try {
         const res = await T.embedRequest("veduta:furnish", { roomId: room.id });
         const out = T.uploadsInternals.toFurnishing(T.P, room, res);
@@ -1439,11 +1446,10 @@
         next.rooms = next.rooms || {};
         next.rooms[room.id] = Object.assign({}, next.rooms[room.id], { furnishing: out.furnishing.length ? out.furnishing : undefined, floorClass: out.floorClass, wallColor: out.wallColor || undefined });
         await T.applyState(next, room.id);
-        lastNote = out.count ? `Furnished from the photos: ${out.count} pieces${art.length ? ` and ${art.length} picture${art.length > 1 ? "s" : ""}` : ""}, placed approximately.` : "No furniture recognised in the photos.";
-        showNote();
+        say(out.count ? `Furnished from the photos: ${out.count} pieces${art.length ? ` and ${art.length} picture${art.length > 1 ? "s" : ""}` : ""}, placed approximately.` : "No furniture recognised in the photos.", true);
       } catch (e) {
         btn.disabled = false; btn.textContent = "Furnish from photos";
-        note.textContent = (e && e.message) || "Couldn’t analyse the photos just now. Try again.";
+        say((e && e.message) || "Couldn’t analyse the photos just now. Try again.", true);
       }
     });
     if (T.P) update(location.hash.replace(/^#(room|photos)-/, "") || T.P.startRoom);
@@ -1456,7 +1462,6 @@
   T.on("tour:room", ({ roomId }) => (here.room = roomId), { persistent: true });
   const arranging = () => !!document.querySelector(".view-walk .is-arranging, .view-walk.is-arranging, .object-dialog[open]");
   const arrangedByHand = () => Array.isArray(T.state && T.state.layout);
-  const say = (text) => { lastNote = text; showNote(); };
   const SOFT = new Set(["rug", "floorLamp", "sideTable", "plant", "towels"]);
   // what the vision model said about a room's finishes, with the floor and paint alongside
   const styleOf = (res) => Object.assign({}, res.style || {}, { floor: res.floor, walls: res.walls, accents: (res.items || []).filter((it) => ["sofa", "armchair", "sideboard", "ottoman", "bed", "rug"].includes(it.type)).map((it) => it.color).filter(T.Look.hex).slice(0, 5) });
@@ -1509,7 +1514,7 @@
       state.rooms[r.id] = Object.assign({}, state.rooms[r.id], patch);
       rooms++; pieces += out.count;
     }
-    if (!rooms) { say("Couldn’t read the furniture in your photos, so the rooms show typical furniture."); return; }
+    if (!rooms) { say("Couldn’t read the furniture in your photos, so the rooms show typical furniture.", true); return; }
     // rooms without photos are laid out again in the home's look, and every room's empty walls get their pictures
     state.look = look;
     const keep = Object.fromEntries(Object.entries(state.rooms).filter(([, p]) => p.furnishing).map(([id, p]) => [id, p.furnishing]));
@@ -1520,7 +1525,7 @@
     const pos = here.pos;
     await T.applyState(state, here.room || P.startRoom);
     if (pos && T.walkTo) T.walkTo(pos.x, pos.y, (pos.heading * 180) / Math.PI);   // stay where you were standing
-    say(`Furnished ${rooms} room${rooms > 1 ? "s" : ""} from your photos: ${pieces} pieces${pictures ? ` and ${pictures} picture${pictures > 1 ? "s" : ""}` : ""}, placed approximately. Use Arrange furniture to move them.`);
+    say(`Placed ${pieces} pieces${pictures ? ` and ${pictures} picture${pictures > 1 ? "s" : ""}` : ""} from your photos, approximately. Move them with Arrange furniture.`, true);
   }
   T.on("tour:built", () => { if (!T.embedConfig) return; setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
 })();

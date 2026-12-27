@@ -541,12 +541,13 @@
         CY(g, 0.035, 0.035, 0.004, metal("#111", 0.6), 0, 0.062, 0, 16);   // drain
         return false;   // you can walk into a shower
       },
-      wc(g) {
-        const cer = ceramic();
-        RB(g, 0.38, 0.32, 0.55, 0.12, cer, 0, 0.3, 0.05);
-        RB(g, 0.36, 0.035, 0.46, 0.1, cer, 0, 0.62, 0.07);
-        RB(g, 0.6, 1.0, 0.18, 0.01, travertine(), 0, 0, -0.27);
-        RB(g, 0.2, 0.1, 0.02, 0.01, metal(LK.tap, 0.15), 0, 0.92, -0.17);
+      wc(g, o) {
+        // a short-projection one (o.d) has a shallower bowl on a slim panel, its cistern in the wall
+        const cer = ceramic(), D = o.d || 0.72, panel = D < 0.72 ? 0.08 : 0.18, face = -D / 2 + panel, bowl = D - panel + 0.01;
+        RB(g, 0.38, 0.32, bowl, 0.12, cer, 0, 0.3, face - 0.045 + bowl / 2);
+        RB(g, 0.36, 0.035, bowl - 0.09, 0.1, cer, 0, 0.62, face - 0.025 + bowl / 2);
+        RB(g, 0.6, 1.0, panel, 0.01, travertine(), 0, 0, face - panel / 2);
+        RB(g, 0.2, 0.1, 0.02, 0.01, metal(LK.tap, 0.15), 0, 0.92, face + 0.01);
       },
       tv(g, o) {
         const wd = wood(darkOak, 0.45);

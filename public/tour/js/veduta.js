@@ -519,6 +519,13 @@
             // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
             const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0) - (t.gap > nearMax ? 2000 : 0);
             const spot = at !== null ? at : mid, key = `${ui} ${vi} ${t.horiz} ${Math.round(spot / CELL)}`;
+            // a passage across open space mustn't run through a room on another storey (storeys are drawn side by side)
+            let through = false;
+            if (t.gap > 0) for (let q = t.a; q <= t.b && !through; q += CELL) for (let w = spot - doorPx / 2; w <= spot + doorPx / 2; w += CELL) {
+              const cx = Math.floor((t.horiz ? w : q) / CELL), cy = Math.floor((t.horiz ? q : w) / CELL), o = cx < 0 || cy < 0 || cx >= GW || cy >= GH ? -1 : owner[cy * GW + cx];
+              if (o >= 0 && storey(rooms[o]) !== storey(u)) { through = true; break; }
+            }
+            if (through) continue;
             if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key };
           }
         });

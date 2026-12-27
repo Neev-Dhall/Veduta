@@ -977,3 +977,18 @@ def test_fixtures_move_with_the_rooms_of_a_scattered_storey():
     for f in plan["fixtures"]:
         r, cx, cy = rooms[f["room"]], f["x"] + f["width"] / 2, f["y"] + f["depth"] / 2
         assert r["x"] < cx < r["x"] + r["width"] and r["y"] < cy < r["y"] + r["depth"], (f, r)
+
+
+def test_an_expanded_storey_stays_off_the_other_storeys():
+    # upstairs names written near the gap between the drawings: at full size the rooms would reach over the ground floor
+    def room(name, x, y, w, d, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": 4, "depth_m": 4, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 200, 200, 0), room("Living room", 250, 50, 200, 200, 0), room("Dining room", 50, 250, 200, 200, 0), room("Study", 250, 250, 200, 200, 0)]
+    first = [room("Bedroom 1", 470, 130, 60, 40, 1), room("Bathroom", 670, 130, 60, 40, 1), room("Bedroom 2", 470, 330, 60, 40, 1)]
+    bath = {"type": "bath", "room": "Bathroom", "box_2d": [130, 680, 160, 720]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bath]}, "photos": []}, [])["plan"]
+    up, down = ([r for r in plan["rooms"] if r["floor"] == n] for n in (1, 0))
+    assert all(abs(r["width"] - 4) < 0.3 and abs(r["depth"] - 4) < 0.3 for r in plan["rooms"]), plan["rooms"]
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+    f, r = plan["fixtures"][0], next(r for r in up if r["id"] == "bathroom")
+    assert r["x"] < f["x"] + f["width"] / 2 < r["x"] + r["width"], (f, r)

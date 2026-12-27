@@ -253,13 +253,35 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                     w = e["w"] or (e["box"][2] - e["box"][0]) * mx * skx
                     d = e["d"] or (e["box"][3] - e["box"][1]) * my * sky
                     e["box"] = [ncx - w / mx / 2, ncy - d / my / 2, ncx + w / mx / 2, ncy + d / my / 2]
-                    e["move"] = (skx, sky, gx * (1 - skx), gy * (1 - sky))   # the same move for the fixtures drawn in it
+                tx, ty = _clear_of([e["box"] for e in group], [e["box"] for e in boxed if e not in group], 1 / mx, 1 / my)
+                for e in group:
+                    e["box"] = [e["box"][0] + tx, e["box"][1] + ty, e["box"][2] + tx, e["box"][3] + ty]
+                    e["move"] = (skx, sky, gx * (1 - skx) + tx, gy * (1 - sky) + ty)   # the same move for the fixtures drawn in it
     for e in boxed:
         x0, y0, x1, y1 = e["box"]
         e["x"], e["y"], e["w"], e["d"] = x0 * mx, y0 * my, (x1 - x0) * mx, (y1 - y0) * my
         e["box"] = [min(1.0, max(0.0, v)) for v in e["box"]]   # (a room can reach past the paper; its box can't)
         e["placed"] = True
     return mx, my
+
+
+def _clear_of(boxes: list[list[float]], others: list[list[float]], gap_x: float, gap_y: float) -> tuple[float, float]:
+    """The shortest move, straight across or down, that takes boxes off any others they overlap and leaves a gap."""
+    def hits(tx: float, ty: float, gx: float, gy: float) -> list[tuple[list[float], list[float]]]:
+        return [(b, o) for b in boxes for o in others
+                if min(b[2] + tx, o[2] + gx) - max(b[0] + tx, o[0] - gx) > 1e-6 and min(b[3] + ty, o[3] + gy) - max(b[1] + ty, o[1] - gy) > 1e-6]
+
+    if not hits(0.0, 0.0, 0.0, 0.0):
+        return 0.0, 0.0
+    moves = []
+    for axis, gap in ((0, gap_x), (1, gap_y)):
+        for sign in (-1, 1):
+            t = [0.0, 0.0]
+            while touching := hits(t[0], t[1], gap_x, gap_y):
+                far = [o[axis + 2] + gap - b[axis] if sign > 0 else b[axis + 2] - o[axis] + gap for b, o in touching]
+                t[axis] = sign * max(far)
+            moves.append((abs(t[0]) / gap_x + abs(t[1]) / gap_y, t[0], t[1]))   # (compared in metres)
+    return min(moves)[1:]
 
 
 def _caption_rects(sized: list[dict[str, Any]], mx: float, my: float, kx: float, ky: float) -> list[tuple[float, float, float, float]]:

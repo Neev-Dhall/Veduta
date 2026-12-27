@@ -230,6 +230,8 @@
     const want = wcOnly || S.area < 2.5 ? 2 : 3;
     let most = null;
     for (const [side, open] of [[0.17, 0], [0.02, 0], [0.02, 0.6]]) { const q = suiteOf(S, side, open, wcOnly); if (q && q.length >= want) return q; if (q && (!most || q.length > most.length)) most = q; }
+    // no room for all three: a toilet and a basin come before a shower with nowhere to wash your hands
+    if (most && most.length === 2 && !most.some((q) => q.type === "vanity")) for (const [side, open] of [[0.17, 0], [0.02, 0]]) { const q = suiteOf(S, side, open, true); if (q && q.length === 2) return q; }
     return most;
   }
   function suiteOf(S, side, open, wcOnly) {

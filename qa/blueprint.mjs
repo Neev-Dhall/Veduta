@@ -65,4 +65,13 @@ for (const c of CASES) {
     }
   }
 }
+// A bathroom too small for shower, toilet and basin together gets the toilet and basin, not a toilet alone.
+for (const [w, d, upright] of [[1.4, 1.9, true], [1.9, 1.4, false]]) {
+  const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth });
+  const rooms = upright ? [room("hall", "Hall", 0, 0, 1.2, 6), room("bath", "Bathroom", 1.2, 1, w, d), room("bed", "Bedroom", 1.2 + w, 0, 4, 6)]
+    : [room("hall", "Hall", 0, 0, 6, 1.2), room("bath", "Bathroom", 1, 1.2, w, d), room("bed", "Bedroom", 0, 1.2 + d, 6, 4)];
+  const prop = await tourWin.Tour.fromVeduta({ projectId: "compact-bath", title: "Compact bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });
+  const types = prop.furnishing.filter((f) => f.room === "bath").map((f) => f.type);
+  assert(types.includes("wc") && types.includes("vanity"), `${w} x ${d} m bathroom should have a toilet and basin: ${JSON.stringify(types)}`);
+}
 console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

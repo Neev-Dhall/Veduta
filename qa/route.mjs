@@ -65,6 +65,19 @@ for (const id of cases.length ? cases : ["sample"]) {
     if (opening.length !== 1 || !opening[0].door || opening[0].sill !== 0 || opening[0].head !== 2.25) {
       console.log(id, "exterior door", JSON.stringify(opening)); ok = false;
     }
+    const tracedOpening = await F.evaluate(() => {
+      const cells = new Uint8Array(12 * 12), room = { id: "living", name: "Living Room", type: "living", px: [3, 3, 9, 8] };
+      for (let y = 3; y < 8; y++) for (let x = 3; x < 9; x++) cells[y * 12 + x] = 2;
+      for (let y = 3; y < 8; y++) cells[y * 12 + 2] = cells[y * 12 + 9] = 1;
+      for (let x = 3; x < 9; x++) { cells[8 * 12 + x] = 1; cells[2 * 12 + x] = 2; }
+      for (const x of [4, 6, 7]) cells[1 * 12 + x] = 2;
+      const trace = { GW: 12, GH: 12, CELL: 1, g: cells, synthetic: false };
+      Tour.Interior.ensureWindows(trace, [room], 0.5);
+      return trace.exteriorOpenings.filter((item) => item.wallSide === 0).map((item) => item.rect);
+    });
+    if (tracedOpening.length !== 1 || JSON.stringify(tracedOpening[0]) !== JSON.stringify([4, 1, 4, 1])) {
+      console.log(id, "traced exterior opening", JSON.stringify(tracedOpening)); ok = false;
+    }
     const garageFloor = await F.evaluate(() => {
       const room = { id: "garage", name: "Garage", type: "garage", outline: [[0, 0], [3, 0], [3, 3], [0, 3]] };
       const model = { cell: 1, metresPerPx: 1, wallHeight: 2.7, grid: { w: 3, h: 3, rle: Tour.encodeGrid(new Uint8Array(9).fill(2)) }, glass: [] };

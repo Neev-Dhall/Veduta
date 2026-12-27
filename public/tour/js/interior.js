@@ -35,7 +35,7 @@
       let run = null, opening = null; const m = Math.ceil(0.25 / cm);
       const saveOpening = () => {
         if (!opening) return;
-        const [x, y] = s.cell(opening.from, 0);
+        const [x, y] = s.cell(opening.from, opening.first);
         openings.push({
           roomId: r.id, roomName: r.name, roomType: r.type, wallSide: s.side,
           rect: s.side % 2 ? [x, y, 1, opening.to - opening.from] : [x, y, opening.to - opening.from, 1],
@@ -46,7 +46,7 @@
         const q = k < s.n - m ? look(k) : null;
         if (q && !q.wall) {
           glazed.push(s.side);
-          if (opening && opening.to === k && Math.abs(q.first - opening.first) <= 1) opening.to = k + 1;
+          if (opening && opening.to === k && Math.abs(q.first - opening.first) <= 1) { opening.to = k + 1; opening.first = Math.min(opening.first, q.first); }
           else { saveOpening(); opening = { s, from: k, to: k + 1, first: q.first }; }
         } else saveOpening();
         if (q && q.wall && run && Math.abs(q.first - run.first) <= 1) { run.to = k + 1; run.wall = Math.max(run.wall, q.wall); run.first = Math.min(run.first, q.first); }

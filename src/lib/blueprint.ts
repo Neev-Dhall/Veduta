@@ -5,7 +5,7 @@ export type Mark = { name: string; box: Box }
 type Grid = { w: number; h: number; wallPx: number }
 type Tracer = {
   tracePlan: (image: HTMLImageElement) => Promise<Grid>
-  enclosedSpaces: (grid: Grid, metresPerPixel: number) => { spaces: { px: Box; n: number }[] }
+  enclosedSpaces: (grid: Grid, metresPerPixel: number, reach?: number) => { spaces: { px: Box; n: number }[] }
 }
 declare global {
   interface Window { VedutaTrace: Tracer }
@@ -15,8 +15,9 @@ export async function detectRooms(image: HTMLImageElement) {
   const tracer = window.VedutaTrace
   const grid = await tracer.tracePlan(image)
   // A wall thickness is only a scale estimate. The user can calibrate the full width.
-  const scale = Math.max(6 / grid.w, Math.min(0.15 / grid.wallPx, 40 / Math.max(grid.w, grid.h)))
-  const spaces = tracer.enclosedSpaces(grid, scale).spaces
+  // (The tracer's wall thickness is that of the long outer walls, drawn about 0.3 m thick on agents' plans.)
+  const scale = Math.max(6 / grid.w, Math.min(0.3 / grid.wallPx, 40 / Math.max(grid.w, grid.h)))
+  const spaces = tracer.enclosedSpaces(grid, scale, 0.6).spaces
   const rooms: Mark[] = []
   for (const { px: [l, t, r, b], n } of spaces.sort((a, b) => b.n - a.n)) {
     if (n < 12 || Math.min(r - l, b - t) * scale < 0.6) continue

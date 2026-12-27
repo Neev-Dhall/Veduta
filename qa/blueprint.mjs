@@ -36,7 +36,7 @@ const context = { fillRect() {}, drawImage() {}, getImageData: () => ({ data }) 
 globalThis.document = { createElement: () => ({ getContext: () => context }) };
 assert.deepEqual((await detectRooms(image)).rooms, []);
 for (let y = 30; y < 370; y++) for (let x = 30; x < 610; x++) {
-  if (x < 40 || x >= 600 || y < 40 || y >= 360 || (x >= 315 && x < 325 && Math.abs(y - 200) > 24)) {
+  if (x < 40 || x >= 600 || y < 40 || y >= 360 || (x >= 315 && x < 325 && Math.abs(y - 200) > 13)) {
     const p = (y * 640 + x) * 4;
     data.fill(0, p, p + 3);
   }

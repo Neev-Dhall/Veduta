@@ -143,7 +143,7 @@
         sill: door ? 0 : wet ? 1.15 : room.type === "kitchen" ? 1.08 : room.type === "bedroom" || room.type === "study" ? 0.78 : 0.6,
         head: Math.min(H - 0.22, door ? 2.25 : 2.2), door, dress: "none", cloth: look.curtain, sash: false,
       };
-    }).filter((q) => q && !out.some((window) => window.room === q.room && window.horiz === q.horiz && window.side === q.side &&
+    }).filter((q) => q && !windows.some((window) => window.room === q.room && window.horiz === q.horiz && window.side === q.side &&
       Math.min(window.rect[0] + window.rect[2], q.rect[0] + q.rect[2]) > Math.max(window.rect[0], q.rect[0]) &&
       Math.min(window.rect[1] + window.rect[3], q.rect[1] + q.rect[3]) > Math.max(window.rect[1], q.rect[1])));
     return windows.concat(extras);

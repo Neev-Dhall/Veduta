@@ -34,6 +34,20 @@ for (const id of cases.length ? cases : ["sample"]) {
     if (ordinaryWindow.length !== 1 || ordinaryWindow[0].door || ordinaryWindow[0].sill <= 0) {
       console.log(id, "ordinary window", JSON.stringify(ordinaryWindow)); ok = false;
     }
+    const overlappingWindow = await F.evaluate(() => {
+      const room = { id: "living", name: "Living Room", type: "living", outline: [[3, 3], [9, 3], [9, 9], [3, 9]] };
+      const cells = new Uint8Array(12 * 12);
+      for (let y = 2; y <= 9; y++) for (let x = 2; x <= 9; x++) cells[y * 12 + x] = x === 2 || x === 9 || y === 2 || y === 9 ? 1 : 2;
+      for (let x = 4; x < 8; x++) cells[2 * 12 + x] = 0;
+      const model = {
+        cell: 1, metresPerPx: 0.25, wallHeight: 2.7,
+        grid: { w: 12, h: 12, rle: Tour.encodeGrid(cells) },
+        glass: [[4, 2, 4, 1]],
+        exteriorOpenings: [{ roomId: room.id, roomName: room.name, wallSide: 0, rect: [4, 2, 4, 1] }],
+      };
+      return Tour.Interior.windows({ rooms: [room], model }, { rooms: {}, curtain: "#ffffff" });
+    });
+    if (overlappingWindow.length !== 1) { console.log(id, "overlapping window", JSON.stringify(overlappingWindow)); ok = false; }
     const opening = await F.evaluate(() => {
       const room = { id: "living", name: "Living Room", type: "living", outline: [[1, 1], [9, 1], [9, 9], [1, 9]] };
       const model = {

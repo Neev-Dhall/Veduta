@@ -177,6 +177,13 @@ def test_a_sheet_that_is_not_a_floor_plan_is_refused():
         normalize(raw, [])
 
 
+def test_rooms_keep_their_storey():
+    room = lambda name, x, floor: {"name": name, "box_2d": [0, x, 500, x + 400], "width_m": 4, "depth_m": 4, "floor": floor}  # noqa: E731
+    raw = {"plan": {"width_m": 9, "depth_m": 4, "rooms": [room("Kitchen", 0, 0), room("Bedroom 1", 500, 1), room("Store", 500, "up")]}, "photos": []}
+    floors = {r["name"]: r.get("floor") for r in normalize(raw, [])["plan"]["rooms"]}
+    assert floors == {"Kitchen": 0, "Bedroom 1": 1, "Store": None}
+
+
 def test_matching_request_shape():
     """match_photos_claude builds one request with the plan, every photo and a forced tool call."""
     from core import matching

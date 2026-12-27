@@ -65,6 +65,18 @@ for (const c of CASES) {
     }
   }
 }
+// Storeys drawn side by side on one sheet: rooms on different floors are not joined, rooms on the same floor are.
+{
+  const room = (id, name, x, floor) => ({ id, name, x, y: 0, width: 4, depth: 4, floor });
+  const prop = await tourWin.Tour.fromVeduta({
+    projectId: "two-storeys", title: "Two storeys",
+    plan: { width: 16, depth: 4, rooms: [room("kitchen", "Kitchen", 0, 0), room("hall", "Hall", 4, 0), room("landing", "Landing", 8, 1), room("bed", "Bedroom 1", 12, 1)] },
+    photos: {}, planImage: null, planIsImage: false,
+  });
+  const links = Object.fromEntries(prop.rooms.map((r) => [r.id, r.links.map((l) => l.to).sort().join()]));
+  assert.deepEqual(links, { kitchen: "hall", hall: "kitchen", landing: "bed", bed: "landing" }, `storeys joined: ${JSON.stringify(links)}`);
+}
+
 // A bathroom too small for shower, toilet and basin together gets the toilet and basin, not a toilet alone.
 for (const [w, d, upright] of [[1.4, 1.9, true], [1.9, 1.4, false]]) {
   const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth });

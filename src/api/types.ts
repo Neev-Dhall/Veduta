@@ -13,6 +13,8 @@ export interface Room {
    * model's box round it). The walk-through uses it to put the room on the traced drawing.
    */
   box?: [number, number, number, number]
+  /** Which storey the room is on (0 ground, 1 first, -1 basement) when the plan shows more than one. */
+  floor?: number
 }
 
 export interface Plan {

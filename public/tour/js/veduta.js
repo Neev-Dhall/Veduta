@@ -105,6 +105,7 @@
     const edges = [];
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i], b = boxes[j];
+      if (storey(a.r) !== storey(b.r)) continue;   // upstairs drawn beside downstairs: no door between them
       const vert = Math.abs(a.x1 - b.x0) <= 1 || Math.abs(b.x1 - a.x0) <= 1;
       const horiz = Math.abs(a.y1 - b.y0) <= 1 || Math.abs(b.y1 - a.y0) <= 1;
       if (vert) {
@@ -445,6 +446,9 @@
   // often don't (the door is drawn shut, a label sits in the opening, the tracing closes a narrow gap). So:
   // walk outwards from the hall, and for each room that can't be reached, cut a doorway (0.85 m) through the
   // wall it shares with a room that can, preferring the hall, at a spot with clear floor on both sides.
+  // Which storey a room is on. A sheet with several floors is still built as one level, side by side, but
+  // nothing joins a room to one on another floor.
+  const storey = (r) => (r.src && Number.isInteger(r.src.floor) ? r.src.floor : 0);
   function ensureConnected(tr, rooms, mpp) {
     const { GW, GH, CELL, g } = tr, cm = CELL * mpp, rad = Math.max(1, Math.ceil(0.25 / cm));
     if (rooms.length < 2) return 0;
@@ -464,7 +468,9 @@
       }
       return ok;
     };
-    const startIdx = (() => { const hall = rooms.findIndex((r) => r.type === "hall"); return hall >= 0 ? hall : rooms.reduce((b, r, i) => (r.area > rooms[b].area ? i : b), 0); })();
+    // each storey is walked from its own hall or landing (or its biggest room)
+    const startOf = new Map();
+    rooms.forEach((r, i) => { const k = storey(r), b = startOf.get(k), hall = (q) => q.type === "hall"; if (b === undefined || (hall(rooms[b]) ? false : hall(r) || r.area > rooms[b].area)) startOf.set(k, i); });
     // Pieces of floor you can walk about on, and the main one in each room: badly measured rooms can have a stray wall
     // across them, and reaching the sliver on this side of it isn't reaching the room.
     const pieces = (ok) => {
@@ -475,8 +481,7 @@
         while (st.length) { const i = st.pop(), o = owner[i]; if (o >= 0) { share[o].set(n, (share[o].get(n) || 0) + 1); all[o]++; } for (const j of [i - 1, i + 1, i - GW, i + GW]) if (ok[j] && !id[j]) { id[j] = n; st.push(j); } }
       }
       share.forEach((m, i) => { let most = 0; for (const [k, v] of m) if (v > most) { most = v; main[i] = k; } });
-      const home = main[startIdx];
-      return { id, main, got: rooms.map((r, i) => i === startIdx || (all[i] > 0 && (share[i].get(home) || 0) >= all[i] * 0.35)) };
+      return { id, main, got: rooms.map((r, i) => { const start = startOf.get(storey(r)); return i === start || (all[i] > 0 && (share[i].get(main[start]) || 0) >= all[i] * 0.35); }) };
     };
     const gapMax = 0.7 / mpp, farMax = 1.5 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
     const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice in the same spot
@@ -490,7 +495,7 @@
       rooms.forEach((u, ui) => {
         if (got[ui]) return;
         rooms.forEach((v, vi) => {
-          if (!got[vi]) return;
+          if (!got[vi] || storey(u) !== storey(v)) return;
           const [ux0, uy0, ux1, uy1] = u.px, [vx0, vy0, vx1, vy1] = v.px;
           // side by side (a wall running up the plan between them), or one above the other
           const tries = [
@@ -1055,7 +1060,7 @@
       return {
         id: r.id, name: r.name, floor: "plan", type: r.type, uses: r.uses,
         outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], media,
-        links: rooms.filter((o) => o !== r && near(r, o)).map((o) => ({ to: o.id })),
+        links: rooms.filter((o) => o !== r && near(r, o) && storey(o) === storey(r)).map((o) => ({ to: o.id })),
         big,
         scanned: scanned(r.id) || undefined,
       };

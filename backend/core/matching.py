@@ -72,6 +72,7 @@ TOOL = {
                                     "type": "array", "items": {"type": "integer"},
                                     "description": "Where the room is on the plan image, inside its walls: [ymin, xmin, ymax, xmax], each 0-1000",
                                 },
+                                "floor": {"type": "integer", "description": "Which storey the room is on when the plan shows more than one: 0 ground, 1 first, 2 second, -1 basement or lower ground. An outbuilding drawn apart from the house (garage, shed, annexe) counts as the ground floor."},
                                 "x_m": {"type": "number", "description": "Left edge, metres from the plan's left"},
                                 "y_m": {"type": "number", "description": "Top edge, metres from the plan's top"},
                                 "width_m": {"type": "number", "description": "Left to right, from the dimensions written on the plan if there are any, else estimated"},
@@ -128,6 +129,9 @@ INSTRUCTIONS = """You are helping turn a property's floor plan and room photos i
    estimate from typical sizes (a door is about 0.8 m wide). Approximate an L-shaped or irregular room
    with its bounding box. x_m and y_m (its position in metres) are optional.
    If the plan shows several floors, place them side by side, left to right, without overlapping.
+   Then also give each room its floor (0 ground, 1 first, 2 second, -1 basement or lower ground), read
+   from the headings on the sheet ("Ground Floor", "First Floor") or, without headings, from what the
+   rooms are: the entrance hall and kitchen are on the ground floor, a landing is upstairs.
    If the first image is not a floor plan drawing (a price list, brochure page, site map, certificate
    or photo), set is_floor_plan to false and list no rooms; never invent a layout.
    Give rooms with the same type distinct names (as labelled, e.g. "Bedroom 1", "Bedroom 2").
@@ -258,6 +262,8 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
             name = f"{name} ({rid.rsplit('-', 1)[-1]})"
         by_name.setdefault(name.lower(), rid)
         room: dict[str, Any] = {"id": rid, "name": name, "x": round(x, 3), "y": round(y, 3), "width": round(w, 3), "depth": round(d, 3)}
+        if isinstance(r.get("floor"), int) and not isinstance(r.get("floor"), bool) and -3 <= r["floor"] <= 9:
+            room["floor"] = r["floor"]   # which storey, so the walk-through doesn't join upstairs to downstairs
         if e["box"]:
             room["box"] = [round(v, 4) for v in e["box"]]   # where it is on the plan image, for the walk-through
         rooms.append(room)

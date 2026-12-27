@@ -158,6 +158,30 @@
   }
   $(".app-warnings button").addEventListener("click", () => ($(".app-warnings").hidden = true));
 
+  const head = $(".app-head"), headControls = $(".app-controls");
+  function syncHead() {
+    if (!head) return;
+    const top = head.getBoundingClientRect().top;
+    let bottom = 0;
+    for (const el of head.children) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) bottom = Math.max(bottom, r.bottom - top);
+    }
+    const root = document.documentElement.style;
+    if (bottom) root.setProperty("--head-bottom", Math.ceil(bottom) + "px");
+    if (headControls) {
+      const r = headControls.getBoundingClientRect();
+      if (r.width && r.height) root.setProperty("--head-controls-bottom", Math.ceil(r.bottom - top) + "px");
+    }
+  }
+  if (head && typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(syncHead);
+    ro.observe(head);
+    for (const el of head.children) ro.observe(el);
+  }
+  window.addEventListener("resize", syncHead);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncHead);
+
   // build (or rebuild) every view from P
   function mountAll() {
     T.gen += 1;
@@ -167,6 +191,7 @@
     $(".app-address").textContent = P.address;
     $(".app-sub").textContent = P.subtitle || "";
     $(".app-sub").hidden = !P.subtitle;
+    syncHead();
     showProblems();
     for (const el of [planCard, views.walk, views.photos, views.street]) { el.replaceChildren(); el.className = el.className.split(" ")[0]; }
     T.FloorPlan.mount(planCard, P);

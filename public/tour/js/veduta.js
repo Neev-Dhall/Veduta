@@ -508,9 +508,9 @@
           for (const t of tries) {
             if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < slimPx + 2 * CELL) continue;
             // (a porch or a cupboard can share less wall than a full doorway: it gets a slimmer one, when nothing wider is on offer)
-            const dw = Math.min(doorPx, t.hi - t.lo - 2 * CELL);
+            const dw = Math.max(Math.min(doorPx, t.hi - t.lo - 2 * CELL), (2 * rad + 1) * CELL);   // never narrower than walkable() needs
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
-            const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - dw) / 2;
+            const mid = (t.lo + t.hi) / 2, half = Math.max(0, (t.hi - t.lo - dw) / 2);
             const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
             let at = null, deep = [inPx, inPx];
             for (let d = 0; d <= half; d += CELL) for (const s of d ? [d, -d] : [0]) {

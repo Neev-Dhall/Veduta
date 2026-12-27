@@ -1002,3 +1002,15 @@ def test_storeys_stay_apart_when_the_whole_sheet_is_brought_together():
     rooms = normalize({"plan": {"rooms": rooms_in}, "photos": []}, [])["plan"]["rooms"]
     up, down = ([r for r in rooms if r["floor"] == n] for n in (1, 0))
     assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), rooms
+
+
+def test_a_scattered_storey_with_wide_shallow_captions_is_brought_together():
+    # upstairs names run the full width of each 3 m room but only about half its depth
+    def room(name, x, y, w, d, size, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": size, "depth_m": size, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 200, 200, 5, 0), room("Living room", 250, 50, 200, 200, 5, 0),
+              room("Dining room", 50, 250, 200, 200, 5, 0), room("Study", 250, 250, 200, 200, 5, 0)]
+    first = [room("Bedroom 1", 520, 90, 120, 65, 3, 1), room("Bedroom 2", 860, 90, 120, 65, 3, 1), room("Bedroom 3", 520, 430, 120, 65, 3, 1)]
+    rooms = [r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"] if r["floor"] == 1]
+    assert all(abs(r["width"] - 3) < 0.3 and abs(r["depth"] - 3) < 0.3 for r in rooms), rooms
+    assert max(r["x"] + r["width"] for r in rooms) - min(r["x"] for r in rooms) < 7 and max(r["y"] + r["depth"] for r in rooms) - min(r["y"] for r in rooms) < 7, rooms

@@ -1445,16 +1445,27 @@
   // the message after furnishing outlives the rebuild that applies the furniture
   let lastNote = "", noteTimer = 0;
   function showNote() {
-    const n = document.querySelector(".view-walk .w3-furnish-note");
-    if (!n) return;
-    n.textContent = lastNote;
+    const walk = document.querySelector(".view-walk");
+    if (!walk || T.embedConfig.localOnly) return;
+    let n = walk.querySelector(".w3-furnish-note");
+    if (!n) {
+      n = document.createElement("p"); n.className = "w3-furnish-note"; n.setAttribute("role", "status"); n.setAttribute("aria-live", "polite");
+      walk.appendChild(n);
+    }
+    if (n.textContent !== lastNote) n.textContent = lastNote;
   }
   // progress stays up until the next message; a result (done) clears itself once there has been time to read it
+  // (counted from when it is painted: the rebuild before it can hold up drawing for seconds)
   const NOTE_MS = 12000;
   function say(text, done = false) {
     clearTimeout(noteTimer);
     lastNote = text; showNote();
-    if (done) noteTimer = setTimeout(() => say(""), NOTE_MS);
+    if (!done) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (lastNote !== text) return;
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => say(""), NOTE_MS);
+    }));
   }
   function addFurnishButton() {
     if (T.embedConfig.localOnly) return;
@@ -1462,8 +1473,7 @@
     if (!P || !style || style.querySelector(".w3-furnish")) return;
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "w3-deco w3-furnish"; btn.textContent = "Furnish from photos";
-    const note = document.createElement("p"); note.className = "w3-furnish-note"; note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
-    style.insertBefore(btn, style.querySelector("p")); walk.appendChild(note);
+    style.insertBefore(btn, style.querySelector("p"));
     let roomId = null;
     const update = (id) => {
       roomId = id;
@@ -1566,5 +1576,5 @@
     if (pos && T.walkTo) T.walkTo(pos.x, pos.y, (pos.heading * 180) / Math.PI);   // stay where you were standing
     say(`Placed ${pieces} pieces${pictures ? ` and ${pictures} picture${pictures > 1 ? "s" : ""}` : ""} from your photos, approximately. Move them with Arrange furniture.`, true);
   }
-  T.on("tour:built", () => { if (!T.embedConfig) return; setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
+  T.on("tour:built", () => { if (!T.embedConfig) return; showNote(); setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
 })();

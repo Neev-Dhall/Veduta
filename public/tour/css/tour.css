@@ -539,7 +539,7 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
 
 /* a phone on its side: one swipeable row of buttons, and the room's viewpoints beside the walking circle */
 @media (min-width: 641px) and (max-height: 480px) and (pointer: coarse) {
-  .app-sub, .w3-photos { display: none; }
+  .app-sub, body:has(.mode-inside:not([hidden])) .w3-photos { display: none; }
   .w3-style { left: 0; right: 0; top: 68px; max-width: none; padding: 0 var(--gap); flex-flow: row nowrap; justify-content: flex-start; align-items: center; overflow-x: auto; scrollbar-width: none; pointer-events: none; }
   .w3-style::-webkit-scrollbar { display: none; }
   .w3-style > * { flex: none; pointer-events: auto; }
@@ -561,6 +561,8 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
 @media (max-width: 640px) and (max-height: 380px) and (orientation: landscape) and (pointer: coarse) {
   .w3 .w3-dock { left: calc(var(--gap) + 108px); bottom: var(--gap); max-width: calc(100% - 3 * var(--gap) - 208px); gap: 6px; }
   .w3-room { font-size: 20px; }
+}
+@media (max-width: 640px) and (max-height: 380px) and (orientation: landscape) and (pointer: coarse), (min-width: 641px) and (max-height: 480px) and (pointer: coarse) {
   .w3-photos { max-width: 100%; padding: 4px; }
   .w3-photos-title { display: none; }
   .w3-thumbs img, .w3-thumbs button img { width: 48px; height: 32px; }

@@ -221,12 +221,51 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
             w, d = e["w"] or (e["box"][2] - e["box"][0]) * mx, e["d"] or (e["box"][3] - e["box"][1]) * my
             cx, cy = (e["box"][0] + e["box"][2]) / 2, (e["box"][1] + e["box"][3]) / 2
             e["box"] = [cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2]
+    # A well-boxed storey can hide a scattered one on the same sheet, or stop the whole-sheet shrink early:
+    # check each storey on its own and bring together any that is still scattered or still caption-boxed.
+    storeys: dict[Any, list[dict[str, Any]]] = {}
+    for e in boxed:
+        storeys.setdefault(e["r"].get("floor") or 0, []).append(e)
+    if len(storeys) > 1:
+        for group in storeys.values():
+            skx, sky = _caption_scale(group, mx, my)
+            sized = [e for e in group if e["w"] and e["d"]]
+            area = sum(e["w"] * e["d"] for e in sized)
+            caption_only = (
+                min(skx, sky) >= 0.95
+                and len(sized) >= 2
+                and len(sized) >= 0.6 * len(group)
+                and sum((e["box"][2] - e["box"][0]) * mx * (e["box"][3] - e["box"][1]) * my for e in sized) < 0.5 * area
+                and _caption_overlap(sized, mx, my, 1.0, 1.0) <= 0.05 * area
+            )
+            if min(skx, sky) < 0.95 or caption_only:
+                if min(skx, sky) >= 0.95:
+                    skx = sky = 1.0
+                cxs = [(e["box"][0] + e["box"][2]) / 2 for e in group]
+                cys = [(e["box"][1] + e["box"][3]) / 2 for e in group]
+                gx, gy = (min(cxs) + max(cxs)) / 2, (min(cys) + max(cys)) / 2
+                for e in group:
+                    cx, cy = (e["box"][0] + e["box"][2]) / 2, (e["box"][1] + e["box"][3]) / 2
+                    ncx, ncy = gx + (cx - gx) * skx, gy + (cy - gy) * sky
+                    w = e["w"] or (e["box"][2] - e["box"][0]) * mx * skx
+                    d = e["d"] or (e["box"][3] - e["box"][1]) * my * sky
+                    e["box"] = [ncx - w / mx / 2, ncy - d / my / 2, ncx + w / mx / 2, ncy + d / my / 2]
     for e in boxed:
         x0, y0, x1, y1 = e["box"]
         e["x"], e["y"], e["w"], e["d"] = x0 * mx, y0 * my, (x1 - x0) * mx, (y1 - y0) * my
         e["box"] = [min(1.0, max(0.0, v)) for v in e["box"]]   # (a room can reach past the paper; its box can't)
         e["placed"] = True
     return mx, my
+
+
+def _caption_rects(sized: list[dict[str, Any]], mx: float, my: float, kx: float, ky: float) -> list[tuple[float, float, float, float]]:
+    mid = [((e["box"][0] + e["box"][2]) / 2 * mx * kx, (e["box"][1] + e["box"][3]) / 2 * my * ky, e["w"] / 2, e["d"] / 2) for e in sized]
+    return [(x - w, y - d, x + w, y + d) for x, y, w, d in mid]
+
+
+def _caption_overlap(sized: list[dict[str, Any]], mx: float, my: float, kx: float, ky: float) -> float:
+    rs = _caption_rects(sized, mx, my, kx, ky)
+    return sum(max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])) for i, a in enumerate(rs) for b in rs[i + 1:])
 
 
 def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[float, float]:
@@ -239,16 +278,8 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[f
         return 1.0, 1.0
     area = sum(e["w"] * e["d"] for e in sized)
 
-    def rects(kx: float, ky: float) -> list[tuple[float, float, float, float]]:
-        mid = [((e["box"][0] + e["box"][2]) / 2 * mx * kx, (e["box"][1] + e["box"][3]) / 2 * my * ky, e["w"] / 2, e["d"] / 2) for e in sized]
-        return [(x - w, y - d, x + w, y + d) for x, y, w, d in mid]
-
-    def overlap(kx: float, ky: float) -> float:
-        rs = rects(kx, ky)
-        return sum(max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])) for i, a in enumerate(rs) for b in rs[i + 1:])
-
     storeys: dict[Any, list[tuple[float, float, float, float]]] = {}   # drawn apart on the sheet: the paper between them is not a gap
-    for e, r in zip(sized, rects(1.0, 1.0)):
+    for e, r in zip(sized, _caption_rects(sized, mx, my, 1.0, 1.0)):
         storeys.setdefault(e["r"].get("floor") or 0, []).append(r)   # (no label: ground floor, as in the walk-through)
     spanned = sum((max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)) for rs in storeys.values())
     if area >= 0.5 * spanned:
@@ -259,9 +290,9 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[f
     moved = True
     while moved:
         moved = False
-        if kx * 0.98 >= least_x and overlap(kx * 0.98, ky) <= 0.05 * area:
+        if kx * 0.98 >= least_x and _caption_overlap(sized, mx, my, kx * 0.98, ky) <= 0.05 * area:
             kx, moved = kx * 0.98, True
-        if ky * 0.98 >= least_y and overlap(kx, ky * 0.98) <= 0.05 * area:
+        if ky * 0.98 >= least_y and _caption_overlap(sized, mx, my, kx, ky * 0.98) <= 0.05 * area:
             ky, moved = ky * 0.98, True
     return kx, ky
 

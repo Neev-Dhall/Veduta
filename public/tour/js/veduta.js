@@ -485,7 +485,7 @@
       share.forEach((m, i) => { let most = 0; for (const [k, v] of m) if (v > most) { most = v; main[i] = k; } });
       return { id, main, got: rooms.map((r, i) => { const start = startOf.get(storey(r)); return settled.has(i) || i === start || (all[i] > 0 && (share[i].get(main[start]) || 0) >= all[i] * 0.35); }) };
     };
-    const gapMax = 0.7 / mpp, nearMax = 1.5 / mpp, farMax = 3 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
+    const gapMax = 0.7 / mpp, nearMax = 1.5 / mpp, farMax = 3 / mpp, doorPx = 0.85 / mpp, slimPx = 0.6 / mpp, inPx = 0.45 / mpp;
     const settled = new Set();   // rooms already joined up around an earlier start on their storey
     const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice in the same spot
     let cut = 0;
@@ -506,9 +506,11 @@
             { horiz: true, gap: Math.max(vy0 - uy1, uy0 - vy1), lo: Math.max(ux0, vx0), hi: Math.min(ux1, vx1), a: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.min(uy1, vy0) : Math.min(vy1, uy0), b: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.max(uy1, vy0) : Math.max(vy1, uy0) },
           ];
           for (const t of tries) {
-            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL) continue;
+            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < slimPx + 2 * CELL) continue;
+            // (a porch or a cupboard can share less wall than a full doorway: it gets a slimmer one, when nothing wider is on offer)
+            const dw = Math.min(doorPx, t.hi - t.lo - 2 * CELL);
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
-            const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - doorPx) / 2;
+            const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - dw) / 2;
             const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
             let at = null, deep = [inPx, inPx];
             for (let d = 0; d <= half; d += CELL) for (const s of d ? [d, -d] : [0]) {
@@ -517,16 +519,16 @@
             }
             // a passage (up to 3 m: an unlabelled hall or stairs between them) where the rooms were measured too far apart, but only if there's nothing nearer, and one over 1.5 m only as a last resort; and people
             // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
-            const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0) - (t.gap > nearMax ? 2000 : 0);
+            const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0) - (t.gap > nearMax ? 2000 : 0) - (dw < doorPx ? 100 : 0);
             const spot = at !== null ? at : mid, key = `${ui} ${vi} ${t.horiz} ${Math.round(spot / CELL)}`;
             // a passage across open space mustn't run through a room on another storey (storeys are drawn side by side)
             let through = false;
-            if (t.gap > 0) for (let q = t.a; q <= t.b && !through; q += CELL) for (let w = spot - doorPx / 2; w <= spot + doorPx / 2; w += CELL) {
+            if (t.gap > 0) for (let q = t.a; q <= t.b && !through; q += CELL) for (let w = spot - dw / 2; w <= spot + dw / 2; w += CELL) {
               const cx = Math.floor((t.horiz ? w : q) / CELL), cy = Math.floor((t.horiz ? q : w) / CELL), o = cx < 0 || cy < 0 || cx >= GW || cy >= GH ? -1 : owner[cy * GW + cx];
               if (o >= 0 && storey(rooms[o]) !== storey(u)) { through = true; break; }
             }
             if (through) continue;
-            if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key };
+            if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key, dw };
           }
         });
       });
@@ -542,8 +544,8 @@
         continue;
       }
       tried.add(best.key);
-      const { t, at, deep } = best, a = t.a - deep[0], b = t.b + deep[1];
-      const [x0, x1, y0, y1] = t.horiz ? [at - doorPx / 2, at + doorPx / 2, a, b] : [a, b, at - doorPx / 2, at + doorPx / 2];
+      const { t, at, deep, dw } = best, a = t.a - deep[0], b = t.b + deep[1];
+      const [x0, x1, y0, y1] = t.horiz ? [at - dw / 2, at + dw / 2, a, b] : [a, b, at - dw / 2, at + dw / 2];
       for (let y = Math.max(0, Math.floor(y0 / CELL)); y <= Math.min(GH - 1, Math.floor(y1 / CELL)); y++)
         for (let x = Math.max(0, Math.floor(x0 / CELL)); x <= Math.min(GW - 1, Math.floor(x1 / CELL)); x++) g[y * GW + x] = 2;
       if (t.gap > 0) {   // walls down both sides of it where it crosses open space

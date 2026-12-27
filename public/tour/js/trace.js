@@ -44,7 +44,8 @@
     const paper = Math.min(pr, pg, pb) < 236 && pr + pg + pb > 380;
     for (let i = 0; i < N; i++) {
       let r = px[i * 4], g2 = px[i * 4 + 1], b = px[i * 4 + 2], s = r + g2 + b;
-      const raw = s;   // (ink dark enough to be a wall on white paper is one on any paper)
+      // (grey or black ink dark enough to be a wall on white paper is one on any paper; coloured shading is not)
+      const raw = Math.max(r, g2, b) - Math.min(r, g2, b) <= 24 ? s : 765;
       if (paper) {
         const fr = Math.min(1, r / pr), fg = Math.min(1, g2 / pg), fb = Math.min(1, b / pb);
         r = fr * 255; g2 = fg * 255; b = fb * 255;
@@ -244,8 +245,9 @@
           let last = -1; for (let y = 0; y < h; y++) { const i = y * w + x, d = drawing(i); if (d >= 0) last = d; see[2][i] = last; }
           last = -1; for (let y = h - 1; y >= 0; y--) { const i = y * w + x, d = drawing(i); if (d >= 0) last = d; see[3][i] = last; }
         }
-        // (the strip is no wider than the doorways just closed, or the flood would have run down it; a room whose
-        // own outline is in several pieces, broken by open archways, is wider than that both ways)
+        // (the strip is no wider than the doorways just closed, or the flood would have run down it, though it
+        // may turn corners between staggered storeys; a room whose own outline is in several pieces, broken by
+        // open archways, is wider than that both ways)
         const sc = components(shut, w, h, false), between = new Uint32Array(sc.sizes.length);
         const x0 = new Int32Array(sc.sizes.length).fill(w), x1 = new Int32Array(sc.sizes.length), y0 = new Int32Array(sc.sizes.length).fill(h), y1 = new Int32Array(sc.sizes.length);
         for (let i = 0; i < N; i++) {
@@ -258,7 +260,7 @@
         }
         for (let i = 0; i < N; i++) {
           const k = sc.lab[i];
-          if (shut[i] && between[k] > sc.sizes[k] * 0.5 && Math.min(x1[k] - x0[k], y1[k] - y0[k]) <= R * 2 + 2) outside[i] = 1;
+          if (shut[i] && between[k] > sc.sizes[k] * 0.5 && (Math.min(x1[k] - x0[k], y1[k] - y0[k]) <= R * 2 + 2 || sc.sizes[k] <= (R + 1) * (x1[k] - x0[k] + y1[k] - y0[k]))) outside[i] = 1;
         }
       }
     }

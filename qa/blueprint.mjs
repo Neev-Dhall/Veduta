@@ -87,6 +87,30 @@ for (const c of CASES) {
   assert.equal(rooms[2].src.floor, 1, "landing beside an upstairs bedroom should be upstairs");
 }
 
+// A store sharing less wall with the hall than a full doorway needs gets one slim doorway, not a second one elsewhere; nor does a full one on a coarse grid.
+{
+  const CELL = 2;
+  for (const [cm, share] of [[0.08, 0.77], [0.11, 0.83], [0.12, 0.88], [0.22, 1.35]]) {
+    const mpp = cm / CELL, GW = Math.ceil(10 / cm), GH = Math.ceil(8 / cm), g = new Uint8Array(GW * GH).fill(1);
+    const rooms = [["hall", 1, 3, 4, 4.5], ["store", 4 - share, 4.5, 6, 6.5], ["living", 4, 1, 9, 4.5]].map(([type, x0, y0, x1, y1]) => ({ id: type, name: type, type, src: {}, px: [x0, y0, x1, y1].map((v) => v / mpp), area: ((x1 - x0) * (y1 - y0)) / mpp / mpp }));
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      const px = (x + 0.5) * CELL, py = (y + 0.5) * CELL, wall = Math.max(0.06, cm / 2) / mpp;
+      if (rooms.some(({ px: [x0, y0, x1, y1] }) => px > x0 + wall && px < x1 - wall && py > y0 + wall && py < y1 - wall)) g[y * GW + x] = 0;
+    }
+    assert.equal(tourWin.Tour.vedutaInternals.ensureConnected({ GW, GH, CELL, g }, rooms, mpp), 2, `${share} m of shared wall at ${cm} m a cell: hall to store and hall to living should be the only doorways cut`);
+  }
+}
+
+// On rectangle-only plans the outside walls are one cell thick: a doorway at the end of a short shared wall must not open them.
+for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (const flip of [false, true]) {
+  const I = tourWin.Tour.vedutaInternals, at = (id, name, x, y, width, depth) => (flip ? { id, name, x: y, y: x, width: depth, depth: width, floor: 0 } : { id, name, x, y, width, depth, floor: 0 });
+  const plan = { width: flip ? 4 : 9, depth: flip ? 9 : 4, rooms: [at("hall", "Hall", 0, 0, 3 + off, 2), at("store", "Store", 3 + off - share, 2, 3, 2)] };
+  const rooms = plan.rooms.map((r) => ({ id: r.id, name: r.name, type: I.typeOf(r.name), src: r })), { tr, mpp } = I.syntheticModel(plan, rooms), before = tr.g.slice();
+  I.ensureConnected(tr, rooms, mpp);
+  const gap = tr.g.some((v, i) => v === 2 && before[i] === 1 && [i - 1, i + 1, i - tr.GW, i + tr.GW].some((j) => tr.g[j] === 0));
+  assert.ok(!gap, `${share} m of shared wall${flip ? ", turned" : ""}: the doorway should not leave a gap to the outside`);
+}
+
 // Compact bathrooms on rectangle-only plans must keep a toilet and basin (never a bare shower, or bath/shower without a toilet).
 {
   const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth });

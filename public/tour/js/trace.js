@@ -44,12 +44,13 @@
     const paper = Math.min(pr, pg, pb) < 236 && pr + pg + pb > 380;
     for (let i = 0; i < N; i++) {
       let r = px[i * 4], g2 = px[i * 4 + 1], b = px[i * 4 + 2], s = r + g2 + b;
+      const raw = s;   // (ink dark enough to be a wall on white paper is one on any paper)
       if (paper) {
         const fr = Math.min(1, r / pr), fg = Math.min(1, g2 / pg), fb = Math.min(1, b / pb);
         r = fr * 255; g2 = fg * 255; b = fb * 255;
         s = (r + g2 + b + 765 * Math.min(fr, fg, fb)) / 2;
       }
-      dark[i] = s < 330 ? 1 : 0; line[i] = s < 600 ? 1 : 0;
+      dark[i] = Math.min(s, raw) < 330 ? 1 : 0; line[i] = s < 600 ? 1 : 0;
       // coloured room fills (many plans tint rooms) count as indoors
       tint[i] = s >= 600 && s < 742 && Math.max(r, g2, b) - Math.min(r, g2, b) > 10 ? 1 : 0;
     }
@@ -243,14 +244,22 @@
           let last = -1; for (let y = 0; y < h; y++) { const i = y * w + x, d = drawing(i); if (d >= 0) last = d; see[2][i] = last; }
           last = -1; for (let y = h - 1; y >= 0; y--) { const i = y * w + x, d = drawing(i); if (d >= 0) last = d; see[3][i] = last; }
         }
+        // (the strip is no wider than the doorways just closed, or the flood would have run down it; a room whose
+        // own outline is in several pieces, broken by open archways, is wider than that both ways)
         const sc = components(shut, w, h, false), between = new Uint32Array(sc.sizes.length);
+        const x0 = new Int32Array(sc.sizes.length).fill(w), x1 = new Int32Array(sc.sizes.length), y0 = new Int32Array(sc.sizes.length).fill(h), y1 = new Int32Array(sc.sizes.length);
         for (let i = 0; i < N; i++) {
           if (!shut[i]) continue;
+          const k = sc.lab[i], x = i % w, y = (i / w) | 0;
+          if (x < x0[k]) x0[k] = x; if (x > x1[k]) x1[k] = x; if (y < y0[k]) y0[k] = y; if (y > y1[k]) y1[k] = y;
           let first = -1, mixed = 0;
           for (const s of see) { const d = s[i]; if (d < 0) continue; if (first < 0) first = d; else if (d !== first) mixed = 1; }
           between[sc.lab[i]] += mixed;
         }
-        for (let i = 0; i < N; i++) if (shut[i] && between[sc.lab[i]] > sc.sizes[sc.lab[i]] * 0.5) outside[i] = 1;
+        for (let i = 0; i < N; i++) {
+          const k = sc.lab[i];
+          if (shut[i] && between[k] > sc.sizes[k] * 0.5 && Math.min(x1[k] - x0[k], y1[k] - y0[k]) <= R * 2 + 2) outside[i] = 1;
+        }
       }
     }
     // 2 px cells: 1 wall, 2 indoor floor, 0 outside

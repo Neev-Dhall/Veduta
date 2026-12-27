@@ -96,6 +96,16 @@ for (const id of cases.length ? cases : ["sample"]) {
     let leavesMesh = null;
     w.scene.traverse((o) => { if (o.name === "door-leaves") leavesMesh = o; });
     if (db) for (let idx = 0; idx < db.length; idx++) if (db[idx] && w.free(((idx % gw) + 0.5) * cs, (Math.floor(idx / gw) + 0.5) * cs)) { bad.push("door leaf walk collision missing"); break; }
+    if (db && db.some(Boolean)) {   // no door leaf may cut off floor you could walk to without it
+      const leaves = db.slice(), flood = () => {
+        const area = Int32Array.from(db, (_, i) => (w.free(((i % gw) + 0.5) * cs, (Math.floor(i / gw) + 0.5) * cs) ? 0 : -1)), sizes = [0];
+        for (let i = 0; i < area.length; i++) if (!area[i]) { const todo = [i], n = sizes.length; area[i] = n; sizes.push(0); while (todo.length) { const k = todo.pop(); sizes[n]++; for (const q of [k - 1, k + 1, k - gw, k + gw]) if (area[q] === 0) { area[q] = n; todo.push(q); } } }
+        return { area, sizes };
+      };
+      const shut = flood(); db.fill(0); const clear = flood(); db.set(leaves);
+      const parts = new Map(); shut.area.forEach((n, i) => { if (n > 0 && shut.sizes[n] * cs * cs >= 0.1) parts.set(n, [clear.area[i], i]); });
+      const seen = new Set(); for (const [was, i] of parts.values()) { if (seen.has(was)) { const r = Tour.roomAtPoint(P, ((i % gw) + 0.5) * P.model.cell, (Math.floor(i / gw) + 0.5) * P.model.cell); bad.push("a door leaf cuts off part of " + (r ? r.id : "the floor")); } seen.add(was); }
+    }
     for (const r of P.rooms) {
       const same = !was || was.floor === r.floor; was = r; Tour.emit("tour:room", { roomId: r.id }); const t = w.trip; spots[r.id] = t ? { ...t.to } : { ...w.at, pitch: -0.05 }; if (t) Tour.walkTo(t.to.x / s, t.to.z / s, 0, -4, false); else if (same && Tour.roomAtPoint(P, w.at.x / s, w.at.z / s) !== r) jumps.push(r.id);
       if (leavesMesh) {

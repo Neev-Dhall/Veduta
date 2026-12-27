@@ -137,7 +137,8 @@
 
       // Walls, floors, skirting and doorways (shell3d.js). The flat plane underneath is only for picking a spot to walk to.
       const punched = M.windows === "punched", SILL = 0.9, HEAD = Math.min(2.1, H - 0.3);
-      const shell = T.Shell3D.build({ THREE, G, GW, GH, cs, H, M, P, s, surfaces, hdr: !!(FX && FX.hdr), punched });
+      const built = T.buildFurniture && P.furnishing ? T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso: anis, baked }) : null;
+      const shell = T.Shell3D.build({ THREE, G, GW, GH, cs, H, M, P, s, surfaces, hdr: !!(FX && FX.hdr), punched, taken: built && built.blocked });
       scene.add(shell.group);
       const wallMesh = shell.wallMesh;
       const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({ visible: false }));
@@ -461,8 +462,7 @@
       // ---- Furniture ----
       // F holds the furniture now in the scene; Arrange swaps in a live, movable copy while you rearrange
       const F = { group: null, blocked: null };
-      if (T.buildFurniture && P.furnishing) {
-        const built = T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso: anis, baked });
+      if (built) {
         F.group = built.group; F.blocked = built.blocked; F.lamps = built.lamps;
         scene.add(F.group);
       }

@@ -86,7 +86,7 @@
   T.Shell3D = {
     doorways, geometry, boxQuads, moulding, corniceProfile,
     build(o) {
-      const { THREE, G, GW, GH, cs, H, M, P, s, surfaces, hdr, punched } = o;
+      const { THREE, G, GW, GH, cs, H, M, P, s, surfaces, hdr, punched, taken } = o;
       const at = (x, z) => (x < 0 || z < 0 || x >= GW || z >= GH ? 0 : G[z * GW + x]);
       const lin = (hex) => new THREE.Color(hex).convertSRGBToLinear();
       const group = new THREE.Group();
@@ -159,6 +159,40 @@
         return [f.x * s - hw, f.y * s - hd, f.x * s + hw, f.y * s + hd];
       }).filter(Boolean) : [];
       const hitsFurn = (px, pz) => furnRects.some((r) => px >= r[0] - 0.04 && px <= r[2] + 0.04 && pz >= r[1] - 0.04 && pz <= r[3] + 0.04);
+      const leafCells = (hx, hz, ang, leafW) => {
+        const c = Math.cos(ang), sn = Math.sin(ang), out = new Set();
+        for (let t = 0.12; t <= 1.0; t += 0.05) for (const off of [-0.03, 0, 0.03]) {
+          const cx = Math.floor((hx + t * leafW * c - off * sn) / cs), cz = Math.floor((hz + t * leafW * sn + off * c) / cs);
+          if (cx >= 0 && cz >= 0 && cx < GW && cz < GH) out.add(cz * GW + cx);
+        }
+        return out;
+      };
+      // would a leaf there cut off floor you could walk to before? (the same body as walk3d.js: 0.22 m round)
+      const BODY = [[0, 0], ...Array.from({ length: 8 }, (_, a) => [Math.cos((a * Math.PI) / 4) * 0.22, Math.sin((a * Math.PI) / 4) * 0.22])];
+      const shut = Uint8Array.from({ length: GW * GH }, (_, i) => (at(i % GW, Math.floor(i / GW)) < 2 || (taken && taken[i]) ? 1 : 0));
+      const standing = (extra) => {   // each walkable stretch of floor gets a number, from 1; and their sizes in cells
+        const area = new Int32Array(GW * GH), sizes = [0], bar = (i) => shut[i] || doorBlocked[i] || (extra && extra.has(i));
+        for (let i = 0; i < area.length; i++) {
+          const x = ((i % GW) + 0.5) * cs, z = (Math.floor(i / GW) + 0.5) * cs;
+          if (BODY.some(([bx, bz]) => { const cx = Math.floor((x + bx) / cs), cz = Math.floor((z + bz) / cs); return cx < 0 || cz < 0 || cx >= GW || cz >= GH || bar(cz * GW + cx); })) area[i] = -1;
+        }
+        for (let i = 0; i < area.length; i++) {
+          if (area[i]) continue;
+          const n = sizes.length, todo = [i]; area[i] = n; sizes.push(0);
+          while (todo.length) { const k = todo.pop(); sizes[n]++; for (const q of [k - 1, k + 1, k - GW, k + GW]) if (area[q] === 0) { area[q] = n; todo.push(q); } }
+        }
+        return { area, sizes };
+      };
+      let clearFloor = null;
+      const cutsOff = (cells) => {
+        clearFloor = clearFloor || standing();
+        const now = standing(cells), main = new Map();
+        return now.area.some((n, i) => {
+          if (n < 1 || now.sizes[n] * cs * cs < 0.1) return false;   // a sliver behind the door doesn't matter
+          const was = clearFloor.area[i]; if (!main.has(was)) main.set(was, n);
+          return main.get(was) !== n;
+        });
+      };
       const addDoorLeaf = (d, x0, x1, z0, z1, LI) => {
         const w = d.along === "x" ? x1 - x0 : z1 - z0;
         if (w < 0.62 || w > 1.18) return;
@@ -204,16 +238,13 @@
           const nearView = ((room && room.views) || []).some((v) => Math.hypot(v.x * s - mx, v.y * s - mz) < 0.75 || Math.hypot(v.x * s - tx, v.y * s - tz) < 0.75);
           let sc = privacy(room) + (!indoorAtM(wallCheckX, wallCheckZ) ? 10 : 0) - (nearView ? 18 : 0);
           if (tight && osz.area > sz.area * 1.25 && osz.min >= 1.5 && !mainLiving(other)) sc -= 35;
-          if (!best || sc > best.sc) best = { hx, hz, ang, sc };
+          if (best && sc <= best.sc) continue;
+          const cells = leafCells(hx, hz, ang, leafW);
+          if (!cutsOff(cells)) best = { hx, hz, ang, sc, cells };
         }
         if (!best) return;
         const { hx, hz, ang } = best, S = Math.min(0.11, leafW * 0.16), T2 = 0.02, P2 = 0.011;
-        const bc = Math.cos(ang), bs = Math.sin(ang);
-        for (let t = 0.12; t <= 1.0; t += 0.05) for (const off of [-0.03, 0, 0.03]) {
-          const cx = Math.floor((hx + t * leafW * bc - off * bs) / cs);
-          const cz = Math.floor((hz + t * leafW * bs + off * bc) / cs);
-          if (cx >= 0 && cz >= 0 && cx < GW && cz < GH) doorBlocked[cz * GW + cx] = 2;
-        }
+        best.cells.forEach((i) => { doorBlocked[i] = 1; }); clearFloor = null;
         // recessed 2-panel door leaf
         rotBoxQuads(leaf, hx, hz, ang, 0, leafW, 0.008, leafH, -P2, P2);
         rotBoxQuads(leaf, hx, hz, ang, 0, S, 0.008, leafH, -T2, T2);

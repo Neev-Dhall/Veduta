@@ -226,12 +226,13 @@
   // every place along the walls, clear of the doors and of the space needed to stand at each one. A room that's nearly
   // all doorways gets a second try right up to the door frames, then one where the bath may take the edge of a doorway
   // as long as 0.6 m of it stays open.
-  function suite(S) {
+  function suite(S, wcOnly) {
+    const want = wcOnly || S.area < 2.5 ? 2 : 3;
     let most = null;
-    for (const [side, open] of [[0.17, 0], [0.02, 0], [0.02, 0.6]]) { const q = suiteOf(S, side, open); if (q && q.length === 3) return q; if (q && (!most || q.length > most.length)) most = q; if (S.area < 2.5 && most) break; }
+    for (const [side, open] of [[0.17, 0], [0.02, 0], [0.02, 0.6]]) { const q = suiteOf(S, side, open, wcOnly); if (q && q.length >= want) return q; if (q && (!most || q.length > most.length)) most = q; }
     return most;
   }
-  function suiteOf(S, side, open) {
+  function suiteOf(S, side, open, wcOnly) {
     const small = S.area < 5.5, door = small ? 0.27 : 0.53, stand = small ? 0.25 : 0.62, E = S.walls.map((w) => 0.02 + S.proud(w.s)), len = (s) => (s % 2 ? S.D : S.W);
     const rect = (s, t, w, d) => (s === 0 ? [t - w / 2, E[0], t + w / 2, E[0] + d] : s === 2 ? [t - w / 2, S.D - E[2] - d, t + w / 2, S.D - E[2]] : s === 1 ? [S.W - E[1] - d, t - w / 2, S.W - E[1], t + w / 2] : [E[3], t - w / 2, E[3] + d, t + w / 2]);
     const front = (s, r) => (s === 0 ? [r[0], r[3], r[2], r[3] + stand] : s === 2 ? [r[0], r[1] - stand, r[2], r[1]] : s === 1 ? [r[0] - stand, r[1], r[0], r[3]] : [r[2], r[1], r[2] + stand, r[3]]);
@@ -253,7 +254,7 @@
       return out;
     };
     const ok = (a, b) => !hit(a.r, b.r) && !hit(a.r, b.f) && !hit(a.f, b.r);
-    const wet = S.area < 2.5 ? [] : [[1.7, 0.75, 0.9], [1.6, 0.7, 0.7], [1.5, 0.7, 0.5]].flatMap(([w, d, v]) => spots("bath", w, d, true).map((q) => Object.assign(q, { v: S.area < 3.1 ? 0.2 : v })))
+    const wet = wcOnly || S.area < 2.5 ? [] : [[1.7, 0.75, 0.9], [1.6, 0.7, 0.7], [1.5, 0.7, 0.5]].flatMap(([w, d, v]) => spots("bath", w, d, true).map((q) => Object.assign(q, { v: S.area < 3.1 ? 0.2 : v })))
       .concat([[0.9, 0.9, 0.55], [0.8, 0.8, 0.4]].flatMap(([w, d, v]) => spots("shower", w, d, true).map((q) => Object.assign(q, { v }))));
     const wcs = spots("wc", 0.42, 0.72), basins = [S.area > 6.5 ? 1.3 : 0, S.area > 3.6 ? 0.9 : 0, 0.62, 0.48].filter(Boolean).flatMap((w) => spots("vanity", w, 0.55));
     let best = null;
@@ -348,8 +349,9 @@
     },
     bathroom(S, L, _home, room) {
       const tile = ((L && L.rooms && room && L.rooms[room.id] && L.rooms[room.id].tiles) || (room && room.tiles)) === "none" ? 0 : 0.02;
-      const set = suite(S);
-      if (set && (set.length === 3 || (set.length === 2 && S.area < 2.5))) {
+      const wcOnly = /\b(wc|w\.c\.|toilet|cloak(?:room)?|powder|lavatory|loo)\b/i.test((room && room.name) || "") && !/bath|shower|en.?suite/i.test((room && room.name) || "");
+      const set = suite(S, wcOnly);
+      if (set && (set.length >= 2 || (set.length === 1 && !wcOnly && S.area >= 1.9))) {
         for (const q of set) S.put(q.type, q.s, q.t, q.d / 2 + q.e, Object.assign({ sure: true }, q.type === "bath" ? { len: q.w, w: q.d } : q.type === "shower" ? { w: q.w, d: q.d } : q.type === "vanity" ? { len: q.w, basins: q.w > 1.2 ? 2 : 1 } : {}));
         // a towel rail on a bare stretch of wall
         const bare = [0, 1, 2, 3].flatMap((s) => S.walls[s].solid.flatMap(([a, b]) => { let from = a; const cuts = set.filter((q) => { const n = s === 0 ? q.r[1] < 0.4 : s === 2 ? q.r[3] > S.D - 0.4 : s === 1 ? q.r[2] > S.W - 0.4 : q.r[0] < 0.4; return n; }).map((q) => (s % 2 ? [q.r[1], q.r[3]] : [q.r[0], q.r[2]])).sort((x, y) => x[0] - y[0]), out = []; for (const c of cuts.concat([[b, b]])) { if (Math.min(c[0], b) - from > 0.7) out.push({ s, t: (from + Math.min(c[0], b)) / 2, l: Math.min(c[0], b) - from }); from = Math.max(from, c[1]); } return out; })).sort((x, y) => y.l - x.l)[0];
@@ -357,7 +359,7 @@
         return;
       }
       // a cloakroom: the WC on the wall away from the door, and a small basin if there's a wall for it
-      if (S.area < 1.9) {
+      if (S.area < 1.9 || wcOnly) {
         const k = [0, 1, 2, 3].map((s) => ({ s, q: S.span(s, "clear"), d: S.walls[s].doors.length, o: S.walls[(s + 2) % 4].doors.length })).filter((e) => size(e.q) > 0.44).sort((a, b) => a.d - b.d || b.o - a.o || S.across(b.s) - S.across(a.s))[0]; if (!k) return;
         S.put("wc", k.s, mid(k.q), 0.37, { fromPlan: true });
         const n = [(k.s + 1) % 4, (k.s + 3) % 4].map((s) => ({ s, q: S.span(s) })).filter((e) => size(e.q) > 1.3 && S.across(e.s) > 1.0)[0]; if (n) S.put("vanity", n.s, k.s === 0 || k.s === 3 ? n.q[1] - 0.3 : n.q[0] + 0.3, 0.25, { len: 0.45, basins: 1 }); return;

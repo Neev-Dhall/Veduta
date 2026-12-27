@@ -1,5 +1,7 @@
 // Node 22.18+: node qa/blueprint.mjs
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
 import { CASES } from "./cases.js";
 import { blueprint, detectRooms, traceId } from "../src/lib/blueprint.ts";
 import { tidyPlan } from "../src/lib/tidyPlan.ts";
@@ -44,4 +46,23 @@ for (let y = 30; y < 370; y++) for (let x = 30; x < 610; x++) {
 const result = await detectRooms(image);
 assert.equal(result.rooms.length, 2);
 assert(blueprint(result.rooms, result.metres, 640 / 400));
-console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank and divided raster plans.`);
+
+// Rectangle-only (synthetic) plans must keep a toilet in every bathroom, WC and cloakroom.
+const tourWin = { Tour: { on() {}, emit() {}, register() {}, uploadsInternals: {}, roomAtPoint: () => null }, TOUR_CONFIG: {}, addEventListener() {} };
+const tourCtx = { window: tourWin, document: { createElement: () => ({ getContext: () => null }), querySelector: () => null, querySelectorAll: () => [] }, location: { search: "" }, URLSearchParams, console: { ...console, info() {}, warn() {} }, Math, Set, Map, Array, Object, Number, String, Boolean, RegExp, JSON, Float32Array, Uint8Array, Int32Array, Uint32Array, Uint16Array, isFinite, isNaN, parseFloat, parseInt, Promise, setTimeout, clearTimeout };
+for (const filePath of ["trace.js", "look.js", "interior.js", "uploads.js", "veduta.js"]) {
+  vm.runInNewContext(fs.readFileSync(new URL(`../public/tour/js/${filePath}`, import.meta.url), "utf8"), tourCtx, { filename: filePath });
+}
+for (const c of CASES) {
+  const prop = await tourWin.Tour.fromVeduta({ projectId: c.id, title: c.title, plan: c.plan, photos: {}, planImage: null, planIsImage: false });
+  for (const r of prop.rooms) {
+    if (r.type !== "bathroom") continue;
+    const types = prop.furnishing.filter((f) => f.room === r.id).map((f) => f.type);
+    assert(types.includes("wc"), `${c.id} ${r.id} (${r.name}) missing wc: ${JSON.stringify(types)}`);
+    if (c.id === "terrace-house" && r.id === "wc") {
+      assert(types.includes("vanity"), `terrace-house wc missing vanity: ${JSON.stringify(types)}`);
+      assert(!types.includes("shower"), `terrace-house wc should not have shower: ${JSON.stringify(types)}`);
+    }
+  }
+}
+console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

@@ -36,6 +36,7 @@ Ordered list of general-purpose improvements for unattended runs. Each run takes
 - [ ] **Route crosses a wall on the Oldham semi** — 2 of 156 routes failed: `bathroom>bedroom-2` and `bedroom>landing`, both `wall x1 at 23.03,10.88`, plus seven room-visit jumps (`public/tour/js/route.js`).
 - [ ] **Opening views facing a wall in real listings** — e.g. the Leeds end terrace Kitchen view stares into a wall/glass edge. Re-check `autoViews()` scoring on the real-listing set.
 - [x] **Real-listing quick fixes** — room types ignore parenthetical qualifiers, garage type, no bathroom art, glazed doors instead of bare exterior holes (f5f0dba8e96de458fe9fd833d5f4563f1f973ca6).
+- [ ] **(Low priority, requested by Neev) Make the view outside the windows as clean and realistic as possible while preserving loading speed** — covers the two outside-view items above (toy-town houses and cars, pale trunks, edge-on foliage cards) in `public/tour/js/outside.js`; time the walk's load and floor change before and after, and do not make either slower.
 
 ## Blocked / requires external services or product decisions (from README)
 

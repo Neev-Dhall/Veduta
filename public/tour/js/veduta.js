@@ -789,7 +789,7 @@
   // Put a room's pieces where they fit: on floor, inside the room, clear of each other and of its doorways.
   // The plan's own fixtures are fixed; anything else that doesn't fit where it was put is moved to the nearest
   // spot that does (turning it if need be), or left out if nowhere does.
-  function settle(items, room, grid) {
+  function settle(items, room, grid, basinByWindow) {
     const mpp = grid.mpp, m = (v) => v / mpp, [rx0, ry0, rx1, ry1] = room.px;
     // doorways: points on the room's edge with floor carrying on beyond the wall
     const doors = [];
@@ -900,7 +900,7 @@
     const prio = (it) => (it.type === "wc" ? 2 : it.type === "vanity" ? 1 : 0);
     loose.sort((a, b) => prio(b) - prio(a) || size(b) - size(a));
     // is there wall right behind this piece (its back is the side away from its front)?
-    let behindWindow = 0;
+    let behindWindow = 0, keptMirror = false;
     const probeBack = (r, rot, t) => {
       const [x0, y0, x1, y1] = r;
       // walk out from the piece's back: the first thing that isn't floor is the wall, or the glass of a window
@@ -950,7 +950,7 @@
             const a = (k / n) * Math.PI * 2, x = it.x + Math.cos(a) * m(rad), y = it.y + Math.sin(a) * m(rad), r = rectOf(it, x, y, rot);
             if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter" || it.type === "desk")) && keepsWalkable(r, it.type)) {
               const win = wantWall && behindWindow > 0;
-              if (it.type === "vanity" && win) { if (!winSpot) { winSpot = { x, y, rot, r, win: true }; winIt = it; } continue; }
+              if (it.type === "vanity" && win && !basinByWindow) { if (!winSpot) { winSpot = { x, y, rot, r, win: true }; winIt = it; } continue; }
               spot = { x, y, rot, r, win };
               break search;
             }
@@ -961,10 +961,17 @@
       if (spot) break;
       }
       if (!spot && winSpot) { spot = winSpot; it = winIt; }
+      else if (winSpot) keptMirror = true;
       if (!spot) continue;   // nowhere it fits: better left out than standing in a wall or a doorway
       placed.push(spot.r);
       if (!NON_SOLID.has(it.type)) solidPlaced.push(spot.r);
       out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }, spot.win ? (it.type === "vanity" ? { mirror: false } : { upper: false }) : {}));   // no wall cupboards or mirrors over a window
+    }
+    // a bath or shower matters more than the basin's mirror: if moving the basin off a window cost one, put it by the window
+    const washes = (list) => list.filter((it) => it.type === "bath" || it.type === "shower").length;
+    if (keptMirror && washes(out) < washes(items)) {
+      const alt = settle(items, room, grid, true);
+      if (washes(alt) > washes(out) && alt.some((it) => it.type === "vanity")) return alt;
     }
     return out;
   }

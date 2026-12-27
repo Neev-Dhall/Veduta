@@ -163,4 +163,22 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
     }
   }
 }
+
+// Keeping the basin's mirror off a window must not cost the room its bath: the basin goes by the window, without a mirror.
+{
+  const I = tourWin.Tour.vedutaInternals, C = 2, mpp = 0.025, W = 2.3, D = 2.05, off = 2;
+  const at = (x, y) => {
+    const X = (Math.floor(x / C) + 0.5) * C * mpp - off, Y = (Math.floor(y / C) + 0.5) * C * mpp - off;
+    if (X <= 0 && Y > 0.1 && Y < 0.9) return X > -0.12 ? 3 : 2;   // the door, on the left, and the hall beyond
+    if (X < -0.12 || Y < -0.12 || X > W + 0.12 || Y > D + 0.12) return 0;
+    if (X > 0 && X < W && Y > 0 && Y < D) return 2;
+    return X >= W && Y > 0.75 && Y < 1.85 ? 0 : 1;   // the window, on the right
+  };
+  const p = (v) => (v + off) / mpp, piece = (type, x, y, rot, more) => ({ room: "b", type, x: p(x), y: p(y), rot, ...more });
+  const placed = I.furnishRoom({ id: "b", name: "Bathroom", type: "bathroom", px: [p(0), p(0), p(W), p(D)] }, null, [
+    piece("wc", 0.7, 1.45, 270), piece("vanity", 2.1, 1.15, 180, { len: 0.9 }), piece("bath", 0.85, 0.75, 270, { len: 1.6 }),
+  ], { mpp, cell: C, at });
+  assert.equal(placed.map((it) => it.type).sort().join(), "bath,vanity,wc", "a basin moved to keep its mirror should not push the bath out");
+  assert.equal(placed.find((it) => it.type === "vanity").mirror, false, "the basin by the window should have no mirror");
+}
 console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

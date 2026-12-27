@@ -212,11 +212,52 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     if not sx or not sy:
         return None
     mx, my = _median(sx), _median(sy)   # metres across the whole image, and down it
+    kx, ky = _caption_scale(boxed, mx, my)
+    if min(kx, ky) < 0.95:
+        # The boxes are round the room names, not the rooms: each room goes on its caption at its written size,
+        # at the scale that brings the rooms together, and its box becomes where that puts it on the drawing.
+        mx, my = mx * kx, my * ky
+        for e in boxed:
+            w, d = e["w"] or (e["box"][2] - e["box"][0]) * mx, e["d"] or (e["box"][3] - e["box"][1]) * my
+            cx, cy = (e["box"][0] + e["box"][2]) / 2, (e["box"][1] + e["box"][3]) / 2
+            e["box"] = [min(1.0, max(0.0, v)) for v in (cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2)]
     for e in boxed:
         x0, y0, x1, y1 = e["box"]
         e["x"], e["y"], e["w"], e["d"] = x0 * mx, y0 * my, (x1 - x0) * mx, (y1 - y0) * my
         e["placed"] = True
     return mx, my
+
+
+def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[float, float]:
+    """1, 1 when the boxes are the rooms. Weaker models box the room names instead, which leaves rooms of the right
+    size scattered across a sheet several times too big (and no way to walk between them). Then: how much
+    smaller the sheet has to be, across and down, for the rooms to meet, each centred on its caption at its written
+    size. (Across and down separately: a caption's shape says nothing about the room's.)"""
+    sized = [e for e in boxed if e["w"] and e["d"]]
+    if len(sized) < 3 or len(sized) < 0.6 * len(boxed):
+        return 1.0, 1.0
+    area = sum(e["w"] * e["d"] for e in sized)
+
+    def rects(kx: float, ky: float) -> list[tuple[float, float, float, float]]:
+        mid = [((e["box"][0] + e["box"][2]) / 2 * mx * kx, (e["box"][1] + e["box"][3]) / 2 * my * ky, e["w"] / 2, e["d"] / 2) for e in sized]
+        return [(x - w, y - d, x + w, y + d) for x, y, w, d in mid]
+
+    def overlap(kx: float, ky: float) -> float:
+        rs = rects(kx, ky)
+        return sum(max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])) for i, a in enumerate(rs) for b in rs[i + 1:])
+
+    rs = rects(1.0, 1.0)
+    if area >= 0.5 * (max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)):
+        return 1.0, 1.0   # the rooms already fill the space they span
+    kx = ky = 1.0
+    moved = True
+    while moved:
+        moved = False
+        if kx > 0.05 and overlap(kx * 0.98, ky) <= 0.05 * area:
+            kx, moved = kx * 0.98, True
+        if ky > 0.05 and overlap(kx, ky * 0.98) <= 0.05 * area:
+            ky, moved = ky * 0.98, True
+    return kx, ky
 
 
 def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:

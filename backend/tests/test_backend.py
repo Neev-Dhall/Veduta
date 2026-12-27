@@ -834,3 +834,21 @@ def test_transparent_floor_plan_is_put_on_white_paper():
         assert media == "image/jpeg"
         assert out[10, 100] > 240, mode  # paper is white
         assert out[50, 100] < 60, mode  # the wall is still dark
+
+
+def test_rooms_boxed_by_their_captions_are_brought_together():
+    # a 2 x 2 grid of 4 m rooms on an 8 m sheet, but the boxes are only round the names in the middle of each room
+    def room(name, cx, cy):
+        return {"name": name, "box_2d": [cy - 40, cx - 60, cy + 40, cx + 60], "width_m": 4, "depth_m": 4}
+    raw = {"plan": {"rooms": [room("Kitchen", 250, 250), room("Living room", 750, 250), room("Bedroom 1", 250, 750), room("Bedroom 2", 750, 750)]}, "photos": []}
+    plan = normalize(raw, [])["plan"]
+    assert plan["width"] < 9 and plan["depth"] < 9, plan
+    assert all(abs(r["width"] - 4) < 0.3 and abs(r["depth"] - 4) < 0.3 for r in plan["rooms"]), plan["rooms"]
+
+
+def test_rooms_boxed_properly_are_left_where_they_are():
+    def room(name, x, y):
+        return {"name": name, "box_2d": [y, x, y + 480, x + 480], "width_m": 4, "depth_m": 4}
+    raw = {"plan": {"rooms": [room("Kitchen", 10, 10), room("Living room", 510, 10), room("Bedroom 1", 10, 510), room("Bedroom 2", 510, 510)]}, "photos": []}
+    rooms = {r["id"]: r for r in normalize(raw, [])["plan"]["rooms"]}
+    assert abs(rooms["living-room"]["x"] - 4.1) < 0.3 and abs(rooms["bedroom-2"]["y"] - 4.1) < 0.3, rooms

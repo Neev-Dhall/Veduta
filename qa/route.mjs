@@ -107,12 +107,22 @@ for (const id of cases.length ? cases : ["sample"]) {
         }
       }
     }
+    if (db) {   // with a leaf shut across every doorway, no route may go through one
+      const open = db.slice(), rs = P.rooms.filter((r) => spots[r.id]);
+      for (const d of w.shell.doors) for (let z = d.z0; z < d.z1; z++) for (let x = d.x0; x < d.x1; x++) db[z * gw + x] = 1;
+      through: for (const a of rs) for (const c of rs) {
+        if (a === c) continue;
+        const way = w.findWay(spots[a.id], spots[c.id]); if (!way) continue;
+        for (let trip = Tour.Route.trip(way, { yaw: spots[a.id].yaw, pitch: 0 }, spots[c.id]), g, t = 0; !(g && g.done) && t < 60; t += 1 / 60) { g = trip.step(1 / 60); if (db[Math.floor(g.z / cs) * gw + Math.floor(g.x / cs)]) { bad.push("a route goes through a shut door"); break through; } }
+      }
+      db.set(open);
+    }
     for (const a of P.rooms) for (const c of P.rooms) {
       if (a === c || a.floor !== c.floor) continue; n++;
       const t0 = performance.now(), way = w.findWay(spots[a.id], spots[c.id]); slowest = Math.max(slowest, performance.now() - t0);
       if (!way) { none.push(a.id + ">" + c.id); continue; }
       const trip = Tour.Route.trip(way, { yaw: spots[a.id].yaw, pitch: 0 }, spots[c.id]); let g, last = spots[a.id].yaw, prev = spots[a.id], t = 0, hit = 0, at;
-      do { g = trip.step(1 / 60); t += 1 / 60; if (w.cellAt(g.x, g.z) < 2) { hit++; at = [g.x.toFixed(2), g.z.toFixed(2)]; } if (!g.done) spin = Math.max(spin, Math.abs(g.yaw - last) * 60); last = g.yaw; if (Math.hypot(g.x - prev.x, g.z - prev.z) > 0.12) bad.push(a.id + ">" + c.id + " jumps"); prev = g; } while (!g.done && t < 20);
+      do { g = trip.step(1 / 60); t += 1 / 60; if (w.cellAt(g.x, g.z) < 2 || (db && db[Math.floor(g.z / cs) * gw + Math.floor(g.x / cs)])) { hit++; at = [g.x.toFixed(2), g.z.toFixed(2)]; } if (!g.done) spin = Math.max(spin, Math.abs(g.yaw - last) * 60); last = g.yaw; if (Math.hypot(g.x - prev.x, g.z - prev.z) > 0.12) bad.push(a.id + ">" + c.id + " jumps"); prev = g; } while (!g.done && t < 20);
       if (hit) { walls++; bad.push(a.id + ">" + c.id + " wall x" + hit + " at " + at); } times.push(t); longest = Math.max(longest, trip.length);
       if (t > 13) bad.push(a.id + ">" + c.id + " slow " + t.toFixed(1));
     }

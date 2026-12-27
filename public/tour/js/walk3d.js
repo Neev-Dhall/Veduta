@@ -600,7 +600,7 @@
       }
       const piece = (i, j) => (F.blocked && F.group && F.group.visible ? F.blocked[j * GW + i] : 0);   // furniture there: 1 low, 2 tall
       const findWay = (from, to) => {
-        const go = (solid) => T.Route.find({ gw: GW, gh: GH, cell: cs, from, to, kind: (i, j) => { const obs = Math.max(piece(i, j), doorBlock(i, j)); return G[j * GW + i] < 2 || obs >= solid ? 0 : obs ? 1 : 2; } });
+        const go = (solid) => T.Route.find({ gw: GW, gh: GH, cell: cs, from, to, kind: (i, j) => (G[j * GW + i] < 2 || doorBlock(i, j) || piece(i, j) >= solid ? 0 : piece(i, j) ? 1 : 2) });
         return go(2) || go(3);   // through a wardrobe only if there's no other way
       };
       function travel(to) {

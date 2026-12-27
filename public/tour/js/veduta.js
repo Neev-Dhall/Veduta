@@ -780,17 +780,21 @@
     const bfsVisited = new Uint8Array(wCols * wRows), bfsQueue = new Int32Array(wCols * wRows);
     const keepsWalkable = (cand) => {
       if (!seedCells.length || baseCount < 8) return true;
-      const rects = cand ? placed.concat([cand]) : placed;
-      const blocked = (idx) => {
+      const under = (idx, rects) => {
         if (!baseWalk[idx]) return true;
         const x = rx0 + ((idx % wCols) + 0.5) * WSTEP, y = ry0 + (Math.floor(idx / wCols) + 0.5) * WSTEP;
         for (const p of rects) if (x >= p[0] - WR && x <= p[2] + WR && y >= p[1] - WR && y <= p[3] + WR) return true;
         return false;
       };
-      if (blocked(seedCells[0])) return false;
+      // a doorway cell already under a fixed fixture can't be kept clear by refusing the next piece
+      const seeds = cand ? seedCells.filter((sc) => !under(sc, placed)) : seedCells;
+      if (!seeds.length) return true;
+      const rects = cand ? placed.concat([cand]) : placed;
+      const blocked = (idx) => under(idx, rects);
+      if (blocked(seeds[0])) return false;
       bfsVisited.fill(0);
       let head = 0, tail = 0;
-      bfsVisited[seedCells[0]] = 1; bfsQueue[tail++] = seedCells[0];
+      bfsVisited[seeds[0]] = 1; bfsQueue[tail++] = seeds[0];
       while (head < tail) {
         const u = bfsQueue[head++], ux = u % wCols, uy = (u - ux) / wCols;
         if (ux > 0 && !bfsVisited[u - 1] && !blocked(u - 1)) { bfsVisited[u - 1] = 1; bfsQueue[tail++] = u - 1; }
@@ -798,7 +802,7 @@
         if (uy > 0 && !bfsVisited[u - wCols] && !blocked(u - wCols)) { bfsVisited[u - wCols] = 1; bfsQueue[tail++] = u - wCols; }
         if (uy + 1 < wRows && !bfsVisited[u + wCols] && !blocked(u + wCols)) { bfsVisited[u + wCols] = 1; bfsQueue[tail++] = u + wCols; }
       }
-      for (const sc of seedCells) if (!bfsVisited[sc]) return false;
+      for (const sc of seeds) if (!bfsVisited[sc]) return false;
       return tail >= minReach;
     };
     const fits = (r, own, sure) => {

@@ -167,31 +167,73 @@
         }
         return out;
       };
-      // would a leaf there cut off floor you could walk to before? (the same body as walk3d.js: 0.22 m round)
+      // Would a leaf there cut off floor you could walk to before? The body is the one in walk3d.js: 0.22 m round, tested at nine points.
+      // Which cells those points land in only changes at a few places across a cell, so one spot between each pair stands for them all.
       const BODY = [[0, 0], ...Array.from({ length: 8 }, (_, a) => [Math.cos((a * Math.PI) / 4) * 0.22, Math.sin((a * Math.PI) / 4) * 0.22])];
-      const shut = Uint8Array.from({ length: GW * GH }, (_, i) => (at(i % GW, Math.floor(i / GW)) < 2 || (taken && taken[i]) ? 1 : 0));
-      const standing = (extra) => {   // each walkable stretch of floor gets a number, from 1; and their sizes in cells
-        const area = new Int32Array(GW * GH), sizes = [0], bar = (i) => shut[i] || doorBlocked[i] || (extra && extra.has(i));
-        for (let i = 0; i < area.length; i++) {
-          const x = ((i % GW) + 0.5) * cs, z = (Math.floor(i / GW) + 0.5) * cs;
-          if (BODY.some(([bx, bz]) => { const cx = Math.floor((x + bx) / cs), cz = Math.floor((z + bz) / cs); return cx < 0 || cz < 0 || cx >= GW || cz >= GH || bar(cz * GW + cx); })) area[i] = -1;
-        }
-        for (let i = 0; i < area.length; i++) {
-          if (area[i]) continue;
-          const n = sizes.length, todo = [i]; area[i] = n; sizes.push(0);
-          while (todo.length) { const k = todo.pop(); sizes[n]++; for (const q of [k - 1, k + 1, k - GW, k + GW]) if (area[q] === 0) { area[q] = n; todo.push(q); } }
-        }
-        return { area, sizes };
+      const turns = [...new Set(BODY.map(([b]) => +((((-b / cs) % 1) + 1) % 1).toFixed(6)))].sort((a, b) => a - b), K = turns.length, FW = GW * K, FH = GH * K;
+      const spots = turns.map((v, i) => (i + 1 < K ? (v + turns[i + 1]) / 2 : ((v + 1 + turns[0]) / 2) % 1)).sort((a, b) => a - b);
+      const stepX = spots.map((f) => BODY.map(([b]) => Math.floor(f + b / cs))), stepZ = spots.map((f) => BODY.map(([, b]) => Math.floor(f + b / cs)));
+      const solid = Uint8Array.from({ length: GW * GH }, (_, i) => (at(i % GW, Math.floor(i / GW)) < 2 || (taken && taken[i]) ? 1 : 0));
+      const fits = (i, wall) => {   // wall 1: a body fits there now; 2: with the leaf being tried as well
+        const x = i % FW, z = (i - x) / FW, cx = Math.floor(x / K), cz = Math.floor(z / K), dx = stepX[x % K], dz = stepZ[z % K];
+        for (let b = 0; b < 9; b++) { const u = cx + dx[b], v = cz + dz[b]; if (u < 0 || v < 0 || u >= GW || v >= GH) return false; const k = solid[v * GW + u]; if (k && k <= wall) return false; }
+        return true;
       };
-      let clearFloor = null;
+      const sides = (i) => [i - 1, i + 1, i - FW, i + FW];   // a body never fits at the edge of the plan, so these are always on it
+      const SLIVER = (0.1 * K * K) / (cs * cs);   // floor smaller than this behind a door doesn't matter
+      let mark = null, last = 0;
+      // seeds: floor round the edge of what a leaf takes. Grown outwards together until they all meet, or one runs out of floor
+      const parted = (seeds, slivers) => {
+        mark = mark || new Int32Array(FW * FH);
+        const from = last, parts = new Map(), up = new Map();
+        const root = (n) => { while (up.has(n)) n = up.get(n); return n; };
+        for (const i of seeds) { mark[i] = ++last; parts.set(last, { at: i, todo: [i], next: 0, size: 1 }); }
+        for (;;) {
+          for (const [n, p] of parts) if (p.next >= p.todo.length && p.size < SLIVER) { slivers.push(p.at); parts.delete(n); }
+          const all = [...parts.values()];
+          if (!all.length || (all.length < 2 && all[0].size >= SLIVER)) return false;
+          const big = all.filter((p) => p.size >= SLIVER).length;
+          if (big > 1 && all.some((p) => p.next >= p.todo.length)) return true;
+          for (let n of [...parts.keys()]) {
+            let p = parts.get(n); if (!p) continue;
+            for (let c = 0; c < 256 && p.next < p.todo.length; c++) {
+              const i = p.todo[p.next++];
+              for (let e = 0; e < 4; e++) {
+                const q = e === 0 ? i - 1 : e === 1 ? i + 1 : e === 2 ? i - FW : i + FW;
+                if (mark[q] <= from) { if (fits(q, 2)) { mark[q] = n; p.todo.push(q); p.size++; } continue; }
+                if (mark[q] === n) continue;
+                const m = root(mark[q]); if (m === n) continue;
+                const o = parts.get(m), swap = p.todo.length < o.todo.length, keep = swap ? o : p, gone = swap ? p : o;
+                for (let t = gone.next; t < gone.todo.length; t++) keep.todo.push(gone.todo[t]);
+                keep.size += gone.size; parts.delete(swap ? n : m); up.set(swap ? n : m, swap ? m : n);
+                if (swap) { n = m; p = o; }
+              }
+            }
+          }
+        }
+      };
       const cutsOff = (cells) => {
-        clearFloor = clearFloor || standing();
-        const now = standing(cells), main = new Map();
-        return now.area.some((n, i) => {
-          if (n < 1 || now.sizes[n] * cs * cs < 0.1) return false;   // a sliver behind the door doesn't matter
-          const was = clearFloor.area[i]; if (!main.has(was)) main.set(was, n);
-          return main.get(was) !== n;
-        });
+        const lost = new Set(), was = [...cells].filter((c) => !solid[c]);
+        for (const c of was) for (let z = 0; z < K; z++) for (let x = 0; x < K; x++) for (let b = 0; b < 9; b++) {
+          const cx = (c % GW) - stepX[x][b], cz = Math.floor(c / GW) - stepZ[z][b];
+          if (cx < 0 || cz < 0 || cx >= GW || cz >= GH) continue;
+          const i = (cz * K + z) * FW + cx * K + x; if (!lost.has(i) && fits(i, 1)) lost.add(i);
+        }
+        was.forEach((c) => { solid[c] = 2; });
+        let cut = false;
+        while (lost.size && !cut) {   // one stretch of taken floor at a time: what touched it was joined through it
+          const todo = [lost.values().next().value], seeds = new Set(); lost.delete(todo[0]);
+          while (todo.length && !cut) {
+            while (todo.length) for (const q of sides(todo.pop())) { if (lost.delete(q)) todo.push(q); else if (fits(q, 2)) seeds.add(q); }
+            const slivers = []; cut = parted(seeds, slivers);
+            for (const at of slivers) {   // a sliver can be the link to more taken floor
+              const seen = new Set([at]);
+              for (const i of seen) { seeds.delete(i); for (const q of sides(i)) { if (lost.delete(q)) todo.push(q); else if (fits(q, 2)) seen.add(q); } }
+            }
+          }
+        }
+        was.forEach((c) => { solid[c] = 0; });
+        return cut;
       };
       const addDoorLeaf = (d, x0, x1, z0, z1, LI) => {
         const w = d.along === "x" ? x1 - x0 : z1 - z0;
@@ -244,7 +286,7 @@
         }
         if (!best) return;
         const { hx, hz, ang } = best, S = Math.min(0.11, leafW * 0.16), T2 = 0.02, P2 = 0.011;
-        best.cells.forEach((i) => { doorBlocked[i] = 1; }); clearFloor = null;
+        best.cells.forEach((i) => { doorBlocked[i] = solid[i] = 1; });
         // recessed 2-panel door leaf
         rotBoxQuads(leaf, hx, hz, ang, 0, leafW, 0.008, leafH, -P2, P2);
         rotBoxQuads(leaf, hx, hz, ang, 0, S, 0.008, leafH, -T2, T2);

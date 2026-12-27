@@ -15,7 +15,7 @@ window.addEventListener("message", async (e) => {
   if (e.source !== f.contentWindow) return;
   const m = e.data, reply = (result, error) => f.contentWindow.postMessage({ type: "veduta:reply", id: m.id, result, error }, location.origin);
   if (m.type === "veduta:hello") {
-    const planImage = c.planImage ? await planImageFor(c) : null;
+    const planImage = c.planImage && !q.has("rects") ? await planImageFor(c) : null;
     f.contentWindow.postMessage({ type: "veduta:project", project: {
       projectId: "qa-" + c.id, title: c.title, address: "", planImage, planIsImage: !!planImage, plan: c.plan,
       photos: photosFor(c, c.plan.rooms, typeOf), panoramas: {}, modelUrl: null, mapsKey: "", depthBase: null, startRoom: null,

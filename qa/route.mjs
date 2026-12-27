@@ -92,7 +92,21 @@ for (const id of cases.length ? cases : ["sample"]) {
   }
   const r = await F.evaluate(async () => {
     const w = Tour.__w3, P = Tour.P, s = P.model.metresPerPx, spots = {}, bad = [], none = [], jumps = [], times = []; let was = null; let walls = 0, longest = 0, spin = 0, slowest = 0, n = 0, furn = 0;
-    for (const r of P.rooms) { const same = !was || was.floor === r.floor; was = r; Tour.emit("tour:room", { roomId: r.id }); const t = w.trip; spots[r.id] = t ? { ...t.to } : { ...w.at, pitch: -0.05 }; if (t) Tour.walkTo(t.to.x / s, t.to.z / s, 0, -4, false); else if (same && Tour.roomAtPoint(P, w.at.x / s, w.at.z / s) !== r) jumps.push(r.id); }
+    const db = w.shell && w.shell.doorBlocked, cs = P.model.cell * s, gw = P.model.grid.w;
+    let leavesMesh = null;
+    w.scene.traverse((o) => { if (o.name === "door-leaves") leavesMesh = o; });
+    if (db) for (let idx = 0; idx < db.length; idx++) if (db[idx] && w.free(((idx % gw) + 0.5) * cs, (Math.floor(idx / gw) + 0.5) * cs)) { bad.push("door leaf walk collision missing"); break; }
+    for (const r of P.rooms) {
+      const same = !was || was.floor === r.floor; was = r; Tour.emit("tour:room", { roomId: r.id }); const t = w.trip; spots[r.id] = t ? { ...t.to } : { ...w.at, pitch: -0.05 }; if (t) Tour.walkTo(t.to.x / s, t.to.z / s, 0, -4, false); else if (same && Tour.roomAtPoint(P, w.at.x / s, w.at.z / s) !== r) jumps.push(r.id);
+      if (leavesMesh) {
+        const q = spots[r.id], ray = new w.THREE.Raycaster();
+        for (const dy of [-0.4, -0.2, 0, 0.2, 0.4]) {
+          ray.set(new w.THREE.Vector3(q.x, 1.55, q.z), new w.THREE.Vector3(-Math.sin(q.yaw + dy), 0, -Math.cos(q.yaw + dy)).normalize());
+          const hits = ray.intersectObject(leavesMesh, false);
+          if (hits.length && hits[0].distance < 1.2) { bad.push(r.id + " door leaf blocks view at " + hits[0].distance.toFixed(2) + "m"); break; }
+        }
+      }
+    }
     for (const a of P.rooms) for (const c of P.rooms) {
       if (a === c || a.floor !== c.floor) continue; n++;
       const t0 = performance.now(), way = w.findWay(spots[a.id], spots[c.id]); slowest = Math.max(slowest, performance.now() - t0);

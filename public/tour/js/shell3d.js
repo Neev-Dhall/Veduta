@@ -138,12 +138,27 @@
       const crownMat = std({ color: lin("#f4f1ea"), roughness: 0.9, envMapIntensity: 0.35 });
 
       // ---- doorways: wall above, lining, architraves, and ajar internal door leaves ----
-      const HEAD = Math.min(2.1, H - 0.2), doors = doorways(G, GW, GH, cs, null, !!L), lintels = [], over = new Map(), frame = [], leaf = [], hardware = [];
+      const HEAD = Math.min(2.1, H - 0.2), doors = doorways(G, GW, GH, cs, null, !!L), lintels = [], over = new Map(), frame = [], leaf = [], hardware = [], doorBlocked = new Uint8Array(GW * GH);
       const roomAt = (cx, cz) => T.roomAtPoint(P, (cx + 0.5) * M.cell, (cz + 0.5) * M.cell);
       const proud = (cx, cz) => { const r = roomAt(cx, cz); return r && r.wallColor ? 0.004 : 0; };   // painted walls have a skin 4 mm out (decorate.js); stay level with it
       const colourAt = (cx, cz) => { const r = roomAt(cx, cz); return (r && r.wallColor) || o.wallColour || "#ece7de"; };
       const privacy = (r) => !r ? 0 : r.type === "bathroom" ? 30 : (r.type === "wardrobe" || r.type === "utility") ? 25 : (r.type === "bedroom" || r.type === "study") ? 20 : r.type === "kitchen" ? 10 : r.type === "hall" ? 0 : 5;
       const indoorAtM = (x, z) => INDOOR(at(Math.floor(x / cs), Math.floor(z / cs)));
+      const roomSize = (r) => {
+        if (!r || !r.outline || !r.outline.length) return { area: 0, min: 0 };
+        const xs = r.outline.map((p) => p[0] * s), zs = r.outline.map((p) => p[1] * s);
+        const rw = Math.max(...xs) - Math.min(...xs), rd = Math.max(...zs) - Math.min(...zs);
+        return { area: rw * rd, min: Math.min(rw, rd) };
+      };
+      const sizeOf = T.Interior && T.Interior.sizeOf;
+      const furnRects = sizeOf ? (P.furnishing || []).map((f) => {
+        if (f.type === "shower") return null;
+        const fd = sizeOf(f); if (!fd) return null;
+        const turned = (((Math.round((f.rot || 0) / 90) * 90) % 180) + 180) % 180 === 90;
+        const hw = (turned ? fd[1] : fd[0]) / 2, hd = (turned ? fd[0] : fd[1]) / 2;
+        return [f.x * s - hw, f.y * s - hd, f.x * s + hw, f.y * s + hd];
+      }).filter(Boolean) : [];
+      const hitsFurn = (px, pz) => furnRects.some((r) => px >= r[0] - 0.04 && px <= r[2] + 0.04 && pz >= r[1] - 0.04 && pz <= r[3] + 0.04);
       const addDoorLeaf = (d, x0, x1, z0, z1, LI) => {
         const w = d.along === "x" ? x1 - x0 : z1 - z0;
         if (w < 0.62 || w > 1.18) return;
@@ -155,8 +170,8 @@
         // open-plan wide passage between living/dining/kitchen stays open without a door leaf
         const pub = (r) => r && (r.type === "living" || r.type === "dining" || r.type === "kitchen");
         if (pub(ra) && pub(rb) && w > 1.02) return;
-        // pick the swing (into the more private room, swung ~82° open so the doorway stays unobstructed & clear of walls)
-        const OPEN = 82 * Math.PI / 180;
+        // pick the swing: ~88° open so the leaf tucks near the return wall, swings out of tight rooms, and avoids furniture/viewpoints
+        const OPEN = 88 * Math.PI / 180;
         let best = null;
         for (const side of [1, -1]) for (const end of [0, 1]) {
           let hx, hz, ang, wallCheckX, wallCheckZ;
@@ -171,19 +186,34 @@
             ang = end === 0 ? (side > 0 ? Math.PI / 2 - OPEN : Math.PI / 2 + OPEN) : (side > 0 ? -Math.PI / 2 + OPEN : -Math.PI / 2 - OPEN);
             wallCheckX = hx + side * 0.2; wallCheckZ = end === 0 ? z0 - 0.25 : z1 + 0.25;
           }
-          const c = Math.cos(ang), s = Math.sin(ang);
+          const room = side > 0 ? ra : rb, other = side > 0 ? rb : ra;
+          const sz = roomSize(room), osz = roomSize(other);
+          const mainLiving = (r) => r && (r.type === "kitchen" || r.type === "living" || r.type === "dining");
+          if (sz.area > 0 && (sz.min < 1.35 || (sz.area < 4.0 && mainLiving(other)))) continue;
+          const otherTight = osz.area > 0 && (osz.area < 4.0 || osz.min < 1.35);
+          if (mainLiving(room) && otherTight) continue;   // don't swing a tiny WC/utility door outward into a kitchen or living room
+          const c = Math.cos(ang), sn = Math.sin(ang);
           let clear = true;
-          for (const t of [0.22, 0.5, 0.78, 1.04]) for (const off of [-0.06, 0, 0.06]) {
-            const px = hx + (t * leafW) * c - off * s, pz = hz + (t * leafW) * s + off * c;
-            if (!indoorAtM(px, pz)) { clear = false; break; }
+          for (const t of [0.18, 0.45, 0.72, 1.02]) for (const off of [-0.06, 0, 0.06]) {
+            const px = hx + (t * leafW) * c - off * sn, pz = hz + (t * leafW) * sn + off * c;
+            if (!indoorAtM(px, pz) || hitsFurn(px, pz)) { clear = false; break; }
           }
           if (!clear) continue;
-          const room = side > 0 ? ra : rb;
-          const sc = privacy(room) + (!indoorAtM(wallCheckX, wallCheckZ) ? 4 : 0);
+          const tight = sz.area > 0 && (sz.area < 6.5 || sz.min < 2.1);
+          const mx = hx + 0.55 * leafW * c, mz = hz + 0.55 * leafW * sn, tx = hx + leafW * c, tz = hz + leafW * sn;
+          const nearView = ((room && room.views) || []).some((v) => Math.hypot(v.x * s - mx, v.y * s - mz) < 0.75 || Math.hypot(v.x * s - tx, v.y * s - tz) < 0.75);
+          let sc = privacy(room) + (!indoorAtM(wallCheckX, wallCheckZ) ? 10 : 0) - (nearView ? 18 : 0);
+          if (tight && osz.area > sz.area * 1.25 && osz.min >= 1.5 && !mainLiving(other)) sc -= 35;
           if (!best || sc > best.sc) best = { hx, hz, ang, sc };
         }
         if (!best) return;
         const { hx, hz, ang } = best, S = Math.min(0.11, leafW * 0.16), T2 = 0.02, P2 = 0.011;
+        const bc = Math.cos(ang), bs = Math.sin(ang);
+        for (let t = 0.12; t <= 1.0; t += 0.05) for (const off of [-0.03, 0, 0.03]) {
+          const cx = Math.floor((hx + t * leafW * bc - off * bs) / cs);
+          const cz = Math.floor((hz + t * leafW * bs + off * bc) / cs);
+          if (cx >= 0 && cz >= 0 && cx < GW && cz < GH) doorBlocked[cz * GW + cx] = 2;
+        }
         // recessed 2-panel door leaf
         rotBoxQuads(leaf, hx, hz, ang, 0, leafW, 0.008, leafH, -P2, P2);
         rotBoxQuads(leaf, hx, hz, ang, 0, S, 0.008, leafH, -T2, T2);
@@ -259,7 +289,7 @@
         const me = new THREE.Mesh(geometry(THREE, qs), m); me.receiveShadow = true; me.name = "floor-" + name; me.userData.noGI = true; group.add(me);
       });
 
-      return { group, wallMesh, crownMat, skMat, CROWN, doors, lintels, skirtingHeight: SK, door: HEAD };
+      return { group, wallMesh, crownMat, skMat, CROWN, doors, lintels, doorBlocked, skirtingHeight: SK, door: HEAD };
     },
   };
 })();

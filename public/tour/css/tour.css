@@ -555,8 +555,8 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
 @media (max-width: 760px) and (max-height: 480px) and (orientation: landscape) and (pointer: coarse) {
   body[data-mode="walk"] .app-plan { left: calc(var(--gap) + 128px); }
 }
-/* the room's photos are in the 3D photos tab too; here they would push the viewpoints up under the header */
-@media (max-height: 380px) { .w3-photos { display: none; } }
+/* where the 3D photos tab shows the same photos, the strip would only push the viewpoints up under the header */
+@media (max-height: 380px) { body:has(.mode-inside:not([hidden])) .w3-photos { display: none; } }
 /* no height to spare: the furnishing message briefly covers the home's name, never a control */
 @media (max-height: 480px) {
   .w3-furnish-note:not(:empty) {

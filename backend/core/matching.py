@@ -220,10 +220,11 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
         for e in boxed:
             w, d = e["w"] or (e["box"][2] - e["box"][0]) * mx, e["d"] or (e["box"][3] - e["box"][1]) * my
             cx, cy = (e["box"][0] + e["box"][2]) / 2, (e["box"][1] + e["box"][3]) / 2
-            e["box"] = [min(1.0, max(0.0, v)) for v in (cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2)]
+            e["box"] = [cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2]
     for e in boxed:
         x0, y0, x1, y1 = e["box"]
         e["x"], e["y"], e["w"], e["d"] = x0 * mx, y0 * my, (x1 - x0) * mx, (y1 - y0) * my
+        e["box"] = [min(1.0, max(0.0, v)) for v in e["box"]]   # (a room can reach past the paper; its box can't)
         e["placed"] = True
     return mx, my
 

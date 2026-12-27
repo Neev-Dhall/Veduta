@@ -56,7 +56,7 @@
     if (/studio|bedsit/i.test(clean)) all.push("bedroom");
     return [...new Set(all)].filter((t) => t !== type && ["living", "dining", "kitchen", "bedroom", "study"].includes(t));
   };
-  const FLOOR = { bedroom: 3, bathroom: 4, garage: 5, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
+  const FLOOR = { bedroom: 3, bathroom: 4, garage: 6, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
 
   // walls from the room rectangles: shared edges get a doorway, outside edges get windows
   function syntheticModel(plan, rooms) {

@@ -45,9 +45,12 @@ for (const id of cases.length ? cases : ["sample"]) {
       const model = { cell: 1, metresPerPx: 1, wallHeight: 2.7, grid: { w: 3, h: 3, rle: Tour.encodeGrid(new Uint8Array(9).fill(2)) }, glass: [] };
       const property = { rooms: [room], model, look: { rooms: {}, walls: { any: "#cccccc" } } };
       Tour.Interior.finish(property);
-      return [...new Set(Tour.decodeGrid(property.model.grid))];
+      const cells = Tour.decodeGrid(property.model.grid);
+      return { values: [...new Set(cells)], indoor: cells.every((value) => value >= 2 && value !== 5) };
     });
-    if (garageFloor.length !== 1 || garageFloor[0] !== 5) { console.log(id, "garage floor", JSON.stringify(garageFloor)); ok = false; }
+    if (garageFloor.values.length !== 1 || garageFloor.values[0] !== 6 || !garageFloor.indoor) { console.log(id, "garage floor", JSON.stringify(garageFloor)); ok = false; }
+    const bathroomArt = await F.evaluate(() => Tour.Interior.hang({}, [{ id: "bathroom", type: "bathroom" }], null, { seed: 1 }, []));
+    if (bathroomArt.length) { console.log(id, "bathroom art", JSON.stringify(bathroomArt)); ok = false; }
   }
   const r = await F.evaluate(async () => {
     const w = Tour.__w3, P = Tour.P, s = P.model.metresPerPx, spots = {}, bad = [], none = [], jumps = [], times = []; let was = null; let walls = 0, longest = 0, spin = 0, slowest = 0, n = 0, furn = 0;

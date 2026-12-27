@@ -443,10 +443,9 @@
   function hang(P, rooms, grid, look, items) {
     const out = [], TALL = new Set(["wardrobe", "shelving", "bookcase", "tv", "counter", "vanity", "shower", "bath"]), LOW = { sofa: 1, bed: 1, sideboard: 1, dresser: 1, bench: 1, counter: 0 }; let n = look.seed % 97;
     for (const room of rooms) {
-      if (["terrace", "utility", "wardrobe", "garage"].includes(room.type)) continue;
+      if (["terrace", "utility", "wardrobe", "garage", "bathroom"].includes(room.type)) continue;
       const S = survey(room, grid), own = items.filter((it) => it.room === room.id), [x0, y0] = room.px, m = grid.mpp; let hung = 0;
-      if (room.type === "bathroom" && S.area < 3) continue;
-      const most = room.type === "bathroom" ? 1 : room.type === "hall" ? 4 : S.area > 22 ? 4 : S.area > 10 ? 3 : 2, faces = [];
+      const most = room.type === "hall" ? 4 : S.area > 22 ? 4 : S.area > 10 ? 3 : 2, faces = [];
       for (const w of S.walls) for (const [a, b] of w.solid) {
         // what stands against this stretch
         const near = own.map((it) => { const q = T.Interior.sizeOf(it); if (!q) return null; const turned = Math.round((it.rot || 0) / 90) % 2, hw = (turned ? q[1] : q[0]) / 2, hd = (turned ? q[0] : q[1]) / 2, u = (it.x - x0) * m, v = (it.y - y0) * m, off = (w.s === 0 ? v - hd : w.s === 2 ? S.D - v - hd : w.s === 1 ? S.W - u - hw : u - hw), t = w.s % 2 ? v : u, h = w.s % 2 ? hd : hw; return off < 0.4 ? { it, a: t - h, b: t + h } : null; }).filter(Boolean);
@@ -456,13 +455,12 @@
       faces.sort((p, q) => q.v - p.v);
       for (const e of faces) {
         if (hung >= most) break; const L = e.d - e.c; if (L < 0.7) continue;
-        const span = e.low ? Math.min(L - 0.2, (e.low.b - e.low.a) * 0.72) : Math.min(L * 0.5, 1.5), mirror = room.type !== "bathroom" && (!e.low ? false : ["dresser", "sideboard"].includes(e.low.it.type) && room.type !== "living" && !out.some((q) => q.room === room.id && q.type === "mirror")), pair = room.type !== "bathroom" && !mirror && span > 1.25 && (n + hung) % 2 === 0;
-        const spots = pair ? [-1, 1] : [0], one = room.type === "bathroom" ? Math.min(0.5, clamp(span, 0.42, Math.min(1.25, L - 0.2, Math.max(0.5, S.across(e.s) * 0.36)))) : pair ? Math.min(0.62, span / 2 - 0.06) : clamp(span, 0.42, Math.min(1.25, L - 0.2, Math.max(0.5, S.across(e.s) * 0.36))), total = pair ? one * 2 + 0.14 : one;
+        const span = e.low ? Math.min(L - 0.2, (e.low.b - e.low.a) * 0.72) : Math.min(L * 0.5, 1.5), mirror = !e.low ? false : ["dresser", "sideboard"].includes(e.low.it.type) && room.type !== "living" && !out.some((q) => q.room === room.id && q.type === "mirror"), pair = !mirror && span > 1.25 && (n + hung) % 2 === 0;
+        const spots = pair ? [-1, 1] : [0], one = pair ? Math.min(0.62, span / 2 - 0.06) : clamp(span, 0.42, Math.min(1.25, L - 0.2, Math.max(0.5, S.across(e.s) * 0.36))), total = pair ? one * 2 + 0.14 : one;
         const at = e.low ? clamp((e.low.a + e.low.b) / 2, e.c + total / 2 + 0.06, Math.max(e.c + total / 2 + 0.06, e.d - total / 2 - 0.06)) : (e.c + e.d) / 2; if (total > L - 0.1) continue;
         if (e.low && Math.abs(at - (e.low.a + e.low.b) / 2) > (e.low.b - e.low.a) / 2) continue;   // nowhere near the piece it belongs over
-        const tile = room.type === "bathroom" && room.tiles !== "none" && !(look && look.rooms && look.rooms[room.id] && look.rooms[room.id].tiles === "none") ? 0.02 : 0;
         const facesAt = spots.map((k) => S.wallFace(e.s, at + k * (one / 2 + 0.07), one)); if (facesAt.some((d) => d === null)) continue;
-        spots.forEach((k, i) => { const w = one, h = pair || w < 0.75 ? w * 1.32 : w * 0.72, t = at + k * (w / 2 + 0.07); S.items.length = 0; const it = S.put(mirror ? "mirror" : "print", e.s, t, facesAt[i] + tile, { w: +w.toFixed(2), h: +Math.min(1.05, h).toFixed(2), elev: e.low && e.low.it.type === "bed" ? 1.72 : e.low ? 1.6 : 1.52, seed: (n = (n * 31 + 17) % 9973), colours: look.art, frame: look.trimDark ? "#16120f" : look.wood }); out.push(it); });
+        spots.forEach((k, i) => { const w = one, h = pair || w < 0.75 ? w * 1.32 : w * 0.72, t = at + k * (w / 2 + 0.07); S.items.length = 0; const it = S.put(mirror ? "mirror" : "print", e.s, t, facesAt[i], { w: +w.toFixed(2), h: +Math.min(1.05, h).toFixed(2), elev: e.low && e.low.it.type === "bed" ? 1.72 : e.low ? 1.6 : 1.52, seed: (n = (n * 31 + 17) % 9973), colours: look.art, frame: look.trimDark ? "#16120f" : look.wood }); out.push(it); });
         hung += 1;
       }
     }
@@ -481,7 +479,7 @@
         if (o.tiles === "none") r.tiles = "none";
         if (r.type !== "terrace" && !r.wallColor) r.wallColor = T.Look.wallOf(L, r);
         const open = r.type === "kitchen" && (r.uses || []).some((u) => u === "living" || u === "dining");   // one floor runs through an open-plan space
-        const cls = r.type === "garage" ? 5 : o.floorClass || (open && (T.Look.FLOOR_CLASS[L.houseFloor] || 2)) || (["living", "hall", "dining", "study", "other"].includes(r.type) && L.houseFloor && T.Look.FLOOR_CLASS[L.houseFloor]);
+        const cls = r.type === "garage" ? 6 : o.floorClass || (open && (T.Look.FLOOR_CLASS[L.houseFloor] || 2)) || (["living", "hall", "dining", "study", "other"].includes(r.type) && L.houseFloor && T.Look.FLOOR_CLASS[L.houseFloor]);
         if (cls && r.type !== "terrace" && T.setRoomFloor) T.setRoomFloor(P, r, cls);
         const ceiling = o.ceiling || L.ceiling; r.ceiling = ceiling === "tray" && W > 3.3 && D > 3.3 && ["living", "bedroom", "dining"].includes(r.type) ? "tray" : undefined;
       }

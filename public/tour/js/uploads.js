@@ -55,7 +55,7 @@
   }
   const { components, tracePlan } = window.VedutaTrace;
 
-  const FLOOR_FOR = { bedroom: 3, bathroom: 4, garage: 5, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
+  const FLOOR_FOR = { bedroom: 3, bathroom: 4, garage: 6, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
   function buildModel(tr, rooms, mpp) {
     const { GW, GH, CELL } = tr, g = tr.g.slice(), orig = tr.g;
     // floors by room type (larger rooms first, so smaller rooms inside them win)

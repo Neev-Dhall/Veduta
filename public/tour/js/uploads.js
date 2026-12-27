@@ -55,7 +55,7 @@
   }
   const { components, tracePlan } = window.VedutaTrace;
 
-  const FLOOR_FOR = { bedroom: 3, bathroom: 4, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
+  const FLOOR_FOR = { bedroom: 3, bathroom: 4, garage: 5, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
   function buildModel(tr, rooms, mpp) {
     const { GW, GH, CELL } = tr, g = tr.g.slice(), orig = tr.g;
     // floors by room type (larger rooms first, so smaller rooms inside them win)
@@ -88,6 +88,7 @@
       cell: CELL, metresPerPx: mpp, wallHeight: 2.7,
       grid: { w: GW, h: GH, rle: T.encodeGrid(g) },
       walls: rects(g.map((v) => (v === 1 ? 1 : 0)), GW, GH), glass: rects(glass, GW, GH), railing: rects(rail, GW, GH),
+      exteriorOpenings: tr.exteriorOpenings || [],
     };
   }
 
@@ -140,7 +141,7 @@
   }
 
   const slug = (s) => (s || "room").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "room";
-  const ROOM_TYPES = ["living", "kitchen", "dining", "bedroom", "bathroom", "study", "hall", "wardrobe", "utility", "terrace", "other"];
+  const ROOM_TYPES = ["living", "kitchen", "dining", "bedroom", "bathroom", "garage", "study", "hall", "wardrobe", "utility", "terrace", "other"];
 
   async function planFromImage(file, sample, assets, setStatus, signal) {
     setStatus("Reading the drawing…");

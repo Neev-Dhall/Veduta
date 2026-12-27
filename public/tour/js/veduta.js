@@ -36,6 +36,7 @@
 
   // ---- rooms ----
   const TYPES = [
+    [/garage|car ?port|workshop/i, "garage"],
     [/studio|bedsit/i, "living"], [/conservatory|orangery|garden room|sun ?room/i, "living"],
     [/bed|nursery|guest|box ?room/i, "bedroom"], [/bath|shower|wc|toilet|cloak|en.?suite|powder/i, "bathroom"],
     [/kitchen/i, "kitchen"], [/dining/i, "dining"], [/living|reception|lounge|sitting|family|drawing|snug|tv|media/i, "living"],
@@ -43,15 +44,19 @@
     [/wardrobe|dressing|closet/i, "wardrobe"], [/utility|laundry|boot/i, "utility"],
     [/terrace|balcony|garden|patio|deck|roof/i, "terrace"],
   ];
-  const typeOf = (name) => { for (const [re, t] of TYPES) if (re.test(name)) return t; return "other"; };
+  const cleanName = (name) => {
+    const full = String(name || ""), stripped = full.replace(/\([^)]*\)|\[[^\]]*\]/g, "").trim();
+    return stripped || full;
+  };
+  const typeOf = (name) => { const clean = cleanName(name); for (const [re, t] of TYPES) if (re.test(clean)) return t; return "other"; };
   // the other uses an open-plan room's name gives it ("Kitchen / living", "Studio" = living and sleeping)
   const usesOf = (name, type) => {
     if (!["living", "dining", "kitchen", "bedroom", "study"].includes(type)) return [];   // "Family bathroom" is a bathroom
-    const all = TYPES.filter(([re]) => re.test(name)).map(([, t]) => t);
-    if (/studio|bedsit/i.test(name)) all.push("bedroom");
+    const clean = cleanName(name), all = TYPES.filter(([re]) => re.test(clean)).map(([, t]) => t);
+    if (/studio|bedsit/i.test(clean)) all.push("bedroom");
     return [...new Set(all)].filter((t) => t !== type && ["living", "dining", "kitchen", "bedroom", "study"].includes(t));
   };
-  const FLOOR = { bedroom: 3, bathroom: 4, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
+  const FLOOR = { bedroom: 3, bathroom: 4, garage: 5, kitchen: 6, utility: 6, wardrobe: 7, terrace: 5 };
 
   // walls from the room rectangles: shared edges get a doorway, outside edges get windows
   function syntheticModel(plan, rooms) {
@@ -93,7 +98,7 @@
     // windows on outside walls: wall cells with outside directly beyond them
     const outsideBeyond = (x, y, dx, dy) => { const nx = x + dx, ny = y + dy; return nx < 0 || ny < 0 || nx >= GW || ny >= GH || g[ny * GW + nx] === 0; };
     boxes.forEach((b) => {
-      if (b.r.type === "terrace" || b.r.type === "bathroom" || b.r.type === "wardrobe") return;
+      if (["terrace", "bathroom", "garage", "wardrobe"].includes(b.r.type)) return;
       const runs = [
         { n: b.x1 - b.x0, at: (k) => [b.x0 + k, b.y0], d: [0, -1] }, { n: b.x1 - b.x0, at: (k) => [b.x0 + k, b.y1 - 1], d: [0, 1] },
         { n: b.y1 - b.y0, at: (k) => [b.x0, b.y0 + k], d: [-1, 0] }, { n: b.y1 - b.y0, at: (k) => [b.x1 - 1, b.y0 + k], d: [1, 0] },
@@ -118,7 +123,7 @@
       }
     });
     boxes.forEach((b) => { b.r.px = [b.x0 * CELL, b.y0 * CELL, b.x1 * CELL, b.y1 * CELL]; b.r.area = (b.x1 - b.x0) * (b.y1 - b.y0); });
-    return { tr: { w: GW * CELL, h: GH * CELL, GW, GH, CELL, g }, mpp, origin: [margin * mpp, margin * mpp], toPx: (x, y) => [margin + x / mpp, margin + y / mpp] };
+    return { tr: { w: GW * CELL, h: GH * CELL, GW, GH, CELL, g, synthetic: true }, mpp, origin: [margin * mpp, margin * mpp], toPx: (x, y) => [margin + x / mpp, margin + y / mpp] };
   }
 
   // ---- walls traced from the plan image, lined up with the rooms the AI measured ----

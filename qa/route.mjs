@@ -9,6 +9,46 @@ for (const id of cases.length ? cases : ["sample"]) {
   await p.goto(id === "sample" ? `${base}/tour/index.html` : `${base}/qa/harness.html?case=${id}&quality=low`, { waitUntil: "domcontentloaded" });
   let F = p; if (id !== "sample") { F = null; for (let i = 0; i < 200 && !F; i++) { await p.waitForTimeout(100); F = p.frames().find((f) => f.url().includes("/tour/index.html")); } }
   await F.waitForFunction(() => window.Tour && Tour.__w3 && Tour.P, null, { timeout: 180000, polling: 300 });
+  if (id !== "sample") {
+    const types = await F.evaluate(() => {
+      const typeOf = Tour.vedutaInternals.typeOf;
+      return [
+        typeOf("En-suite (Bedroom 1)"),
+        typeOf("Bedroom (2nd Floor)"),
+        typeOf("Garage"),
+        typeOf("Double Garage / Workshop"),
+      ];
+    });
+    const expected = ["bathroom", "bedroom", "garage", "garage"];
+    if (JSON.stringify(types) !== JSON.stringify(expected)) { console.log(id, "room types", JSON.stringify(types)); ok = false; }
+    const qualifierUses = await F.evaluate(() => Tour.vedutaInternals.usesOf("Kitchen (Bedroom 2)", "kitchen"));
+    if (qualifierUses.length) { console.log(id, "qualifier uses", JSON.stringify(qualifierUses)); ok = false; }
+    const opening = await F.evaluate(() => {
+      const room = { id: "living", name: "Living Room", type: "living", outline: [[1, 1], [9, 1], [9, 9], [1, 9]] };
+      const model = {
+        cell: 1,
+        metresPerPx: 0.25,
+        wallHeight: 2.7,
+        grid: { w: 10, h: 10, rle: Tour.encodeGrid(new Uint8Array(100)) },
+        glass: [],
+        exteriorOpenings: [{ roomId: room.id, roomName: room.name, wallSide: 2, rect: [3, 8, 4, 1] }],
+      };
+      return Tour.Interior.windows({ rooms: [room], model }, { rooms: {}, curtain: "#ffffff" }).map((window) => ({
+        door: window.door, sill: window.sill, head: window.head,
+      }));
+    });
+    if (opening.length !== 1 || !opening[0].door || opening[0].sill !== 0 || opening[0].head !== 2.25) {
+      console.log(id, "exterior door", JSON.stringify(opening)); ok = false;
+    }
+    const garageFloor = await F.evaluate(() => {
+      const room = { id: "garage", name: "Garage", type: "garage", outline: [[0, 0], [3, 0], [3, 3], [0, 3]] };
+      const model = { cell: 1, metresPerPx: 1, wallHeight: 2.7, grid: { w: 3, h: 3, rle: Tour.encodeGrid(new Uint8Array(9).fill(2)) }, glass: [] };
+      const property = { rooms: [room], model, look: { rooms: {}, walls: { any: "#cccccc" } } };
+      Tour.Interior.finish(property);
+      return [...new Set(Tour.decodeGrid(property.model.grid))];
+    });
+    if (garageFloor.length !== 1 || garageFloor[0] !== 5) { console.log(id, "garage floor", JSON.stringify(garageFloor)); ok = false; }
+  }
   const r = await F.evaluate(async () => {
     const w = Tour.__w3, P = Tour.P, s = P.model.metresPerPx, spots = {}, bad = [], none = [], jumps = [], times = []; let was = null; let walls = 0, longest = 0, spin = 0, slowest = 0, n = 0, furn = 0;
     for (const r of P.rooms) { const same = !was || was.floor === r.floor; was = r; Tour.emit("tour:room", { roomId: r.id }); const t = w.trip; spots[r.id] = t ? { ...t.to } : { ...w.at, pitch: -0.05 }; if (t) Tour.walkTo(t.to.x / s, t.to.z / s, 0, -4, false); else if (same && Tour.roomAtPoint(P, w.at.x / s, w.at.z / s) !== r) jumps.push(r.id); }

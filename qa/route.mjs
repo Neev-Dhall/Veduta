@@ -65,6 +65,53 @@ for (const id of cases.length ? cases : ["sample"]) {
     if (opening.length !== 1 || !opening[0].door || opening[0].sill !== 0 || opening[0].head !== 2.25) {
       console.log(id, "exterior door", JSON.stringify(opening)); ok = false;
     }
+    const exteriorWindows = await F.evaluate(() => {
+      const make = (type, cells, mpp, windowType, terrace = false, curtains, curtainColor) => {
+        const room = { id: "room", name: "Room", type }, grid = new Uint8Array(12 * 12), roomLook = {};
+        if (windowType) roomLook.window_type = windowType;
+        if (curtains) roomLook.curtains = curtains;
+        if (curtainColor) roomLook.curtain_color = curtainColor;
+        if (terrace) grid[9 * 12 + 6] = 5;
+        const model = {
+          cell: 1, metresPerPx: mpp, wallHeight: 2.7,
+          grid: { w: 12, h: 12, rle: Tour.encodeGrid(grid) }, glass: [],
+          exteriorOpenings: [{ roomId: room.id, roomName: room.name, wallSide: 2, rect: [3, 8, cells, 1] }],
+        };
+        const windows = Tour.Interior.windows({ rooms: [room], model }, { rooms: { [room.id]: roomLook }, curtain: "#ffffff" });
+        const window = windows[0];
+        return window && {
+          len: window.len, door: window.door, sill: window.sill, sash: window.sash,
+          dress: window.dress, cloth: window.cloth,
+        };
+      };
+      return {
+        bedroom: make("bedroom", 6, 0.2),
+        living: make("living", 6, 0.25),
+        fullBedroom: make("bedroom", 6, 0.2, "full"),
+        terraceBedroom: make("bedroom", 6, 0.2, undefined, true),
+        casementLiving: make("living", 6, 0.25, "casement"),
+        sashLiving: make("living", 6, 0.25, "sash", false, "blinds", "#123456"),
+      };
+    });
+    const { bedroom, living, fullBedroom, terraceBedroom, casementLiving, sashLiving } = exteriorWindows;
+    if (!bedroom || Math.abs(bedroom.len - 1.2) > 0.001 || bedroom.door || bedroom.sill <= 0 || bedroom.dress !== "curtains") {
+      console.log(id, "bedroom exterior window", JSON.stringify(bedroom)); ok = false;
+    }
+    if (!living || Math.abs(living.len - 1.5) > 0.001 || !living.door || living.sill !== 0) {
+      console.log(id, "living exterior door", JSON.stringify(living)); ok = false;
+    }
+    if (!fullBedroom || !fullBedroom.door || fullBedroom.sill !== 0) {
+      console.log(id, "full bedroom exterior door", JSON.stringify(fullBedroom)); ok = false;
+    }
+    if (!terraceBedroom || !terraceBedroom.door || terraceBedroom.sill !== 0) {
+      console.log(id, "terrace bedroom exterior door", JSON.stringify(terraceBedroom)); ok = false;
+    }
+    if (!casementLiving || !casementLiving.door || casementLiving.sill !== 0) {
+      console.log(id, "casement living exterior door", JSON.stringify(casementLiving)); ok = false;
+    }
+    if (!sashLiving || sashLiving.door || sashLiving.sill <= 0 || !sashLiving.sash || sashLiving.dress !== "blinds" || sashLiving.cloth !== "#123456") {
+      console.log(id, "sash living exterior window", JSON.stringify(sashLiving)); ok = false;
+    }
     const tracedOpening = await F.evaluate(() => {
       const cells = new Uint8Array(12 * 12), room = { id: "living", name: "Living Room", type: "living", px: [3, 3, 9, 8] };
       for (let y = 3; y < 8; y++) for (let x = 3; x < 9; x++) cells[y * 12 + x] = 2;

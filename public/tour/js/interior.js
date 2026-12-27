@@ -127,26 +127,45 @@
       // how deep the wall is here, from the wall either side of the opening
       let deep = 0; for (const e of [horiz ? x - 2 : y - 2, horiz ? x + w + 1 : y + h + 1]) { let d = 0; for (let q = 0; q < Math.ceil(0.5 / cs); q++) { const c = horiz ? at(e, side < 0 ? y + q : y + h - 1 - q) : at(side < 0 ? x + q : x + w - 1 - q, e); if (c !== 1) break; d++; } deep = Math.max(deep, d); }
       const type = room ? room.type : "other", st = (room && look.rooms && look.rooms[room.id]) || {}, wt = st.window_type;
-      const door = (onto && len >= 0.75) || wt === "full" || (wt == null && len > 2.6 && ["living", "dining", "kitchen", "bedroom"].includes(type) && look.trimDark), wet = type === "bathroom" || type === "utility";
-      const head = Math.min(H - 0.22, door ? 2.25 : wt === "sash" ? 2.4 : 2.2), sill = door ? 0 : wet ? 1.15 : type === "kitchen" ? 1.08 : type === "bedroom" || type === "study" ? 0.78 : 0.6;
-      const said = st.curtains, cloth = !wet && type !== "kitchen" && type !== "hall" && len >= 0.55;
-      const dress = ["none", "curtains", "blinds", "shutters"].includes(said) ? said : cloth ? "curtains" : wet || type === "kitchen" ? "blinds" : "none";
-      return { rect: r, horiz, len, side, room: room ? room.id : null, deep: Math.max(1, deep) * cs, sill, head, door: !!door, dress, cloth: T.Look.hex(st.curtain_color) || look.curtain, sash: wt === "sash" || (wt == null && look.ceiling === "cornice" && !door) };
+      const style = windowStyle(type, st, len, look);
+      const door = (onto && len >= 0.75) || wt === "full" || (wt == null && len > 2.6 && ["living", "dining", "kitchen", "bedroom"].includes(type) && look.trimDark);
+      const head = Math.min(H - 0.22, door ? 2.25 : wt === "sash" ? 2.4 : 2.2), sill = door ? 0 : style.wet ? 1.15 : type === "kitchen" ? 1.08 : type === "bedroom" || type === "study" ? 0.78 : 0.6;
+      return { rect: r, horiz, len, side, room: room ? room.id : null, deep: Math.max(1, deep) * cs, sill, head, door: !!door, dress: style.dress, cloth: style.color, sash: wt === "sash" || (wt == null && look.ceiling === "cornice" && !door) };
     }).filter((q) => q.side);
     const extras = (M.exteriorOpenings || []).map((opening) => {
       const room = P.rooms.find((r) => r.id === opening.roomId) || P.rooms.find((r) => r.name === opening.roomName);
       if (!room || ["hall", "terrace"].includes(room.type)) return null;
-      const [w, h] = opening.rect.slice(2), horiz = w >= h, len = Math.max(w, h) * cs, door = len >= 0.75, wet = room.type === "bathroom" || room.type === "utility";
+      const [x, y, w, h] = opening.rect, horiz = w >= h, len = Math.max(w, h) * cs, st = (look.rooms && look.rooms[room.id]) || {}, wt = st.window_type;
+      const style = windowStyle(room.type, st, len, look), horizontalWall = opening.wallSide % 2 === 0;
+      let onto = false;
+      for (let k = 0; k < (horizontalWall ? w : h) && !onto; k++) for (let e = 0; e <= 5; e++) {
+        const cx = opening.wallSide === 1 ? x + w - 1 + e : opening.wallSide === 3 ? x - e : x + k;
+        const cy = opening.wallSide === 0 ? y - e : opening.wallSide === 2 ? y + h - 1 + e : y + k;
+        const v = at(cx, cy);
+        if (v === 5) { onto = true; break; }
+        if (v === 1 || INDOOR(v)) break;
+      }
+      const doorRoom = ["living", "dining", "kitchen"].includes(room.type);
+      const door = onto || wt === "full" || (doorRoom && len >= 0.75 && wt !== "sash");
       const side = opening.wallSide === 0 || opening.wallSide === 3 ? 1 : -1;
       return {
         rect: opening.rect, horiz, len, side, room: room.id, deep: cs,
-        sill: door ? 0 : wet ? 1.15 : room.type === "kitchen" ? 1.08 : room.type === "bedroom" || room.type === "study" ? 0.78 : 0.6,
-        head: Math.min(H - 0.22, door ? 2.25 : 2.2), door, dress: "none", cloth: look.curtain, sash: false,
+        sill: door ? 0 : style.wet ? 1.15 : room.type === "kitchen" ? 1.08 : room.type === "bedroom" || room.type === "study" ? 0.78 : 0.6,
+        head: Math.min(H - 0.22, door ? 2.25 : 2.2), door, dress: style.dress, cloth: style.color, sash: wt === "sash",
       };
     }).filter((q) => q && !windows.some((window) => window.room === q.room && window.horiz === q.horiz && window.side === q.side &&
       Math.min(window.rect[0] + window.rect[2], q.rect[0] + q.rect[2]) > Math.max(window.rect[0], q.rect[0]) &&
       Math.min(window.rect[1] + window.rect[3], q.rect[1] + q.rect[3]) > Math.max(window.rect[1], q.rect[1])));
     return windows.concat(extras);
+  }
+
+  function windowStyle(type, st, len, look) {
+    const wet = type === "bathroom" || type === "utility", cloth = !wet && type !== "kitchen" && type !== "hall" && len >= 0.55, said = st.curtains;
+    return {
+      wet,
+      dress: ["none", "curtains", "blinds", "shutters"].includes(said) ? said : cloth ? "curtains" : wet || type === "kitchen" ? "blinds" : "none",
+      color: T.Look.hex(st.curtain_color) || look.curtain,
+    };
   }
 
   // ---- layouts ----

@@ -19,6 +19,7 @@ Ordered list of general-purpose improvements for unattended runs. Each run takes
 - [ ] **Retry transient provider failures** — With the free Gemini key, `/furnish` returned 502 once on 2 of 8 listings and `/match` returned 502 once (then succeeded on retry). Add one backed-off retry for transient provider errors in `backend/core/furnish.py` / `matching.py`, with backend tests.
 - [ ] **Route crosses a wall on the Oldham semi** — 2 of 156 routes failed: `bathroom>bedroom-2` and `bedroom>landing`, both `wall x1 at 23.03,10.88`, plus seven room-visit jumps (`public/tour/js/route.js`).
 - [ ] **Opening views facing a wall in real listings** — e.g. the Leeds end terrace Kitchen view stares into a wall/glass edge. Re-check `autoViews()` scoring on the real-listing set.
+- [x] **Real-listing quick fixes** — room types ignore parenthetical qualifiers, garage type, small unpaired bathroom art, glazed doors instead of bare exterior holes (f5f0dba8e96de458fe9fd833d5f4563f1f973ca6).
 
 ## Blocked / requires external services or product decisions (from README)
 

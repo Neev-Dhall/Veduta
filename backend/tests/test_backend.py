@@ -992,3 +992,13 @@ def test_an_expanded_storey_stays_off_the_other_storeys():
     assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
     f, r = plan["fixtures"][0], next(r for r in up if r["id"] == "bathroom")
     assert r["x"] < f["x"] + f["width"] / 2 < r["x"] + r["width"], (f, r)
+
+
+def test_storeys_stay_apart_when_the_whole_sheet_is_brought_together():
+    def room(name, y0, x0, y1, x1, floor):
+        return {"name": name, "box_2d": [y0, x0, y1, x1], "width_m": 4, "depth_m": 4, "floor": floor}
+    rooms_in = [room("Kitchen", 50, 50, 230, 230, 0), room("Living room", 230, 50, 410, 230, 0), room("Dining room", 50, 230, 230, 410, 0), room("Study", 230, 230, 410, 410, 0),
+                room("Bedroom 1", 117, 454, 147, 510, 1), room("Bedroom 2", 350, 457, 380, 513, 1), room("Bedroom 3", 166, 736, 196, 792, 1), room("Bathroom", 269, 628, 299, 684, 1)]
+    rooms = normalize({"plan": {"rooms": rooms_in}, "photos": []}, [])["plan"]["rooms"]
+    up, down = ([r for r in rooms if r["floor"] == n] for n in (1, 0))
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), rooms

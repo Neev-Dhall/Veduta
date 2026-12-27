@@ -253,10 +253,13 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                     w = e["w"] or (e["box"][2] - e["box"][0]) * mx * skx
                     d = e["d"] or (e["box"][3] - e["box"][1]) * my * sky
                     e["box"] = [ncx - w / mx / 2, ncy - d / my / 2, ncx + w / mx / 2, ncy + d / my / 2]
+                    e["move"] = (skx, sky, gx * (1 - skx), gy * (1 - sky))   # the same move for the fixtures drawn in it
+            if captioned or scattered or caption_only:
                 tx, ty = _clear_of([e["box"] for e in group], [e["box"] for e in boxed if e not in group], 1 / mx, 1 / my)
                 for e in group:
                     e["box"] = [e["box"][0] + tx, e["box"][1] + ty, e["box"][2] + tx, e["box"][3] + ty]
-                    e["move"] = (skx, sky, gx * (1 - skx) + tx, gy * (1 - sky) + ty)   # the same move for the fixtures drawn in it
+                    ax, ay, bx, by = e.get("move") or (1.0, 1.0, 0.0, 0.0)
+                    e["move"] = (ax, ay, bx + tx, by + ty)
     for e in boxed:
         x0, y0, x1, y1 = e["box"]
         e["x"], e["y"], e["w"], e["d"] = x0 * mx, y0 * my, (x1 - x0) * mx, (y1 - y0) * my

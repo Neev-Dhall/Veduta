@@ -901,22 +901,27 @@
     loose.sort((a, b) => prio(b) - prio(a) || size(b) - size(a));
     // is there wall right behind this piece (its back is the side away from its front)?
     let behindWindow = 0;
+    const probeBack = (r, rot, t) => {
+      const [x0, y0, x1, y1] = r;
+      // walk out from the piece's back: the first thing that isn't floor is the wall, or the glass of a window
+      // (walls can be thinner than the 12 cm probed, so outside beyond a solid wall isn't a window)
+      let v = 2;
+      for (let d = 0.02; d <= 0.14 && v >= 2; d += 0.03) {
+        const b = m(d), [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
+        v = grid.at(x, y);
+      }
+      return v;
+    };
     const backed = (r, rot, underSill) => {
-      const [x0, y0, x1, y1] = r, n = 6;
+      const n = 6;
       let hits = 0;
       behindWindow = 0;
       for (let k = 1; k < n; k++) {
-        const t = k / n;
-        // walk out from the piece's back: the first thing that isn't floor is the wall, or the glass of a window
-        // (walls can be thinner than the 12 cm probed, so outside beyond a solid wall isn't a window)
-        let v = 2;
-        for (let d = 0.02; d <= 0.14 && v >= 2; d += 0.03) {
-          const b = m(d), [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
-          v = grid.at(x, y);
-        }
+        const v = probeBack(r, rot, k / n);
         if (v === 1 || (underSill && v === 0)) hits++;   // solid wall (or, for worktops, a window above): not a doorway
-        if (underSill && v === 0) behindWindow++;
+        if (v === 0) behindWindow++;
       }
+      if (!behindWindow && (probeBack(r, rot, 0) === 0 || probeBack(r, rot, 1) === 0)) behindWindow = 1;
       return hits >= (n - 1) * 0.6;
     };
     const WALL_ONLY = new Set(["bookcase", "shelving", "sideboard", "tv", "dresser", "console", "wardrobe", "vanity", "wc", "counter", "nightstand"]);
@@ -932,7 +937,7 @@
         for (let l = start - 0.3; l >= minL; l -= 0.3) lens.push(Math.round(l * 100) / 100);
         if ((lens[lens.length - 1] || start) > minL + 0.01) lens.push(minL);
       }
-      let spot = null, it = it0;
+      let spot = null, winSpot = null, winIt = null, it = it0;
       if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true) && keepsWalkable(r, it.type)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
       if (!spot) for (const len of lens) {
       it = len === baseLen ? it0 : Object.assign({}, it0, { [prop]: len });
@@ -943,17 +948,23 @@
           const n = rad ? Math.max(8, Math.round(rad * 24)) : 1;
           for (const rot of rad ? rots : [rots[0]]) for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2, x = it.x + Math.cos(a) * m(rad), y = it.y + Math.sin(a) * m(rad), r = rectOf(it, x, y, rot);
-            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter" || it.type === "desk")) && keepsWalkable(r, it.type)) { spot = { x, y, rot, r, win: wantWall && behindWindow > 0 }; break search; }
+            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter" || it.type === "desk")) && keepsWalkable(r, it.type)) {
+              const win = wantWall && behindWindow > 0;
+              if (it.type === "vanity" && win) { if (!winSpot) { winSpot = { x, y, rot, r, win: true }; winIt = it; } continue; }
+              spot = { x, y, rot, r, win };
+              break search;
+            }
           }
         }
         if (spot) break;
       }
       if (spot) break;
       }
+      if (!spot && winSpot) { spot = winSpot; it = winIt; }
       if (!spot) continue;   // nowhere it fits: better left out than standing in a wall or a doorway
       placed.push(spot.r);
       if (!NON_SOLID.has(it.type)) solidPlaced.push(spot.r);
-      out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }, spot.win ? { upper: false } : {}));   // no wall cupboards over a window
+      out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }, spot.win ? (it.type === "vanity" ? { mirror: false } : { upper: false }) : {}));   // no wall cupboards or mirrors over a window
     }
     return out;
   }

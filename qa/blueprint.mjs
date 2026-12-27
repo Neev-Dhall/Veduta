@@ -130,4 +130,37 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
     assert(types.includes("wc") && types.includes("vanity"), `${w} x ${d} m single-door bathroom should have a toilet and basin: ${JSON.stringify(types)}`);
   }
 }
+
+// A vanity with a mirror must not hang over a window (neither from stock bathroom layout nor from photo-settled placement).
+{
+  const I = tourWin.Tour.vedutaInternals;
+  const checkMirrorClear = (prop, label) => {
+    const grid = I.gridOf(prop.model), mpp = grid.mpp;
+    for (const f of prop.furnishing.filter((x) => x.type === "vanity" && x.mirror !== false)) {
+      const r = prop.rooms.find((x) => x.id === f.room);
+      const xs = r.outline.map((p) => p[0]), ys = r.outline.map((p) => p[1]);
+      const S = tourWin.Tour.Interior.survey(Object.assign({}, r, { px: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }), grid);
+      const s = [0, 270, 180, 90].indexOf(((Math.round((f.rot || 0) / 90) * 90) % 360 + 360) % 360);
+      if (s < 0) continue;
+      const t = s % 2 ? (f.y - Math.min(...ys)) * mpp : (f.x - Math.min(...xs)) * mpp, hw = (f.len || 1.4) / 2 - 0.06;
+      const hit = S.walls[s].windows.some(([wa, wb]) => Math.min(wb, t + hw) > Math.max(wa, t - hw));
+      assert(!hit, `${label} (${r.id}): vanity mirror overlaps window on wall ${s}`);
+    }
+  };
+  for (const c of CASES) {
+    const prop = await tourWin.Tour.fromVeduta({ projectId: c.id, title: c.title, plan: c.plan, photos: {}, planImage: null, planIsImage: false });
+    checkMirrorClear(prop, c.id);
+    if (c.id === "bungalow") {
+      const grid = I.gridOf(prop.model), bath = prop.rooms.find((r) => r.id === "bath");
+      const xs = bath.outline.map((p) => p[0]), ys = bath.outline.map((p) => p[1]);
+      const px = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      const placed = I.furnishRoom(Object.assign({}, bath, { px }), null, [
+        { room: "bath", type: "bath", x: px[0] + (px[2] - px[0]) * 0.5, y: px[1] + (px[3] - px[1]) * 0.15, rot: 0, len: 1.6 },
+        { room: "bath", type: "vanity", x: px[0] + (px[2] - px[0]) * 0.5, y: px[1] + (px[3] - px[1]) * 0.9, rot: 180, len: 1.0 },
+      ], grid);
+      assert(placed.some((x) => x.type === "vanity"), "bungalow photo-settled bathroom should keep its vanity");
+      checkMirrorClear(Object.assign({}, prop, { furnishing: placed }), "bungalow-photo");
+    }
+  }
+}
 console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

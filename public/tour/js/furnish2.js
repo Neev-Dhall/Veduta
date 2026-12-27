@@ -524,9 +524,11 @@
           CY(g, 0.016, 0.016, 0.2, ch, x, 0.9, back, 12);
           const sp = CY(g, 0.012, 0.012, Math.min(0.13, D * 0.26), ch, x, 1.08, back + 0.04, 12); sp.rotation.x = Math.PI / 2;
         }
-        RB(g, L - 0.12, 0.8, 0.12, 0.01, wd, 0, 1.15, back);
-        RB(g, L - 0.22, 0.72, 0.01, 0.002, mirror(), 0, 1.19, back + 0.063);
-        [-1, 1].forEach((sd) => { RB(g, 0.035, 0.72, 0.02, 0.01, glow("#fff6e4", "#ffe6bd", 2.2), sd * (L / 2 - 0.09), 1.19, back + 0.07); lamp(g, sd * (L / 2 - 0.09), 1.55, back + 0.12, 0.55, { reach: 3.5 }); });
+        if (o.mirror !== false) {
+          RB(g, L - 0.12, 0.8, 0.12, 0.01, wd, 0, 1.15, back);
+          RB(g, L - 0.22, 0.72, 0.01, 0.002, mirror(), 0, 1.19, back + 0.063);
+          [-1, 1].forEach((sd) => { RB(g, 0.035, 0.72, 0.02, 0.01, glow("#fff6e4", "#ffe6bd", 2.2), sd * (L / 2 - 0.09), 1.19, back + 0.07); lamp(g, sd * (L / 2 - 0.09), 1.55, back + 0.12, 0.55, { reach: 3.5 }); });
+        }
       },
       // a walk-in shower: low white tray, a clear glass screen along its open side, a ceiling-height riser and head
       shower(g, o) {

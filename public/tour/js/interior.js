@@ -309,7 +309,8 @@
           const r = rect(s, t, w, d), behind = S.walls[s].solid.reduce((k, q) => k + Math.max(0, Math.min(q[1], t + w / 2) - Math.max(q[0], t - w / 2)), 0);
           const across = ways.filter((q) => hit(r, q)), fine = !across.length || (open && corner && across.every((q) => { const tall = q[0] < 0 || q[2] > S.W, i = tall ? 1 : 0, left = Math.max(Math.min(r[i], q[i + 2]) - q[i], q[i + 2] - Math.max(r[i + 2], q[i])); return left >= open; }));
           if (behind < w * 0.7 || !fine || !S.floor(r)) continue;
-          const f = front(s, r), c = [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]; out.push({ type, s, t, w, d, e: E[s], r, f, away: Math.min(2.5, ...inDoors.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1]))), facing: S.walls[(s + 2) % 4].doors.some((q) => q[0] < t && q[1] > t) });
+          const onWin = type === "vanity" && S.walls[s].windows.some(([wa, wb]) => Math.min(wb + 0.06, t + w / 2) > Math.max(wa - 0.06, t - w / 2));
+          const f = front(s, r), c = [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]; out.push({ type, s, t, w, d, e: E[s], r, f, onWin, away: Math.min(2.5, ...inDoors.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1]))), facing: S.walls[(s + 2) % 4].doors.some((q) => q[0] < t && q[1] > t) });
         }
       }
       return out;
@@ -325,7 +326,7 @@
       if (!S.walkable(w ? [w, c] : [c])) continue;
       const base = (w ? 3 + w.v + w.away * 0.2 : 0) + 2 - (c.facing ? 0.5 : 0) + c.away * 0.1;
       weigh([w, c], base);
-      if (!best || best.q < base + 2 + 1.1 + 0.5 + 0.35) for (const b of basins) { if ((w && !ok(w, b)) || !ok(c, b)) continue; weigh([w, c, b], base + 2 + b.w * 0.8 + (b.facing ? 0.35 : 0) + (b.s === c.s ? 0.25 : 0)); }
+      if (!best || best.q < base + 2 + 1.1 + 0.5 + 0.35) for (const b of basins) { if ((w && !ok(w, b)) || !ok(c, b)) continue; weigh([w, c, b], base + 2 + b.w * 0.8 + (b.facing ? 0.35 : 0) + (b.s === c.s ? 0.25 : 0) - (b.onWin ? 1.8 : 0)); }
     }
     return best && best.list;
   }
@@ -415,7 +416,7 @@
       const wcOnly = /\b(wc|w\.c\.|toilet|cloak(?:room)?|powder|lavatory|loo)\b/i.test((room && room.name) || "") && !/bath|shower|en.?suite/i.test((room && room.name) || "");
       const set = suite(S, wcOnly);
       if (set && (set.length >= 2 || (set.length === 1 && !wcOnly && S.area >= 1.9))) {
-        for (const q of set) S.put(q.type, q.s, q.t, q.d / 2 + q.e, Object.assign({ sure: true }, q.type === "bath" ? { len: q.w, w: q.d } : q.type === "shower" ? { w: q.w, d: q.d } : q.type === "vanity" ? Object.assign({ len: q.w, basins: q.w > 1.2 ? 2 : 1 }, q.d < 0.5 ? { d: q.d } : {}) : q.type === "wc" && q.d < 0.72 ? { d: q.d } : {}));
+        for (const q of set) S.put(q.type, q.s, q.t, q.d / 2 + q.e, Object.assign({ sure: true }, q.type === "bath" ? { len: q.w, w: q.d } : q.type === "shower" ? { w: q.w, d: q.d } : q.type === "vanity" ? Object.assign({ len: q.w, basins: q.w > 1.2 ? 2 : 1 }, q.d < 0.5 ? { d: q.d } : {}, q.onWin ? { mirror: false } : {}) : q.type === "wc" && q.d < 0.72 ? { d: q.d } : {}));
         // a towel rail on a bare stretch of wall
         const bare = [0, 1, 2, 3].flatMap((s) => S.walls[s].solid.flatMap(([a, b]) => { let from = a; const cuts = set.filter((q) => { const n = s === 0 ? q.r[1] < 0.4 : s === 2 ? q.r[3] > S.D - 0.4 : s === 1 ? q.r[2] > S.W - 0.4 : q.r[0] < 0.4; return n; }).map((q) => (s % 2 ? [q.r[1], q.r[3]] : [q.r[0], q.r[2]])).sort((x, y) => x[0] - y[0]), out = []; for (const c of cuts.concat([[b, b]])) { if (Math.min(c[0], b) - from > 0.7) out.push({ s, t: (from + Math.min(c[0], b)) / 2, l: Math.min(c[0], b) - from }); from = Math.max(from, c[1]); } return out; })).sort((x, y) => y.l - x.l)[0];
         if (bare && S.area > 3) { const d = S.wallFace(bare.s, bare.t, 0.5); if (d !== null) S.put("towels", bare.s, bare.t, d + tile, {}); }

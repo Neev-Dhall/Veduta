@@ -868,3 +868,13 @@ def test_storeys_drawn_far_apart_keep_their_boxes():
     raw = {"plan": {"rooms": [room("Kitchen", 10, 10, 0), room("Living room", 160, 10, 0), room("Bedroom 1", 690, 840, 1), room("Bedroom 2", 840, 840, 1)]}, "photos": []}
     rooms = {r["id"]: r for r in normalize(raw, [])["plan"]["rooms"]}
     assert rooms["kitchen"]["box"] == [0.01, 0.01, 0.16, 0.16] and rooms["bedroom-2"]["box"] == [0.84, 0.84, 0.99, 0.99], rooms
+
+
+def test_rooms_without_a_floor_count_as_ground_floor():
+    # two dense pairs far apart on one storey: the same plan whether or not the model wrote floor 0 on all of them
+    def room(name, x, y, **floor):
+        return {"name": name, "box_2d": [y - 15, x - 30, y + 15, x + 30], "width_m": 4, "depth_m": 4, **floor}
+    def plan(**floor):
+        rooms = [room("Kitchen", 120, 120, floor=0), room("Hall", 240, 120, floor=0), room("Bedroom 1", 760, 880, **floor), room("Bedroom 2", 880, 880, **floor)]
+        return [{k: v for k, v in r.items() if k != "floor"} for r in normalize({"plan": {"rooms": rooms}, "photos": []}, [])["plan"]["rooms"]]
+    assert plan() == plan(floor=0)

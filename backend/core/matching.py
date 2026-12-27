@@ -248,7 +248,7 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[f
 
     storeys: dict[Any, list[tuple[float, float, float, float]]] = {}   # drawn apart on the sheet: the paper between them is not a gap
     for e, r in zip(sized, rects(1.0, 1.0)):
-        storeys.setdefault(e["r"].get("floor"), []).append(r)
+        storeys.setdefault(e["r"].get("floor") or 0, []).append(r)   # (no label: ground floor, as in the walk-through)
     spanned = sum((max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)) for rs in storeys.values())
     if area >= 0.5 * spanned:
         return 1.0, 1.0   # the rooms already fill the space they span

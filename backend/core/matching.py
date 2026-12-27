@@ -250,12 +250,14 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[f
     if area >= 0.5 * (max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)):
         return 1.0, 1.0   # the rooms already fill the space they span
     kx = ky = 1.0
+    # a row of rooms never overlaps more as the sheet gets shorter: the sheet still has to hold its biggest room
+    least_x, least_y = max(e["w"] for e in sized) / mx, max(e["d"] for e in sized) / my
     moved = True
     while moved:
         moved = False
-        if kx > 0.05 and overlap(kx * 0.98, ky) <= 0.05 * area:
+        if kx * 0.98 >= least_x and overlap(kx * 0.98, ky) <= 0.05 * area:
             kx, moved = kx * 0.98, True
-        if ky > 0.05 and overlap(kx, ky * 0.98) <= 0.05 * area:
+        if ky * 0.98 >= least_y and overlap(kx, ky * 0.98) <= 0.05 * area:
             ky, moved = ky * 0.98, True
     return kx, ky
 

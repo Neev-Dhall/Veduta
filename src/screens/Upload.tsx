@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon'
 import { PhotoThumb } from '../components/PhotoThumb'
 import { matchPhotos, startBuild } from '../api/client'
 import { resolvedAssignments, useProject } from '../state/ProjectContext'
+import { joinPlanSheets } from '../lib/blueprint'
 
 function useDrop(onFiles: (files: File[]) => void) {
   const [dragging, setDragging] = useState(false)
@@ -37,9 +38,15 @@ export function Upload() {
   const [error, setError] = useState<string | null>(null)
   const mock = import.meta.env.VITE_USE_MOCK !== 'false'
 
+  // One PDF or image; several images are taken as one storey each and joined into a single sheet.
+  function choosePlan(files: File[]) {
+    const images = files.filter((x) => x.type.startsWith('image/'))
+    const pdf = files.find((x) => x.type === 'application/pdf')
+    if (images.length > 1) joinPlanSheets(images).then(setFloorPlan, () => setFloorPlan(images[0]))
+    else if (images[0] ?? pdf) setFloorPlan(images[0] ?? pdf!)
+  }
   const planDrop = useDrop((files) => {
-    const f = files.find((x) => x.type === 'application/pdf' || x.type.startsWith('image/'))
-    if (f) setFloorPlan(f)
+    choosePlan(files)
   })
   const photoDrop = useDrop(addPhotos)
 
@@ -100,10 +107,10 @@ export function Upload() {
                 id="plan-input"
                 type="file"
                 accept="application/pdf,image/*"
+                multiple
                 className="visually-hidden"
                 onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) setFloorPlan(f)
+                  choosePlan(Array.from(e.target.files ?? []))
                   e.target.value = ''
                 }}
               />
@@ -133,7 +140,7 @@ export function Upload() {
                   <strong>
                     Drop your floor plan here or <span className="browse">browse</span>
                   </strong>
-                  <span className="small">One file</span>
+                  <span className="small">One file, or one image per floor</span>
                 </label>
               )}
               {floorPlan && <div style={{ marginTop: 14 }}>

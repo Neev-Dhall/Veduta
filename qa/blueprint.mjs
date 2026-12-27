@@ -87,14 +87,14 @@ for (const c of CASES) {
   assert.equal(rooms[2].src.floor, 1, "landing beside an upstairs bedroom should be upstairs");
 }
 
-// A store sharing less wall with the hall than a full doorway needs gets one slim doorway, not a second one elsewhere.
+// A store sharing less wall with the hall than a full doorway needs gets one slim doorway, not a second one elsewhere; nor does a full one on a coarse grid.
 {
   const CELL = 2;
-  for (const [cm, share] of [[0.08, 0.77], [0.11, 0.83], [0.12, 0.88]]) {
+  for (const [cm, share] of [[0.08, 0.77], [0.11, 0.83], [0.12, 0.88], [0.22, 1.35]]) {
     const mpp = cm / CELL, GW = Math.ceil(10 / cm), GH = Math.ceil(8 / cm), g = new Uint8Array(GW * GH).fill(1);
     const rooms = [["hall", 1, 3, 4, 4.5], ["store", 4 - share, 4.5, 6, 6.5], ["living", 4, 1, 9, 4.5]].map(([type, x0, y0, x1, y1]) => ({ id: type, name: type, type, src: {}, px: [x0, y0, x1, y1].map((v) => v / mpp), area: ((x1 - x0) * (y1 - y0)) / mpp / mpp }));
     for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
-      const px = (x + 0.5) * CELL, py = (y + 0.5) * CELL, wall = 0.06 / mpp;
+      const px = (x + 0.5) * CELL, py = (y + 0.5) * CELL, wall = Math.max(0.06, cm / 2) / mpp;
       if (rooms.some(({ px: [x0, y0, x1, y1] }) => px > x0 + wall && px < x1 - wall && py > y0 + wall && py < y1 - wall)) g[y * GW + x] = 0;
     }
     assert.equal(tourWin.Tour.vedutaInternals.ensureConnected({ GW, GH, CELL, g }, rooms, mpp), 2, `${share} m of shared wall at ${cm} m a cell: hall to store and hall to living should be the only doorways cut`);

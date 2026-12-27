@@ -37,6 +37,11 @@ TOOL = {
             "plan": {
                 "type": "object",
                 "properties": {
+                    "is_floor_plan": {
+                        "type": "boolean",
+                        "description": "False if the first image is not a floor plan drawing at all (a price list, brochure page, "
+                        "site map, certificate or photo). Then leave rooms empty.",
+                    },
                     "width_m": {"type": "number", "description": "Overall width of the plan in metres"},
                     "depth_m": {"type": "number", "description": "Overall depth (top to bottom) in metres"},
                     "fixtures": {
@@ -123,6 +128,8 @@ INSTRUCTIONS = """You are helping turn a property's floor plan and room photos i
    estimate from typical sizes (a door is about 0.8 m wide). Approximate an L-shaped or irregular room
    with its bounding box. x_m and y_m (its position in metres) are optional.
    If the plan shows several floors, place them side by side, left to right, without overlapping.
+   If the first image is not a floor plan drawing (a price list, brochure page, site map, certificate
+   or photo), set is_floor_plan to false and list no rooms; never invent a layout.
    Give rooms with the same type distinct names (as labelled, e.g. "Bedroom 1", "Bedroom 2").
    Unlabelled spaces count too: an entrance lobby or hallway behind the front door, a corridor, a landing.
    Call them "Entrance hall", "Hall" or "Landing" and give each a box like any room.
@@ -211,6 +218,8 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
 def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
     """Turn the model's tool input into the API's {plan, matches} shape, fixing what we can."""
     plan_in = raw.get("plan") or {}
+    if plan_in.get("is_floor_plan") is False:
+        raise ValueError("That file doesn't look like a floor plan. Please upload a drawing of the rooms.")
     entries: list[dict[str, Any]] = []
     for r in plan_in.get("rooms") or []:
         if not isinstance(r, dict):

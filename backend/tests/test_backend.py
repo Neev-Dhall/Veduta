@@ -170,6 +170,13 @@ def test_build_failure_is_reported(tmp_path):
     assert s["state"] == "failed" and "failed" in s["error"]
 
 
+def test_a_sheet_that_is_not_a_floor_plan_is_refused():
+    raw = {"plan": {"is_floor_plan": False, "width_m": 10, "depth_m": 10,
+                    "rooms": [{"name": "Kitchen/Dining/Living", "box_2d": [0, 0, 1000, 1000], "width_m": 5, "depth_m": 8}]}, "photos": []}
+    with pytest.raises(ValueError, match="doesn't look like a floor plan"):
+        normalize(raw, [])
+
+
 def test_matching_request_shape():
     """match_photos_claude builds one request with the plan, every photo and a forced tool call."""
     from core import matching

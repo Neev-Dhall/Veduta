@@ -468,9 +468,10 @@
       }
       return ok;
     };
-    // each storey is walked from its own hall or landing (or its biggest room)
+    // each storey is walked from its own hall or landing (or its biggest room). A hall no bigger than a doormat
+    // (2 m2) doesn't count: there may be no room to stand in it, and then nothing on its floor could be joined to it.
     const startOf = new Map();
-    rooms.forEach((r, i) => { const k = storey(r), b = startOf.get(k), hall = (q) => q.type === "hall"; if (b === undefined || (hall(rooms[b]) ? false : hall(r) || r.area > rooms[b].area)) startOf.set(k, i); });
+    rooms.forEach((r, i) => { const k = storey(r), b = startOf.get(k), hall = (q) => q.type === "hall" && (q.px[2] - q.px[0]) * (q.px[3] - q.px[1]) * mpp * mpp >= 2; if (b === undefined || (hall(rooms[b]) ? false : hall(r) || r.area > rooms[b].area)) startOf.set(k, i); });
     // Pieces of floor you can walk about on, and the main one in each room: badly measured rooms can have a stray wall
     // across them, and reaching the sliver on this side of it isn't reaching the room.
     const pieces = (ok) => {

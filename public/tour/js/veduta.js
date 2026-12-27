@@ -459,6 +459,7 @@
         for (let x = Math.max(0, Math.floor(x0 / CELL)); x < Math.min(GW, Math.ceil(x1 / CELL)); x++) owner[y * GW + x] = i;
     });
     const floor = (i) => g[i] !== 1 && (g[i] >= 2 || owner[i] >= 0);
+    const slimWay = new Set();   // cells up the middle of slim doorways: a person fits, but the square check below can be too coarse to see it
     const walkable = () => {   // floor with room for a person
       const ok = new Uint8Array(GW * GH);
       for (let y = rad; y < GH - rad; y++) for (let x = rad; x < GW - rad; x++) {
@@ -466,6 +467,7 @@
         for (let dy = -rad; dy <= rad && f; dy++) for (let dx = -rad; dx <= rad; dx++) if (!floor((y + dy) * GW + x + dx)) { f = 0; break; }
         ok[y * GW + x] = f;
       }
+      slimWay.forEach((k) => { ok[k] = 1; });
       return ok;
     };
     // each storey is walked from its own hall or landing (or its biggest room). A hall with next to no floor a person
@@ -508,9 +510,9 @@
           for (const t of tries) {
             if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < slimPx + 2 * CELL) continue;
             // (a porch or a cupboard can share less wall than a full doorway: it gets a slimmer one, when nothing wider is on offer)
-            const dw = Math.max(Math.min(doorPx, t.hi - t.lo - 2 * CELL), (2 * rad + 1) * CELL);   // never narrower than walkable() needs
+            const dw = Math.min(doorPx, t.hi - t.lo - 2 * CELL);
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
-            const mid = (t.lo + t.hi) / 2, half = Math.max(0, (t.hi - t.lo - dw) / 2);
+            const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - dw) / 2;
             const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
             let at = null, deep = [inPx, inPx];
             for (let d = 0; d <= half; d += CELL) for (const s of d ? [d, -d] : [0]) {
@@ -528,7 +530,7 @@
               if (o >= 0 && storey(rooms[o]) !== storey(u)) { through = true; break; }
             }
             if (through) continue;
-            if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key, dw };
+            if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key, dw, clear: at !== null };
           }
         });
       });
@@ -545,9 +547,11 @@
       }
       tried.add(best.key);
       const { t, at, deep, dw } = best, a = t.a - deep[0], b = t.b + deep[1];
-      const [x0, x1, y0, y1] = t.horiz ? [at - dw / 2, at + dw / 2, a, b] : [a, b, at - dw / 2, at + dw / 2];
+      const s0 = at - dw / 2, s1 = at + dw / 2 - 0.01;   // ending on a cell's edge mustn't open the next cell: that can be the outside wall
+      const [x0, x1, y0, y1] = t.horiz ? [s0, s1, a, b] : [a, b, s0, s1];
       for (let y = Math.max(0, Math.floor(y0 / CELL)); y <= Math.min(GH - 1, Math.floor(y1 / CELL)); y++)
         for (let x = Math.max(0, Math.floor(x0 / CELL)); x <= Math.min(GW - 1, Math.floor(x1 / CELL)); x++) g[y * GW + x] = 2;
+      if (dw < doorPx && best.clear) for (let q = Math.floor(a / CELL); q <= Math.floor(b / CELL); q++) slimWay.add(t.horiz ? q * GW + Math.floor(at / CELL) : Math.floor(at / CELL) * GW + q);
       if (t.gap > 0) {   // walls down both sides of it where it crosses open space
         const k = Math.max(2, Math.round(0.1 / cm)), at2 = (x, y) => { const i = y * GW + x; if (x >= 0 && y >= 0 && x < GW && y < GH && g[i] === 0 && owner[i] < 0) g[i] = 1; };
         const [cx0, cx1, cy0, cy1] = [x0, x1, y0, y1].map((v) => Math.floor(v / CELL));

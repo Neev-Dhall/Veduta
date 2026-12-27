@@ -101,6 +101,16 @@ for (const c of CASES) {
   }
 }
 
+// On rectangle-only plans the outside walls are one cell thick: a doorway at the end of a short shared wall must not open them.
+for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (const flip of [false, true]) {
+  const I = tourWin.Tour.vedutaInternals, at = (id, name, x, y, width, depth) => (flip ? { id, name, x: y, y: x, width: depth, depth: width, floor: 0 } : { id, name, x, y, width, depth, floor: 0 });
+  const plan = { width: flip ? 4 : 9, depth: flip ? 9 : 4, rooms: [at("hall", "Hall", 0, 0, 3 + off, 2), at("store", "Store", 3 + off - share, 2, 3, 2)] };
+  const rooms = plan.rooms.map((r) => ({ id: r.id, name: r.name, type: I.typeOf(r.name), src: r })), { tr, mpp } = I.syntheticModel(plan, rooms), before = tr.g.slice();
+  I.ensureConnected(tr, rooms, mpp);
+  const gap = tr.g.some((v, i) => v === 2 && before[i] === 1 && [i - 1, i + 1, i - tr.GW, i + tr.GW].some((j) => tr.g[j] === 0));
+  assert.ok(!gap, `${share} m of shared wall${flip ? ", turned" : ""}: the doorway should not leave a gap to the outside`);
+}
+
 // Compact bathrooms on rectangle-only plans must keep a toilet and basin (never a bare shower, or bath/shower without a toilet).
 {
   const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth });

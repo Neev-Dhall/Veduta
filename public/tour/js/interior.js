@@ -174,7 +174,7 @@
     const longest = (list) => list.reduce((b, q) => (!b || q[1] - q[0] > b[1] - b[0] ? q : b), null), items = [], ROT = [0, 270, 180, 90];
     let walkGrid = null;
     const initWalk = () => {
-      const WSTEP = 0.14, WR = 0.22, wCols = Math.max(2, Math.ceil(W / WSTEP)), wRows = Math.max(2, Math.ceil(D / WSTEP));
+      const WSTEP = Math.min(W, D) < 1.3 ? 0.07 : 0.14, WR = 0.22, wCols = Math.max(2, Math.ceil(W / WSTEP)), wRows = Math.max(2, Math.ceil(D / WSTEP));
       const baseWalk = new Uint8Array(wCols * wRows);
       let baseCount = 0;
       for (let j = 0; j < wRows; j++) for (let i = 0; i < wCols; i++) {
@@ -199,7 +199,7 @@
         }
         if (cells.size) doorCells.push([...cells]);
       }
-      const minReach = Math.min(Math.round(0.55 / (0.14 * 0.14)), Math.max(4, Math.floor(baseCount * 0.15)));
+      const minReach = Math.min(Math.round(0.55 / (WSTEP * WSTEP)), Math.max(4, Math.floor(baseCount * 0.15)));
       return { WSTEP, WR, wCols, wRows, baseWalk, baseCount, doorCells, minReach, vis: new Uint8Array(wCols * wRows), q: new Int32Array(wCols * wRows) };
     };
     const api = {
@@ -288,9 +288,12 @@
     for (const [side, open] of [[0.17, 0], [0.02, 0], [0.02, 0.6]]) { const q = suiteOf(S, side, open, wcOnly); if (q && q.length >= want) return q; if (q && (!most || q.length > most.length)) most = q; }
     // no room for all three: a toilet and a basin come before a shower with nowhere to wash your hands
     if (most && most.length === 2 && !most.some((q) => q.type === "vanity")) for (const [side, open] of [[0.17, 0], [0.02, 0], [0.02, 0.6]]) { const q = suiteOf(S, side, open, true); if (q && q.length === 2) return q; }
+    // a narrow room walked through end to end: a short-projection toilet leaves a way past where a full-size one can't
+    if (S.area < 5.5 && !(most && most.length > 1)) for (const [side, open] of [[0.17, 0], [0.02, 0]]) { const q = suiteOf(S, side, open, true, SHORT_WC); if (q && q.length === 2) return q; }
     return most;
   }
-  function suiteOf(S, side, open, wcOnly) {
+  const SHORT_WC = 0.48;
+  function suiteOf(S, side, open, wcOnly, wcDepth = 0.72) {
     const small = S.area < 5.5, door = small ? 0.27 : 0.53, stand = small ? 0.25 : 0.62, E = S.walls.map((w) => 0.02 + S.proud(w.s)), len = (s) => (s % 2 ? S.D : S.W);
     const rect = (s, t, w, d) => (s === 0 ? [t - w / 2, E[0], t + w / 2, E[0] + d] : s === 2 ? [t - w / 2, S.D - E[2] - d, t + w / 2, S.D - E[2]] : s === 1 ? [S.W - E[1] - d, t - w / 2, S.W - E[1], t + w / 2] : [E[3], t - w / 2, E[3] + d, t + w / 2]);
     const front = (s, r) => (s === 0 ? [r[0], r[3], r[2], r[3] + stand] : s === 2 ? [r[0], r[1] - stand, r[2], r[1]] : s === 1 ? [r[0] - stand, r[1], r[0], r[3]] : [r[2], r[1], r[2] + stand, r[3]]);
@@ -314,7 +317,7 @@
     const ok = (a, b) => !hit(a.r, b.r) && !hit(a.r, b.f) && !hit(a.f, b.r);
     const wet = wcOnly || S.area < 2.5 ? [] : [[1.7, 0.75, 0.9], [1.6, 0.7, 0.7], [1.5, 0.7, 0.5]].flatMap(([w, d, v]) => spots("bath", w, d, true).map((q) => Object.assign(q, { v: S.area < 3.1 ? 0.2 : v })))
       .concat([[0.9, 0.9, 0.55], [0.8, 0.8, 0.4]].flatMap(([w, d, v]) => spots("shower", w, d, true).map((q) => Object.assign(q, { v }))));
-    const wcs = spots("wc", 0.42, 0.72), basins = [S.area > 6.5 ? [1.3, 0.55] : null, S.area > 3.6 ? [0.9, 0.55] : null, [0.62, 0.55], [0.48, 0.55], small ? [0.44, 0.36] : null].filter(Boolean).flatMap(([w, d]) => spots("vanity", w, d));
+    const wcs = spots("wc", 0.42, wcDepth), basins = [S.area > 6.5 ? [1.3, 0.55] : null, S.area > 3.6 ? [0.9, 0.55] : null, [0.62, 0.55], [0.48, 0.55], small ? [0.44, 0.36] : null].filter(Boolean).flatMap(([w, d]) => spots("vanity", w, d));
     let best = null;
     const weigh = (list, q) => { if (best && q <= best.q) return; const items = list.filter(Boolean); if (!S.walkable(items)) return; best = { q, list: items }; };
     for (const w of wet.concat(null)) for (const c of wcs) {
@@ -412,7 +415,7 @@
       const wcOnly = /\b(wc|w\.c\.|toilet|cloak(?:room)?|powder|lavatory|loo)\b/i.test((room && room.name) || "") && !/bath|shower|en.?suite/i.test((room && room.name) || "");
       const set = suite(S, wcOnly);
       if (set && (set.length >= 2 || (set.length === 1 && !wcOnly && S.area >= 1.9))) {
-        for (const q of set) S.put(q.type, q.s, q.t, q.d / 2 + q.e, Object.assign({ sure: true }, q.type === "bath" ? { len: q.w, w: q.d } : q.type === "shower" ? { w: q.w, d: q.d } : q.type === "vanity" ? Object.assign({ len: q.w, basins: q.w > 1.2 ? 2 : 1 }, q.d < 0.5 ? { d: q.d } : {}) : {}));
+        for (const q of set) S.put(q.type, q.s, q.t, q.d / 2 + q.e, Object.assign({ sure: true }, q.type === "bath" ? { len: q.w, w: q.d } : q.type === "shower" ? { w: q.w, d: q.d } : q.type === "vanity" ? Object.assign({ len: q.w, basins: q.w > 1.2 ? 2 : 1 }, q.d < 0.5 ? { d: q.d } : {}) : q.type === "wc" && q.d < 0.72 ? { d: q.d } : {}));
         // a towel rail on a bare stretch of wall
         const bare = [0, 1, 2, 3].flatMap((s) => S.walls[s].solid.flatMap(([a, b]) => { let from = a; const cuts = set.filter((q) => { const n = s === 0 ? q.r[1] < 0.4 : s === 2 ? q.r[3] > S.D - 0.4 : s === 1 ? q.r[2] > S.W - 0.4 : q.r[0] < 0.4; return n; }).map((q) => (s % 2 ? [q.r[1], q.r[3]] : [q.r[0], q.r[2]])).sort((x, y) => x[0] - y[0]), out = []; for (const c of cuts.concat([[b, b]])) { if (Math.min(c[0], b) - from > 0.7) out.push({ s, t: (from + Math.min(c[0], b)) / 2, l: Math.min(c[0], b) - from }); from = Math.max(from, c[1]); } return out; })).sort((x, y) => y.l - x.l)[0];
         if (bare && S.area > 3) { const d = S.wallFace(bare.s, bare.t, 0.5); if (d !== null) S.put("towels", bare.s, bare.t, d + tile, {}); }

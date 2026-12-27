@@ -703,7 +703,7 @@
       case "console": return [n(o.len, 1.6), 0.4];
       case "bath": return [n(o.len, 1.7), n(o.w, 0.8)];
       case "vanity": return [n(o.len, 1.4), n(o.d, 0.55)];
-      case "wc": return [0.42, 0.72];
+      case "wc": return [0.42, n(o.d, 0.72)];
       case "shower": return [n(o.w, 0.9), n(o.d, 0.9)];
       case "floorLamp": case "plant": return [0.45, 0.45];
       case "lounger": return [0.7, 2];
@@ -808,8 +808,8 @@
       if (prev) { prev.sx += dx; prev.sy += dy; prev.n++; prev.x = prev.sx / prev.n; prev.y = prev.sy / prev.n; prev.pts.push([dx, dy]); }
       else doorSeeds.push({ x: dx, y: dy, sx: dx, sy: dy, n: 1, nx, ny, pts: [[dx, dy]] });
     }
-    // coarse walkability grid (0.14 m step, player radius R = 0.22 m matching walk3d.js)
-    const WSTEP = m(0.14), WR = m(0.22), wCols = Math.max(2, Math.ceil((rx1 - rx0) / WSTEP)), wRows = Math.max(2, Math.ceil((ry1 - ry0) / WSTEP));
+    // coarse walkability grid (0.14 m step, finer where the way past a fixture is only just wide enough; player radius R = 0.22 m matching walk3d.js)
+    const wstep = Math.min(rx1 - rx0, ry1 - ry0) * mpp < 1.3 ? 0.07 : 0.14, WSTEP = m(wstep), WR = m(0.22), wCols = Math.max(2, Math.ceil((rx1 - rx0) / WSTEP)), wRows = Math.max(2, Math.ceil((ry1 - ry0) / WSTEP));
     const baseWalk = new Uint8Array(wCols * wRows);
     const cellFree = (cx, cy) => {
       const x = rx0 + (cx + 0.5) * WSTEP, y = ry0 + (cy + 0.5) * WSTEP;
@@ -832,7 +832,7 @@
       }
       return [...cells];
     }).filter((c) => c.length);
-    const minReach = Math.min(Math.round(0.55 / (0.14 * 0.14)), Math.max(4, Math.floor(baseCount * 0.15)));
+    const minReach = Math.min(Math.round(0.55 / (wstep * wstep)), Math.max(4, Math.floor(baseCount * 0.15)));
     const bfsVisited = new Uint8Array(wCols * wRows), bfsQueue = new Int32Array(wCols * wRows);
     const keepsWalkable = (cand, type) => {
       if ((cand && NON_SOLID.has(type)) || !doorCells.length || baseCount < 8) return true;

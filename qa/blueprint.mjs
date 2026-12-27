@@ -90,7 +90,8 @@ for (const c of CASES) {
 // Compact bathrooms on rectangle-only plans must keep a toilet and basin (never a bare shower, or bath/shower without a toilet).
 {
   const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth });
-  for (const [w, d, upright] of [[1.2, 2.2, true], [1.3, 2.4, true], [1.4, 1.9, true], [1.5, 2.2, true], [1.7, 1.9, true], [1.9, 1.4, false], [1.9, 2.4, false], [2.2, 2.5, false]]) {
+  for (const [w, d, upright] of [[1.2, 2.2, true], [1.3, 2.4, true], [1.4, 1.9, true], [1.5, 2.2, true], [1.7, 1.9, true], [1.9, 1.4, false], [1.9, 2.4, false], [2.2, 2.5, false],
+    [1.2, 1.9, false], [1.2, 2.4, false], [1.3, 2.4, false], [2.4, 1.2, true], [2.0, 1.3, true], [1.1, 1.8, false], [1.1, 2.4, false], [2.4, 1.1, true]]) {   // from 1.2 x 1.9 on these have a door in each short wall
     const rooms = upright ? [room("hall", "Hall", 0, 0, 1.2, 6), room("bath", "Bathroom", 1.2, 1, w, d), room("bed", "Bedroom", 1.2 + w, 0, 4, 6)]
       : [room("hall", "Hall", 0, 0, 6, 1.2), room("bath", "Bathroom", 1, 1.2, w, d), room("bed", "Bedroom", 0, 1.2 + d, 6, 4)];
     const prop = await tourWin.Tour.fromVeduta({ projectId: "compact-bath", title: "Compact bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });

@@ -220,10 +220,11 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
         for e in boxed:
             w, d = e["w"] or (e["box"][2] - e["box"][0]) * mx, e["d"] or (e["box"][3] - e["box"][1]) * my
             cx, cy = (e["box"][0] + e["box"][2]) / 2, (e["box"][1] + e["box"][3]) / 2
-            e["box"] = [min(1.0, max(0.0, v)) for v in (cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2)]
+            e["box"] = [cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2]
     for e in boxed:
         x0, y0, x1, y1 = e["box"]
         e["x"], e["y"], e["w"], e["d"] = x0 * mx, y0 * my, (x1 - x0) * mx, (y1 - y0) * my
+        e["box"] = [min(1.0, max(0.0, v)) for v in e["box"]]   # (a room can reach past the paper; its box can't)
         e["placed"] = True
     return mx, my
 
@@ -246,16 +247,21 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[f
         rs = rects(kx, ky)
         return sum(max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])) for i, a in enumerate(rs) for b in rs[i + 1:])
 
-    rs = rects(1.0, 1.0)
-    if area >= 0.5 * (max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)):
+    storeys: dict[Any, list[tuple[float, float, float, float]]] = {}   # drawn apart on the sheet: the paper between them is not a gap
+    for e, r in zip(sized, rects(1.0, 1.0)):
+        storeys.setdefault(e["r"].get("floor") or 0, []).append(r)   # (no label: ground floor, as in the walk-through)
+    spanned = sum((max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)) for rs in storeys.values())
+    if area >= 0.5 * spanned:
         return 1.0, 1.0   # the rooms already fill the space they span
     kx = ky = 1.0
+    # a row of rooms never overlaps more as the sheet gets shorter: the sheet still has to hold its biggest room
+    least_x, least_y = max(e["w"] for e in sized) / mx, max(e["d"] for e in sized) / my
     moved = True
     while moved:
         moved = False
-        if kx > 0.05 and overlap(kx * 0.98, ky) <= 0.05 * area:
+        if kx * 0.98 >= least_x and overlap(kx * 0.98, ky) <= 0.05 * area:
             kx, moved = kx * 0.98, True
-        if ky > 0.05 and overlap(kx, ky * 0.98) <= 0.05 * area:
+        if ky * 0.98 >= least_y and overlap(kx, ky * 0.98) <= 0.05 * area:
             ky, moved = ky * 0.98, True
     return kx, ky
 

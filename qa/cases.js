@@ -55,6 +55,11 @@ export const CASES = [
     plan: { width: 16, depth: 12, north: 225, rooms: [R("hall", "Hallway", 6, 0, 2, 12), R("living", "Sitting room", 0, 0, 6, 5), R("dining", "Dining room", 0, 5, 6, 3.5), R("kitchen", "Kitchen", 0, 8.5, 6, 3.5), R("bed1", "Bedroom 1", 8, 0, 4.5, 4), R("ens", "Ensuite", 12.5, 0, 3.5, 2), R("dress", "Wardrobe", 12.5, 2, 3.5, 2), R("bed2", "Bedroom 2", 8, 4, 4.5, 4), R("bed3", "Bedroom 3", 12.5, 4, 3.5, 4), R("bath", "Family bathroom", 8, 8, 3.5, 4), R("office", "Home office", 11.5, 8, 4.5, 4)] },
     photos: "mayfair", planImage: true, furnish: "mock",
   },
+  {
+    id: "outbuildings", title: "House with a garage, a shed and an annexe drawn apart from it", note: "garage straight across a drive, shed off one corner, two-room annexe behind; reached by paths outside",
+    plan: { width: 17, depth: 16.5, rooms: [R("hall", "Hall", 4, 0, 2, 7), R("living", "Living room", 0, 0, 4, 4), R("kitchen", "Kitchen", 0, 4, 4, 3), R("bed1", "Bedroom 1", 6, 0, 4, 3.5), R("bath", "Bathroom", 6, 3.5, 4, 3.5), R("garage", "Garage", 14, 1, 3, 5.5), R("shed", "Garden shed", 12, 9.5, 2.5, 2.5), R("annexe", "Annexe", 1, 11.5, 4.5, 4), R("annexe-shower", "Annexe shower room", 5.5, 11.5, 2, 2.5)] },
+    photos: "none", planImage: false,
+  },
 ];
 
 // photos per room type for each setup

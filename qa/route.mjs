@@ -18,9 +18,11 @@ for (const id of cases.length ? cases : ["sample"]) {
         typeOf("Bedroom (2nd Floor)"),
         typeOf("Garage"),
         typeOf("Double Garage / Workshop"),
+        typeOf("Garden shed"),
+        typeOf("Garden"),
       ];
     });
-    const expected = ["bathroom", "bedroom", "garage", "garage"];
+    const expected = ["bathroom", "bedroom", "garage", "garage", "other", "terrace"];
     if (JSON.stringify(types) !== JSON.stringify(expected)) { console.log(id, "room types", JSON.stringify(types)); ok = false; }
     const qualifierUses = await F.evaluate(() => Tour.vedutaInternals.usesOf("Kitchen (Bedroom 2)", "kitchen"));
     if (qualifierUses.length) { console.log(id, "qualifier uses", JSON.stringify(qualifierUses)); ok = false; }

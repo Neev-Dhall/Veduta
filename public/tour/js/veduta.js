@@ -42,6 +42,7 @@
     [/kitchen/i, "kitchen"], [/dining/i, "dining"], [/living|reception|lounge|sitting|family|drawing|snug|tv|media/i, "living"],
     [/study|office|library/i, "study"], [/hall|landing|corridor|entrance|lobby|foyer|stair/i, "hall"],
     [/wardrobe|dressing|closet/i, "wardrobe"], [/utility|laundry|boot/i, "utility"],
+    [/shed\b|\bstore|storage|outbuilding|\bbarn/i, "other"],   // (a "garden shed" has walls)
     [/terrace|balcony|garden|patio|deck|roof/i, "terrace"],
   ];
   const cleanName = (name) => {
@@ -491,9 +492,51 @@
     const settled = new Set();   // rooms already joined up around an earlier start on their storey
     const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice in the same spot
     let cut = 0;
+    // A garage, annexe or shed drawn apart from the house has no room to be joined through: a paved path is laid over
+    // the open ground between it and the nearest ground-floor room of another building, straight where they face
+    // each other and round a corner where they don't. The doorways at each end are then cut like any other.
+    const APART = /garage|car ?port|annexe?|shed|barn|outbuilding|workshop|stable|summer ?house|garden (room|office|studio)|cabin|lodge/i;
+    const outside = (main) => {
+      const on0 = rooms.map((r, i) => i).filter((i) => storey(rooms[i]) === 0 && rooms[i].type !== "terrace" && main[i]);
+      const size = new Map(); on0.forEach((i) => size.set(main[i], (size.get(main[i]) || 0) + 1));
+      const house = [...size].sort((p, q) => q[1] - p[1])[0];
+      if (!house || size.size < 2) return false;
+      // (a piece that's mostly ordinary rooms is part of the house, measured too far from the rest of it)
+      const apart = new Set([...size.keys()].filter((m) => m !== house[0] && on0.filter((i) => main[i] === m && !rooms[i].pathed && APART.test(rooms[i].name)).length * 2 >= size.get(m)));
+      const box = (r) => [Math.floor(r.px[0] / CELL), Math.floor(r.px[1] / CELL), Math.ceil(r.px[2] / CELL), Math.ceil(r.px[3] / CELL)];
+      const W = Math.max(2 * rad + 2, Math.round(1.5 / cm)), pairs = [];
+      for (const vi of on0) if (apart.has(main[vi])) for (const ui of on0) if (main[ui] === house[0] || (rooms[ui].pathed && main[ui] !== main[vi])) {
+        const [ux0, uy0, ux1, uy1] = box(rooms[ui]), [vx0, vy0, vx1, vy1] = box(rooms[vi]);
+        const dx = Math.max(vx0 - ux1, ux0 - vx1), dy = Math.max(vy0 - uy1, uy0 - vy1), ox = Math.min(ux1, vx1) - Math.max(ux0, vx0), oy = Math.min(uy1, vy1) - Math.max(uy0, vy0);
+        const far = Math.max(dx, 0) + Math.max(dy, 0); if (far < 1 || far * cm > 40) continue;
+        const w = Math.min(W, ux1 - ux0, uy1 - uy0, vx1 - vx0, vy1 - vy0), legs = [];
+        if (dx > 0 && oy >= w) { const y = Math.max(uy0, vy0) + ((oy - w) >> 1); legs.push([Math.min(ux1, vx1), y, Math.max(ux0, vx0), y + w]); }
+        else if (dy > 0 && ox >= w) { const x = Math.max(ux0, vx0) + ((ox - w) >> 1); legs.push([x, Math.min(uy1, vy1), x + w, Math.max(uy0, vy0)]); }
+        else if (dx > 0 && dy > 0) {
+          const right = vx0 >= ux1, below = vy0 >= uy1, x = right ? vx0 : vx1 - w, y = below ? uy1 - w : uy0;
+          legs.push(right ? [ux1, y, x + w, y + w] : [x, y, ux0, y + w], below ? [x, uy1, x + w, vy0] : [x, vy1, x + w, uy0]);
+        } else continue;
+        pairs.push({ far, vi, legs });
+      }
+      const open = ([x0, y0, x1, y1]) => { if (x0 < rad || y0 < rad || x1 > GW - rad || y1 > GH - rad || x1 <= x0 || y1 <= y0) return false; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (g[y * GW + x] !== 0 || owner[y * GW + x] >= 0) return false; return true; };
+      const lay = pairs.sort((p, q) => p.far - q.far).find((p) => p.legs.every(open));
+      if (!lay) return false;
+      // (the outbuilding may have been taken as its storey's start, or settled as a group of its own: the house is the start now)
+      const inHouse = on0.filter((i) => main[i] === house[0]), hall = (i) => rooms[i].type === "hall" && stand[i] >= 0.2;
+      on0.forEach((i) => { if (main[i] === main[lay.vi]) { rooms[i].pathed = true; settled.delete(i); } });
+      if (main[startOf.get(0)] !== house[0]) startOf.set(0, inHouse.sort((p, q) => hall(q) - hall(p) || rooms[q].area - rooms[p].area)[0]);
+      for (const [x0, y0, x1, y1] of lay.legs) {
+        const k = rooms.filter((r) => r.path).length + 1, pid = `path-${k}`, px = [x0 * CELL, y0 * CELL, x1 * CELL, y1 * CELL];
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { g[y * GW + x] = FLOOR.terrace; owner[y * GW + x] = rooms.length; }
+        rooms.push({ id: pid, name: k === 1 ? "Path" : `Path ${k}`, type: "terrace", auto: true, path: true, px, area: (px[2] - px[0]) * (px[3] - px[1]),
+          src: { id: pid, name: "Path", x: 0, y: 0, width: (x1 - x0) * cm, depth: (y1 - y0) * cm, floor: 0 } });
+        stand.push(1);
+      }
+      return true;
+    };
     for (let round = 0; round < rooms.length * 2; round++) {
       const { id, main, got } = pieces(walkable());
-      if (got.every((v) => v)) break;
+      if (got.every((v) => v)) { if (outside(main)) continue; break; }
       // how far in from the shared wall the room's own floor starts (null: not within 1.2 m)
       const reach = (horiz, p, from, dir, room) => { for (let d = inPx; d <= 1.2 / mpp; d += CELL) { const q = from + dir * d, cx = Math.floor((horiz ? p : q) / CELL), cy = Math.floor((horiz ? q : p) / CELL); if (cx < 0 || cy < 0 || cx >= GW || cy >= GH) return null; if (main[room] && id[cy * GW + cx] === main[room]) return d; } return null; };
       let best = null;
@@ -539,7 +582,7 @@
         // house itself when the start was a garden drawn apart from it): join them to each other from their own start.
         const out = rooms.map((r, i) => i).filter((i) => !got[i]), on = (k) => out.filter((i) => storey(rooms[i]) === k);
         const first = out.find((i) => on(storey(rooms[i])).length > 1);   // a single room on its own stays as it is (the plan button still jumps there)
-        if (first === undefined) break;
+        if (first === undefined) { if (outside(main)) continue; break; }
         const k = storey(rooms[first]), next = on(k).sort((p, q) => (rooms[q].type === "hall" && stand[q] >= 0.2) - (rooms[p].type === "hall" && stand[p] >= 0.2) || rooms[q].area - rooms[p].area)[0];
         got.forEach((v, i) => { if (v && storey(rooms[i]) === k) settled.add(i); });
         startOf.set(k, next);

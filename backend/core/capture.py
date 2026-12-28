@@ -88,7 +88,7 @@ def capture_routes(shared=None):
             if shared is None:
                 accepted = captures.setdefault(key, payload) is payload
             else:
-                accepted = captures.put(key, raw, skip_if_exists=True)
+                accepted = captures.put(key, payload, skip_if_exists=True)
             if not accepted:
                 raise HTTPException(410, expired)
             if captures.get(ticket) is None:

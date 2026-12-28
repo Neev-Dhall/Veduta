@@ -131,7 +131,7 @@ def test_long_model_filename_keeps_glb_extension(client):
     assert upload_model(client, pair, model_fixture(), "a" * 120 + ".glb").is_success
     received = client.post("/captures/receive", json=pair)
     name = received.headers["x-capture-name"]
-    assert name.endswith(".glb") and len(name) <= 80
+    assert name == "a" * 76 + ".glb" and len(name) == 80
 
 
 def bad_models():

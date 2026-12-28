@@ -149,6 +149,7 @@
     if (!asset) return false;
     if (item.source === "model") {
       const model = asset.clone(true);
+      model.userData.noBatch = true;
       model.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());

@@ -766,9 +766,15 @@
     if (opts.live) return { group, blocked, lamps, nodes, makeNode, blockedFrom };
     // merge every part that shares a material into one mesh: same look, far fewer draw calls
     group.updateMatrixWorld(true);
+    const noBatch = (m) => {
+      for (let n = m; n && n !== group; n = n.parent) if (n.userData.noBatch) return true;
+      return false;
+    };
+    const passthrough = new Set();
+    group.children.forEach((node) => node.traverse((m) => { if (m.isMesh && noBatch(m)) passthrough.add(node); }));
     const byMat = new Map();
     group.traverse((m) => {
-      if (!m.isMesh) return;
+      if (!m.isMesh || noBatch(m)) return;
       const key = m.material.uuid + (m.castShadow ? "c" : "n");
       if (!byMat.has(key)) byMat.set(key, { mat: m.material, cast: m.castShadow, parts: [] });
       byMat.get(key).parts.push(m);
@@ -810,6 +816,7 @@
       if (mat.alphaTest > 0 && mat.map) mm.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: mat.map, alphaTest: mat.alphaTest });
       merged.add(mm);
     });
+    passthrough.forEach((node) => merged.add(node));
     return { group: merged, blocked, lamps };
   };
 })();

@@ -69,17 +69,22 @@
         else if (orig[i] !== 1) g[i] = cls;
       }
     });
-    // a window facing a path laid outside stays glass: as floor it would be a way in (doorways were cut before this)
-    const paths = rooms.filter((r) => r.path).map((r) => r.px.map((v) => Math.round(v / CELL)));
-    const onPath = (x, y) => paths.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 && y < y1);
-    for (const [x0, y0, x1, y1] of paths) for (let y = Math.max(0, y0 - 1); y < Math.min(GH, y1 + 1); y++) for (let x = Math.max(0, x0 - 1); x < Math.min(GW, x1 + 1); x++) {
-      const i = y * GW + x; if (orig[i] === 0 && g[i] !== 5 && !onPath(x, y)) g[i] = 0;
-    }
     // tiny wall specks become floor
     const wc = components(g.map((v) => (v === 1 ? 1 : 0)), GW, GH, false);
     for (let i = 0; i < g.length; i++) if (g[i] === 1 && wc.sizes[wc.lab[i]] < 25) g[i] = 2;
-    // glass: outside cells next to indoor floor; railings: outside cells next to terraces
     const indoor = (v) => v >= 2 && v !== 5;
+    // a window facing a path laid outside stays glass: as floor it would be a way in. Beside a doorway cut through it, it's wall for a frame to stand on
+    const edge = new Set(), jamb = Math.max(2, Math.round(0.3 / (CELL * mpp)));
+    for (const r of rooms) if (r.path) {
+      const [x0, y0, x1, y1] = r.px.map((v) => Math.round(v / CELL));
+      for (let x = Math.max(0, x0); x < Math.min(GW, x1); x++) { if (y0 > 0) edge.add((y0 - 1) * GW + x); if (y1 < GH) edge.add(y1 * GW + x); }
+      for (let y = Math.max(0, y0); y < Math.min(GH, y1); y++) { if (x0 > 0) edge.add(y * GW + x0 - 1); if (x1 < GW) edge.add(y * GW + x1); }
+    }
+    for (const i of edge) if (orig[i] === 0 && indoor(g[i])) {
+      g[i] = 0;
+      for (let d = 1; d <= jamb; d++) if ([i - d, i + d, i - d * GW, i + d * GW].some((j) => edge.has(j) && indoor(orig[j]))) g[i] = 1;
+    }
+    // glass: outside cells next to indoor floor; railings: outside cells next to terraces
     const glass = new Uint8Array(g.length), rail = new Uint8Array(g.length);
     for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
       const i = y * GW + x; if (g[i] !== 0) continue;

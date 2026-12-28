@@ -229,6 +229,17 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
     while (todo.length) { const i = todo.pop(); for (const j of [i - 1, i + 1, i - w, i + w]) if (G[j] >= 2 && !seen.has(j)) { seen.add(j); todo.push(j); } }
     assert.ok(![...seen].some(inBed), `the bedroom upstairs at ${y} m should not open onto the path`);
   }
+  // a doorway cut through a window on to a path has wall each side, so it's drawn as a doorway and not a hole between panes
+  {
+    const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth, floor: 0 });
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "path-door", title: "Path to a window", plan: { width: 20, depth: 14, rooms: [room("hall", "Hall", 6, 7, 2, 7), room("living", "Living Room", 2, 7, 4, 7), room("bed", "Bedroom", 8, 7, 4, 3.5), room("bath", "Bathroom", 8, 10.5, 4, 3.5), room("cabin", "Garden Cabin", 16, 7, 3.5, 3.5)] }, photos: {}, planImage: null, planIsImage: false });
+    const { w } = prop.model.grid, G = tourWin.Tour.decodeGrid(prop.model.grid), cell = prop.model.cell, path = prop.rooms.find((r) => r.name === "Path").outline;
+    const xs = path.map((p) => Math.round(p[0] / cell)), ys = path.map((p) => Math.round(p[1] / cell));
+    for (const x of [Math.min(...xs) - 1, Math.max(...xs)]) {
+      let line = ""; for (let y = Math.min(...ys) - 2; y < Math.max(...ys) + 2; y++) { const v = G[y * w + x]; line += v === 1 ? "#" : v >= 2 && v !== 5 ? "." : "o"; }
+      assert.match(line, /#\.+#/, `the path's doorway should stand between walls: ${line}`);
+    }
+  }
 }
 
 console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

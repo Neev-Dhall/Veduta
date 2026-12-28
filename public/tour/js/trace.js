@@ -28,16 +28,19 @@
     const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
     const px = ctx.getImageData(0, 0, w, h).data, N = w * h;
     const dark = new Uint8Array(N), line = new Uint8Array(N), tint = new Uint8Array(N);
-    // The page isn't always white: brochure plans are printed on grey, cream or coloured paper, often with
-    // coloured walls. The paper is the commonest colour on the sheet; everything is read relative to it, so
-    // paper counts as white and ink is judged by how much darker than the paper it is in any one channel.
+    // The page isn't always white: brochure plans are printed on grey or cream paper, often with coloured rooms.
+    // Sample the border so a room fill cannot be mistaken for the paper.
     let pr = 255, pg = 255, pb = 255;
     {
       const bins = new Uint32Array(4096);
-      for (let i = 0; i < N; i++) bins[((px[i * 4] >> 4) << 8) | ((px[i * 4 + 1] >> 4) << 4) | (px[i * 4 + 2] >> 4)]++;
+      const add = (i) => { const j = i * 4; bins[((px[j] >> 4) << 8) | ((px[j + 1] >> 4) << 4) | (px[j + 2] >> 4)]++; };
+      for (let x = 0; x < w; x++) { add(x); add((h - 1) * w + x); }
+      for (let y = 1; y < h - 1; y++) { add(y * w); add(y * w + w - 1); }
       let top = 0; for (let k = 1; k < 4096; k++) if (bins[k] > bins[top]) top = k;
       let n = 0, sr = 0, sg = 0, sb = 0;
-      for (let i = 0; i < N; i++) if ((((px[i * 4] >> 4) << 8) | ((px[i * 4 + 1] >> 4) << 4) | (px[i * 4 + 2] >> 4)) === top) { n++; sr += px[i * 4]; sg += px[i * 4 + 1]; sb += px[i * 4 + 2]; }
+      const count = (i) => { const j = i * 4; if ((((px[j] >> 4) << 8) | ((px[j + 1] >> 4) << 4) | (px[j + 2] >> 4)) === top) { n++; sr += px[j]; sg += px[j + 1]; sb += px[j + 2]; } };
+      for (let x = 0; x < w; x++) { count(x); count((h - 1) * w + x); }
+      for (let y = 1; y < h - 1; y++) { count(y * w); count(y * w + w - 1); }
       if (n) { pr = sr / n; pg = sg / n; pb = sb / n; }
     }
     // (white or near-white paper is left exactly as drawn; paper too dark to tell ink from is as well)

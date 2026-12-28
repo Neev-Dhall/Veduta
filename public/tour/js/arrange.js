@@ -271,6 +271,31 @@
       function addPiece(type, opts) {
         const v = o.view();
         const here = o.roomAt();
+        const angleAt = (x, z) => type === "photoObject" ? Math.atan2(v.x - x, v.z - z) : v.yaw;
+        const rotationAt = (x, z) => ((Math.round(angleAt(x, z) * 180 / Math.PI / 15) * 15 % 360) + 360) % 360;
+        const photoWidth = type === "photoObject" ? T.photoWidth(Object.assign({ type }, opts)) : 0;
+        const photoDepth = type === "photoObject" ? (opts.depth || 0.4) : 0;
+        const photoRay = type === "photoObject" ? new THREE.Raycaster() : null;
+        const footprintFree = (x, z) => {
+          if (type !== "photoObject" || !F.blocked) return true;
+          const rot = rotationAt(x, z) * Math.PI / 180, c = Math.cos(rot), sn = Math.sin(rot), halfW = photoWidth / 2, halfD = photoDepth / 2;
+          const extentX = halfW * Math.abs(c) + halfD * Math.abs(sn), extentZ = halfW * Math.abs(sn) + halfD * Math.abs(c);
+          const x0 = Math.max(0, Math.floor((x - extentX) / cs)), x1 = Math.min(GW - 1, Math.floor((x + extentX) / cs));
+          const z0 = Math.max(0, Math.floor((z - extentZ) / cs)), z1 = Math.min(GH - 1, Math.floor((z + extentZ) / cs));
+          for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) {
+            const dx = (ix + 0.5) * cs - x, dz = (iz + 0.5) * cs - z;
+            const overlaps = Math.abs(dx * c - dz * sn) <= halfW + cs / 2 * (Math.abs(c) + Math.abs(sn)) &&
+              Math.abs(dx * sn + dz * c) <= halfD + cs / 2 * (Math.abs(c) + Math.abs(sn));
+            if (overlaps && (!walkable((ix + 0.5) * cs, (iz + 0.5) * cs) || F.blocked[iz * GW + ix])) return false;
+          }
+          return true;
+        };
+        const visible = (x, z) => {
+          if (!photoRay || !live) return true;
+          const target = new THREE.Vector3(x, (opts.elev || 0) + (opts.h || 1) / 2, z), toward = target.clone().sub(camera.position), distance = toward.length();
+          photoRay.set(camera.position, toward.normalize());
+          return !photoRay.intersectObjects(live.nodes.concat(wallMesh), true).some((hit) => hit.distance < distance - 0.05);
+        };
         const reachable = (x, z) => {
           if (!walkable(x, z) || (here && roomOf(x / s, z / s) !== here)) return false;
           const n = Math.ceil(Math.hypot(x - v.x, z - v.z) / (cs * 0.5));
@@ -282,7 +307,7 @@
           if (!reachable(x, z)) return false;
           for (let a = 0; a < 8; a++) if (!walkable(x + Math.cos((a * Math.PI) / 4) * 0.45, z + Math.sin((a * Math.PI) / 4) * 0.45)) return false;
           const c = Math.floor(x / cs) + Math.floor(z / cs) * GW;
-          return !(F.blocked && F.blocked[c]);
+          return !(F.blocked && F.blocked[c]) && footprintFree(x, z) && visible(x, z);
         };
         const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
         let x = null, z = null;
@@ -298,6 +323,7 @@
             const angle = v.yaw + a * Math.PI / 8;
             const tx = v.x - Math.sin(angle) * d, tz = v.z - Math.cos(angle) * d;
             if (!reachable(tx, tz)) continue;
+            if (!footprintFree(tx, tz) || !visible(tx, tz)) continue;
             const blocked = F.blocked?.[Math.floor(tx / cs) + Math.floor(tz / cs) * GW];
             const value = d + Math.cos(angle - v.yaw) * 0.6 - (blocked ? 4 : 0);
             if (value > score) { x = tx; z = tz; score = value; }
@@ -305,8 +331,7 @@
         }
         if (x === null) { x = v.x; z = v.z; }
         const room = roomOf(x / s, z / s) || o.roomAt();
-        const angle = type === "photoObject" ? Math.atan2(v.x - x, v.z - z) : v.yaw;
-        const rot = (Math.round(angle * 180 / Math.PI / 15) * 15 % 360 + 360) % 360;
+        const rot = rotationAt(x, z);
         place(Object.assign({ room: room ? room.id : (P.rooms[0] || {}).id, type, x: +(x / s).toFixed(1), y: +(z / s).toFixed(1), rot }, clone(opts)));
         if (type === "photoObject") o.lookAt(x, opts.h / 2, z);
         tip.hidden = true;
@@ -372,8 +397,9 @@
       function pick(e) {
         if (!live) return null;
         aim(e);
+        let first = null;
         for (const h of ray.intersectObjects(live.nodes.concat(wallMesh), true)) {
-          if (h.object === wallMesh) return null;    // behind a wall
+          if (h.object === wallMesh) return first;    // behind a wall
           if (h.object.renderOrder === 1 && h.object.material.transparent) continue;
           const mask = h.object.geometry.userData.mask;
           if (mask) {
@@ -381,9 +407,12 @@
             if (mask.rgba[4 * (y * mask.w + x) + 3] < 115) continue;
           }
           let n = h.object; while (n && !(n.userData && n.userData.item)) n = n.parent;
-          if (n && n.userData.item.type !== "art") return n;
+          if (n && n.userData.item.type !== "art") {
+            if (n === sel && n.userData.item.type === "photoObject") return n;
+            if (!first) first = n;
+          }
         }
-        return null;
+        return first;
       }
       const floorAt = (e) => { aim(e); return ray.ray.intersectPlane(floor, hitV); };
 

@@ -58,7 +58,7 @@
 
   // adjustable sizes per type: [key, label, min, max, step, default, shown as]
   const SIZES = {
-    photoObject: [["w", "Width", 0.05, 5, 0.01, 0.6], ["h", "Height", 0.05, 2.5, 0.01, 1], ["depth", "Depth", 0.01, 5, 0.01, 0.4], ["elev", "Lift", 0, 2.5, 0.01, 0]],
+    photoObject: [["w", "Width", 0.01, 5, 0.01, 0.6], ["h", "Height", 0.01, 5, 0.01, 1], ["depth", "Depth", 0.01, 5, 0.01, 0.4], ["elev", "Lift", 0, 2.5, 0.01, 0]],
     sofa: [["len", "Length", 1.6, 3.6, 0.1, 2.4]],
     ottoman: [["w", "Width", 0.5, 1.6, 0.05, 1], ["d", "Depth", 0.4, 1.2, 0.05, 0.8]],
     sideboard: [["len", "Length", 1, 3, 0.1, 2.2]],

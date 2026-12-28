@@ -705,6 +705,11 @@
         yaw += dy; pitch = Math.max(-1.1, Math.min(1.1, pitch + dp));
       }, { onMove: (m) => { lookMoved += m; if (lookMoved > 400) dismissHelp(); } });
       canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
+      // one-line rows of buttons and photos scroll sideways with a plain mouse wheel
+      root.querySelectorAll(".w3-views, .w3-style, .w3-thumbs").forEach((row) => row.addEventListener("wheel", (e) => {
+        if (row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || e.ctrlKey) return;
+        e.preventDefault(); row.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+      }, { passive: false }));
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
         fovZoom = Math.max(40 - roomFov, Math.min(90 - roomFov, fovZoom + e.deltaY * 0.03));

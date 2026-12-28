@@ -151,7 +151,10 @@
     // the plan's own storeys: a home drawn over several of them stands on its lowest (a house on the ground, a
     // maisonette on its entrance floor), and one the plan puts above or below ground is there. A lone "ground" isn't
     // taken as said: the plan reader writes 0 for any single-storey sheet.
-    const drawn = [...new Set((P.rooms || []).map((r) => r.storey).filter(Number.isInteger))].sort((p, q) => p - q);
+    // Outbuildings and gardens don't count: a flat's shed on the ground doesn't bring the flat down to it.
+    // (A garage does count in a house on the map: it may be built in, and all there is on the ground.)
+    const GARAGE = /\b(garages?|car ?ports?)\b/i, OUTSIDE = /\b(sheds?|outbuildings?|workshop|stables?|summer ?house|greenhouse|stores?|storage|patio)\b|\bgarden$/i;
+    const drawn = [...new Set((P.rooms || []).filter((r) => !OUTSIDE.test((r.name || "").trim()) && (house || !GARAGE.test(r.name || ""))).map((r) => r.storey).filter(Number.isInteger))].sort((p, q) => p - q);
     if (floor === null && drawn.length && (drawn.length > 1 || drawn[0] !== 0)) floor = drawn[0];
     if (floor === null) floor = house || /garden|patio|conservatory|orangery|garage|car ?port|porch/i.test(rooms) || (storeys && storeys < 3) ? 0 : 1;
     // a storey's height from the building itself, when both are known and it comes out sensibly

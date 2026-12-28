@@ -551,15 +551,32 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
 @media (max-width: 760px) and (max-height: 480px) and (orientation: landscape) and (pointer: coarse) {
   body[data-mode="walk"] .app-plan { left: calc(var(--gap) + 128px); }
 }
-/* no height to spare: the home's name keeps to one line, and on a touch screen on its side it shares that line with the tabs */
+/* no height to spare: the home's name keeps to one line, and on landscape screens it shares that line with the tabs */
 @media (max-width: 760px) and (max-height: 480px) {
   .app-title { max-width: 100%; }
   .app-address { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: 5px; margin-bottom: -5px; }
   .w3-photos-title { display: none; }
+  .w3-views { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .w3-views::-webkit-scrollbar { display: none; }
+  .w3-views button { flex: none; }
 }
-@media (max-width: 760px) and (max-height: 480px) and (orientation: landscape) and (pointer: coarse) {
+@media (max-width: 760px) and (max-height: 480px) and (orientation: landscape) {
   .app-head { flex-wrap: nowrap; }
   .app-controls { flex: none; width: auto; }
+}
+/* short narrow windows with a mouse: tuck the room dock beside the Floor plan button and keep the open plan below the walk buttons */
+@media (max-width: 760px) and (max-height: 380px) and (orientation: landscape) and (pointer: fine) {
+  .w3 .w3-dock { bottom: var(--gap); max-width: calc(100% - 2 * var(--gap) - 124px); gap: 6px; }
+  .w3-room { font-size: 20px; }
+  .w3-photos { max-width: 100%; padding: 4px; }
+  .w3-thumbs img, .w3-thumbs button img { width: 48px; height: 32px; }
+  body[data-mode="walk"]:not(.plan-large) .app-plan { max-height: min(52%, calc(100% - var(--head-bottom, 60px) - 62px)); }
+}
+/* and wide enough for both: the open plan stands beside the room dock, as on larger screens, not over it */
+@media (min-width: 560px) and (max-width: 760px) and (max-height: 480px) and (orientation: landscape) and (pointer: fine) {
+  body[data-mode="walk"] .app-plan { left: auto; width: 250px; }
+  body[data-mode="walk"]:not(.plan-large) .app-plan { max-height: calc(100% - var(--head-bottom, 60px) - 62px); }
+  body[data-mode="walk"]:has(.app-plan:not([hidden])) .w3 .w3-dock { max-width: calc(100% - 2 * var(--gap) - 266px); }
 }
 /* where the 3D photos tab shows the same photos, the strip would only push the viewpoints up under the header */
 @media (max-height: 380px) { body:has(.mode-inside:not([hidden])) .w3-photos { display: none; } }

@@ -229,6 +229,8 @@ for (const touch of [false, true]) {
       for (const s of [".w3-help", ".w3-style", ".w3-views", ".app-controls"]) if (over(note, q(s)) > 1) out.push("message covers " + s);
       if (over(help, q(".w3-views")) > before + 1) out.push("card pushed onto the viewpoints");
       if (note.scrollHeight > note.clientHeight + 1) out.push("message cut short");
+      const walk = note.closest(".view-walk");
+      for (const mode of ["is-arranging", "is-decorating", "is-redesigning"]) { const on = walk.classList.contains(mode); walk.classList.add(mode); if (getComputedStyle(note).display !== "none") out.push("message stays up while " + mode.slice(3)); walk.classList.toggle(mode, on); }
       return { out, width: innerWidth };
     }, plan);
     if (r.width !== width) r.out.push("laid out " + r.width + " px wide");

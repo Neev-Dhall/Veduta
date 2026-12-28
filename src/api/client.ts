@@ -69,6 +69,11 @@ export async function furnishRoom(projectId: string, roomId: string, photoIds: s
  * For the walk-through's 3D photos: where the backend serves a photo's depth map (GET /depth/{projectId}/{photoId}.png,
  * made the first time it's asked for). null with the mock backend, so photos stay flat.
  */
+/** The backend's address, for the walk-through's own questions (how tall is this building?); null with the mock */
+export function apiBase(): string | null {
+  return USE_MOCK ? null : new URL(API_URL, window.location.href).toString().replace(/\/+$/, '')
+}
+
 export function depthUrlBase(projectId: string): string | null {
   if (USE_MOCK) return null
   return new URL(`${API_URL}/depth/${encodeURIComponent(projectId)}`, window.location.href).toString()

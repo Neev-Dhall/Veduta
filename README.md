@@ -15,14 +15,18 @@ Upload any floor plan and room photos (and the address) and the walk-through is 
 - **Rooms** are found by the vision model as boxes on the plan image (the way vision models point at things best), with the scale taken from the dimensions written on the plan. In the walk-through each room then snaps to the space its walls enclose in the traced drawing (doorways closed off), which is what gets bathrooms, en suites and WCs right: they're small, fully walled spaces. A bedroom box that took in its en suite shrinks back to the bedroom.
 - **Walls, doors and windows** are traced from the plan image, or drawn from the measured rooms when the rooms don't sit on the traced walls (screenshots, odd drawings). Only wall-thickness strokes count as walls: the tracer measures how thick the plan's long straight strokes are and drops anything much thinner (labels, dimension lines, door leaves, baths, beds, kitchen units) or fatter (title bars, filled headboards), so fixtures and lettering aren't extruded into walls. Walls away from every room (scale bars, keys) are dropped too.
 - **Every room is reachable.** Starting from the hall, any room that can't be walked to gets a doorway cut through the wall it shares with one that can, so a door drawn shut on the plan doesn't seal a room.
+- **Every living space gets daylight.** Where a drawing shows no window the tracer can read, a room with an outside wall gets one or two, sized to its floor area and kept off a terraced house's shared walls. Each window has a real reveal, frame, sill and curtains or a blind (`interior.js`, `openings.js`).
+- **A house style** (`look.js`) ties the home together: paint, joinery, floors, metals, tiles and fabrics. It comes from the photos twice over: colours measured from the pixels on the device (no AI needed), and the finishes the vision model describes, which win. Rooms with no photos follow the ones that have them; a home with no photos at all gets one of four designed schemes.
+- **Rooms are laid out like a designer would** (`interior.js`): beds against a solid wall, sofas facing a focal wall, kitchens in runs that turn corners, very large rooms split into zones, then lamps, rugs, plants, and pictures on walls left empty. The camera sets its contrast from the scene, so pale and dark homes both land where listing photos do.
 - **Starter furniture is turned to suit each room**, so baths don't sit across doorways and mirrors and wardrobes don't cover windows.
 - **Furniture, floors and wall colours** come from each room's photos: when the walk-through opens, every photographed room is furnished automatically (two rooms at a time; the backend keeps each answer, so reopening is quick). Rooms with a 3D scan keep the scan, and a layout arranged by hand with **Arrange furniture** is never replaced.
-- **The view out of the windows** is the nearest Google Street View panorama to the address, and **the sunlight** comes from the south-west. Both are turned to the compass using the plan's north arrow when it has one (`plan.north`).
+- **How high up you are** comes from the address: the building's outline and height, and which floor the flat is on (see [Building height](#building-height)). The view out of the windows is taken from there: the real buildings around the property at their real heights, with the nearest Google Street View panorama projected onto them when there's a Maps key. **The sunlight** comes from the south-west. Both are turned to the compass using the plan's north arrow when it has one (`plan.north`).
 
 - **Viewpoints** ("From the doorway", "From the window", "Looking outside", "From the far corner") are worked out for each room from its walls, doorways and windows.
 - **3D photos**: each photo opens as a 3D surface from a depth map the backend makes on first request (`GET /depth/...`): MoGe-2 on fal, or Depth Anything on CPU when fal isn't available. With the mock backend, photos stay flat.
 - **Redesign and Reimagine with Fal**: redesign a room in the walk-through (furniture, colours, wallpaper), then have fal turn the 3D view into a realistic photo of the real room redesigned. Labelled as an AI impression.
 - **The raw 3D scans** from MASt3R are rough, so the View screen shows the clean room model and keeps the scan behind **Show 3D scan**.
+- **Light** is worked out for each flat (`public/tour/js/gi.js`): daylight through its actual windows, sun patches, downlights, coves and lamps, bouncing between walls, floor and furniture. It takes a few seconds in the background the first time and is kept on the device after that. Stand still and the picture sharpens over about a second. `?gi=0` turns it off, `?quality=medium|low` lightens the rest.
 - **Artwork**: framed pictures seen in the photos are cut out and hung on the walls of their room.
 
 ## Run it
@@ -47,15 +51,95 @@ VITE_API_URL=http://localhost:8000
 
 `start.bat` (Windows) and `start.command` (Mac) still work as a double-click shortcut: they install the libraries if needed and run `npm run dev` against the backend in `.env`. They only start a temporary Modal backend (`modal serve`) if you remove `VITE_API_URL` from `.env` and `.env.local`.
 
+## Building height
+
+`public/tour/js/building.js` turns the address into a height above the street:
+
+1. **Where**: the property's coordinates, else the address through Google's geocoder (with a Maps key), then OpenStreetMap's, then the postcode's centre.
+2. **How tall**: the Environment Agency's laser survey through the backend's `GET /building` (England), else OpenStreetMap's recorded height, else its number of storeys, else an estimate from the neighbours. The walk says which, and shows the height.
+3. **Which floor**: the plan's level ("Seventh Floor"), else the listing or address ("third floor flat"), else a guess marked as assumed. **− / +** on the walk changes it, and it's remembered for that address.
+
+The same numbers frame the Street View page: the camera tilts and zooms to fit the building, with a marker on the flat's floor. Map data is © OpenStreetMap contributors and must stay credited. The free Overpass and Nominatim servers are fine for demos; before real traffic, move them to a paid or self-hosted service (their usage policies ask for this).
+
+**Quality checks**: `node qa/quality.mjs` scores every test plan against the hand-finished sample flat (contrast, detail, daylight, furnishing) and fails if one falls short; `node qa/route.mjs sample two-bed …` walks between every pair of rooms. `sh qa/preview/build.sh <folder>` makes a stand-alone copy with a menu of example homes.
+
+Checks: `node qa/building.mjs` (no network), `node qa/streetview.mjs` (photographs land on the right buildings; no Google key needed) and `backend/tests/test_building.py`.
+
+## Trace a plan without AI
+
+Choose an image or an unlocked PDF, then **Trace rooms on this device** to bypass the matching
+service. If automatic matching fails or the local server has no vision provider, the app also
+offers tracing after the upload. Pick one PDF page, check the numbered boxes, remove and redraw
+incorrect rooms, and name them for suitable furniture. Set the overall width from the leftmost to
+the rightmost room. Assign any photos, then open the model. Unassigned photos are omitted.
+
+Detection works best on dark, thick walls. Draw missing spaces manually, splitting irregular rooms
+into rectangles. The model estimates doors and windows; it isn't an exact survey. Each room needs
+at least 0.5 m on both sides and the selected floor must fit within 100 × 100 m. Local models use
+typical furniture, not cloud scans. In HTTPS or localhost, reopening the same file, page and room
+layout in the same browser recovers saved captures. The editor itself resets on refresh.
+
+## Capture objects and rooms from a phone
+
+In **3D walk → Scan furniture**, take or choose one photo, record a 360° orbit, or choose a GLB
+exported by a 3D scanning app such as Polycam or iPhone Object Capture. Scan files should be
+exported in metres. Enter the real width, depth and height in centimetres before placing; the
+entered dimensions set the furniture's size and walking footprint. Drag to move, or adjust its
+width, height, depth, rotation and lift. The single-photo relief and eight-view orbit are
+approximations; only a GLB carries the scan's full 3D shape. Captures and placements stay in
+IndexedDB in the receiving browser for that project and plan. They aren't part of the downloaded GLB.
+**Choose a file on this device** works without the capture API.
+
+For optional video, choose a mode **before** scanning. Each QR code is for one mode.
+
+- **Scan furniture → 360° video:** walk clockwise around a stationary object in 10–20 seconds.
+  Keep it centred at the same height and distance. Review the eight cutouts and brush each as
+  needed. Use **Filmed anticlockwise** for the other direction, or **Use this view only** for
+  the original single-photo relief. The mesh estimates each horizontal slice from the silhouettes
+  and textures it from the eight angles. Best for solid shapes: gaps, reflections, the top and
+  underside are not reconstructed accurately.
+- **Room video:** stand in the room's centre and turn right once in 15–30 seconds, keeping
+  the camera upright, level and in one spot at 1×. Check the stitched preview and adjust the
+  lens angle or direction before saving. Uneven speed, walking or moving subjects can cause
+  visible seams. Drag to look around; zoom to see details. The panorama covers only the
+  recorded band, not the entire ceiling and floor. **Room 360°** reopens, replaces or removes
+  the saved view. In **3D photos**, select any room on the plan and use **Capture this room** even
+  if the camera can't walk there. Switch to **3D walk** to move or edit furniture; edits don't change the panorama.
+
+Use a browser-playable clip (e.g. H.264 MP4), 3–45 seconds long. The recording device samples
+8 object or 16 room frames into a JPEG; the original video and audio are never uploaded.
+**Choose a video on this device** needs no transfer server. Saved captures stay in the receiving
+browser for the current project and plan. Clearing site data removes them.
+
+- **Local:** run `python backend/local.py` alongside `npm run dev -- --host` on a trusted network.
+  Open Vite's **Network** URL on the computer, not localhost. Both devices need access to it.
+  Vite proxies `/captures` to `http://127.0.0.1:8000` unless `VITE_CAPTURE_API` is set.
+- **Production:** deploy the updated Modal backend and build the frontend with its existing
+  `VITE_API_URL` (or `VITE_CAPTURE_API` to use a different capture server). Serve `/capture` via the
+  site's SPA fallback. Use HTTPS, request rate limits and an upload size limit at the gateway
+  (allow for multipart overhead). No image-generation key is needed.
+- **Transfer:** a code allows one upload for ten minutes. Only the receiving browser has the separate
+  read token. The server accepts images up to 12 MiB and 50 MP, applies EXIF rotation and strips
+  metadata, or a GLB up to 25 MiB without re-encoding. The receiver closes the transfer after download. Expired transfers are inaccessible;
+  Modal additionally sweeps abandoned transfers every ten minutes.
+- **Regression test:** with both local servers running, `node qa/capture.mjs studio` or
+  `node qa/capture.mjs demo` decodes the QR, submits a fixture in a separate mobile browser
+  context and checks editing, persistence and the same-device fallback. Add `--video` with FFmpeg
+  installed for synthetic MP4 transfers, panorama removal, orbit reload and one-view fallback.
+  Use `node qa/capture.mjs all --video` for every sample and the demo, or `node qa/blueprint.mjs`
+  (Node 22.18+) for offline scale and tracing tests.
+
 ## Screens
 
 | Route | File | What it does |
 |---|---|---|
 | `/` | `src/screens/Upload.tsx` | Floor plan + photos (drag and drop or browse), then calls `matchPhotos` |
+| `/trace` | `src/screens/TracePlan.tsx` | Local room detection, correction, PDF page selection and scale calibration |
 | `/review` | `src/screens/Review.tsx` | Only reached when at least one match isn't confident. Shows just those photos, plus "See all matches" |
 | `/build` | `src/screens/Build.tsx` | Polls `getBuildStatus` once a second and shows the steps |
 | `/view` | `src/screens/Viewer.tsx` | 3D / floor plan views, room list, room photos, Show 3D scan, Download .glb, **Walk through** |
 | `/demo` | `src/screens/Demo.tsx` | The sample flat's walk-through, full screen in the site (linked from the header and Upload) |
+| `/capture` | `src/screens/Capture.tsx` | Phone photo/video capture or, embedded with `?pair`, QR pairing, cutout editor and panorama preview |
 | `/about` | `src/screens/About.tsx` | What Veduta is, how it works, the team and credits |
 | `/tour/index.html` | `public/tour/` | The walk-through. With `?embed=1` it's opened by `src/viewer/TourDialog.tsx` for the current project; on its own it shows the sample flat |
 
@@ -186,6 +270,10 @@ Rooms in the match response may include `box`: `[x0, y0, x1, y1]`, where the roo
 A photo's depth map for the walk-through's 3D photos: relative inverse depth as a 16-bit number in red (high byte) and green (low byte), 384 px wide. Made the first time it's asked for, then saved: with **MoGe-2 on fal** when `FAL_KEY` is set (about 1 cent a photo; `DEPTH_PROVIDER=local` turns it off), otherwise, or if fal fails, with Depth Anything on CPU. A server with neither answers 501 and photos stay flat.
 
 The match response's `plan` may also include `north`: the compass bearing the top of the plan faces, read from its north arrow.
+
+### 6. `GET /building?lat=51.50665&lng=-0.1442` (optional)
+
+The surveyed height of the building there, in metres: `{ "height": 34.1, "ground": 11.8, "roof": 45.9, "samples": 1204, "outline": true }`. 404 when nothing is standing there or it's outside England, 503 when the survey isn't answering (it limits how often it can be asked). The walk-through manages without it.
 
 ### The .glb
 

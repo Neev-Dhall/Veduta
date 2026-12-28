@@ -32,6 +32,8 @@ const DEFAULTS = {
   staticMapType: 'roadmap', // 'roadmap' | 'satellite' | 'hybrid'
   hideOnEnter: true,
   enterLabel: 'Enter the house',
+  aim: null,               // (panoLatLng, aspect) => { heading, pitch, zoom, flat } to frame the building at its real height; flat: degrees up to the flat's floor
+  flatLabel: null,         // () => text for the marker on the flat's floor ("" hides it)
   onEnter: null,           // (roomId) => void
   onModeChange: null,      // (mode, reason) => void
 };
@@ -251,6 +253,7 @@ export function initExterior(options = {}) {
       <div class="tx-layer tx-photo"></div>
       <img class="tx-layer tx-static" alt="" hidden>
       <div class="tx-layer tx-pano" hidden></div>
+      <div class="tx-flat" hidden><span></span></div>
       <img class="tx-inset" alt="" hidden>
     </div>
     <div class="tx-overlay">
@@ -266,6 +269,7 @@ export function initExterior(options = {}) {
   const staticEl = $('.tx-static');
   const panoEl = $('.tx-pano');
   const insetEl = $('.tx-inset');
+  const flatEl = $('.tx-flat');
   const badgeEl = $('.tx-badge');
   const badgeText = $('.tx-badge-text');
   const enterBtn = $('.tx-enter');
@@ -335,6 +339,7 @@ export function initExterior(options = {}) {
     staticEl.hidden = next !== 'static-map';
     panoEl.hidden = next !== 'panorama';
     if (next !== 'static-map') insetEl.hidden = true;
+    if (next !== 'panorama') flatEl.hidden = true;
     if (next === 'panorama') setBadge('Street View', { hide: true });
     if (next === 'static-map') setBadge('Street View unavailable here, showing map');
     if (next === 'photo') {
@@ -418,6 +423,29 @@ export function initExterior(options = {}) {
   };
   authListeners.add(onAuthFailure);
 
+  /* ---- The building's real height ---- */
+  const aspect = () => Math.max(0.4, (panoEl.clientWidth || root.clientWidth || 16) / Math.max(1, panoEl.clientHeight || root.clientHeight || 10));
+  const aimFrom = (from) => { try { return typeof opts.aim === 'function' && from ? opts.aim(from, aspect()) : null; } catch (_) { return null; } };
+  let aimed = null, looked = false;   // looked: the viewer has turned the camera themselves
+  // keeps the marker on the flat's floor as the view turns and zooms (Street View's picture is a plain perspective one)
+  function placeFlat() {
+    const text = typeof opts.flatLabel === 'function' ? opts.flatLabel() : '';
+    if (!aimed || !text || !panorama || !panorama.getPov || mode !== 'panorama') { flatEl.hidden = true; return; }
+    const pov = panorama.getPov(), zoom = (panorama.getZoom && panorama.getZoom()) || pov.zoom || 1, w = panoEl.clientWidth, h = panoEl.clientHeight;
+    const f = (w / 2) / Math.tan(toRad(180 / 2 ** zoom) / 2), y0 = toRad(aimed.heading - pov.heading), p0 = toRad(aimed.flat), p1 = toRad(pov.pitch);
+    const x = Math.cos(p0) * Math.sin(y0), u = Math.sin(p0), z = Math.cos(p0) * Math.cos(y0), zz = z * Math.cos(p1) + u * Math.sin(p1), uu = u * Math.cos(p1) - z * Math.sin(p1);
+    const sx = w / 2 + (f * x) / zz, sy = h / 2 - (f * uu) / zz;
+    flatEl.hidden = zz <= 0.05 || sx < 0 || sx > w || sy < 0 || sy > h;
+    flatEl.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px)`;
+    flatEl.querySelector('span').textContent = text;
+  }
+  function reaim() {
+    if (!panorama || !panorama.getPosition) return;
+    aimed = aimFrom(plainLatLng(panorama.getPosition()));
+    if (aimed && !looked && panorama.setPov) { panorama.setPov({ heading: aimed.heading, pitch: aimed.pitch }); if (panorama.setZoom) panorama.setZoom(aimed.zoom); }
+    placeFlat();
+  }
+
   /* ---- Main flow ---- */
   // After every await: stop if destroyed, or if a bad key was reported meanwhile.
   const interrupted = () => destroyed || authFailed;
@@ -461,13 +489,15 @@ export function initExterior(options = {}) {
         ? libs.spherical.computeHeading(new libs.LatLng(panoPos.lat, panoPos.lng), new libs.LatLng(house.lat, house.lng))
         : bearing(panoPos, house);
     }
+    aimed = aimFrom(panoPos);
+    if (aimed && (opts.heading === null || opts.heading === undefined)) heading = aimed.heading;
 
     try {
       panoEl.hidden = false; // must be visible/sized when created
       panorama = new libs.StreetViewPanorama(panoEl, {
         pano: data.location.pano,
-        pov: { heading, pitch: opts.pitch },
-        zoom: opts.zoom,
+        pov: { heading, pitch: aimed ? aimed.pitch : opts.pitch },
+        zoom: aimed ? aimed.zoom : opts.zoom,
         addressControl: false,
         fullscreenControl: false,
         motionTracking: false,
@@ -498,7 +528,14 @@ export function initExterior(options = {}) {
           }
         }));
       }
+      if (panorama.addListener) {
+        for (const ev of ['pov_changed', 'zoom_changed']) panoListeners.push(panorama.addListener(ev, placeFlat));
+        // walked along the street: the flat is somewhere else in the picture now
+        panoListeners.push(panorama.addListener('position_changed', () => { aimed = aimFrom(plainLatLng(panorama.getPosition && panorama.getPosition())) || aimed; placeFlat(); }));
+      }
+      panoEl.addEventListener('pointerdown', () => { looked = true; }, { once: true });
       setMode('panorama', 'ok');
+      placeFlat();
       root.dataset.heading = String(Math.round(heading));
       settle('panorama');
     });
@@ -517,6 +554,7 @@ export function initExterior(options = {}) {
     ready,
     enter,
     show,
+    reaim,
     hide() { root.classList.add('tx-hidden'); },
     destroy() {
       destroyed = true;

@@ -127,3 +127,9 @@
 .tx-ph-why:empty { display: none; }
 .tx-ph-link { margin-top: 6px; padding: 7px 16px; border-radius: 999px; border: 1px solid rgba(244, 239, 231, 0.35); color: #f4efe7; text-decoration: none; font-size: 14px; }
 .tx-ph-link:hover { background: rgba(244, 239, 231, 0.12); }
+
+/* marker on the flat's floor */
+.tx-flat { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; }
+.tx-flat[hidden] { display: none; }
+.tx-flat::before { content: ""; position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid #4a6f96; box-shadow: 0 1px 6px rgba(0, 0, 0, .45); box-sizing: border-box; }
+.tx-flat span { position: absolute; left: 14px; top: -14px; padding: 5px 10px; border-radius: 8px; background: rgba(20, 22, 26, .78); color: #fff; font-size: 13px; line-height: 18px; white-space: nowrap; }

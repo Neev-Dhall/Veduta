@@ -82,7 +82,7 @@
   T.Decorate = {
     attach(o) {
       const { root, THREE, scene, camera, canvas, wallMesh, M, G, GW, GH, cs, H, s, P, alive } = o;
-      const SKIRT = 0.14;
+      const SKIRT = M.windows === "punched" ? 0.12 : 0.14;
       const indoor = (v) => v === 2 || v === 3 || v === 4 || v === 6 || v === 7;
       const inPoly = (x, y, pts) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
       const roomAt = (cx, cz) => { const x = (cx + 0.5) * M.cell, y = (cz + 0.5) * M.cell; return T.roomAtPoint(P, x, y); };
@@ -148,7 +148,7 @@
         const key = d.pattern + d.color + (d.ink || "");
         if (matCache.has(key)) return matCache.get(key);
         let m;
-        if (d.pattern === "plain") m = new THREE.MeshStandardMaterial({ color: new THREE.Color(d.color).convertSRGBToLinear(), map: aoTex, roughness: 0.92, envMapIntensity: 0.2 });
+        if (d.pattern === "plain") m = T.surf ? T.surf.apply(new THREE.MeshStandardMaterial({ envMapIntensity: 0.5 }), "plaster", { color: d.color }) : new THREE.MeshStandardMaterial({ color: new THREE.Color(d.color).convertSRGBToLinear(), map: aoTex, roughness: 0.92, envMapIntensity: 0.2 });
         else m = new THREE.MeshStandardMaterial({ map: patternTex(d.pattern, d.color, d.ink || autoInk(d.color)), roughness: d.pattern === "grasscloth" ? 0.95 : 0.8, envMapIntensity: 0.25 });
         matCache.set(key, m); return m;
       };
@@ -157,7 +157,7 @@
         const g = new THREE.PlaneGeometry(L, Hs);
         const uv = g.attributes.uv, start = seg.from * cs;
         for (let i = 0; i < uv.count; i++) {
-          if (d.pattern === "plain") uv.setXY(i, uv.getX(i), (SKIRT + uv.getY(i) * Hs) / H);
+          if (d.pattern === "plain") { if (T.surf) uv.setXY(i, start + uv.getX(i) * L, SKIRT + uv.getY(i) * Hs); else uv.setXY(i, uv.getX(i), (SKIRT + uv.getY(i) * Hs) / H); }
           else uv.setXY(i, (start + uv.getX(i) * L) / TILE, (SKIRT + uv.getY(i) * Hs) / TILE);
         }
         const mesh = new THREE.Mesh(g, material(d));
@@ -183,7 +183,7 @@
       // a room starts in the wall colour seen in its photos (room.wallColor); choices made here win
       const roomDefault = (id) => { const r = id && T.roomById(P, id); return r && r.wallColor ? { pattern: "plain", color: r.wallColor } : null; };
       segs.forEach((sg) => { const d = walls[sg.key] || roomDefault(sg.room); if (d) paint(sg, d); });
-      o.renderer.shadowMap.needsUpdate = true;
+      o.renderer.shadowMap.needsUpdate = true; if (T.__w3 && T.__w3.settle) T.__w3.settle();
 
       // ---- picking a wall ----
       const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -287,7 +287,7 @@
         if (current.pattern !== "plain" && current.ink) d.ink = current.ink;
         const target = scope === "room" ? roomWalls(selected[0].room) : selected;
         target.forEach((sg) => { walls[sg.key] = d; paint(sg, d); });
-        o.renderer.shadowMap.needsUpdate = true;
+        o.renderer.shadowMap.needsUpdate = true; if (T.__w3 && T.__w3.settle) T.__w3.settle();
         clearTimeout(saveTimer); note.textContent = "";
         saveTimer = setTimeout(save, 900);
       }
@@ -346,7 +346,7 @@
         target.forEach((sg) => { delete walls[sg.key]; paint(sg, roomDefault(sg.room)); });
         const d0 = roomDefault(selected[0].room);
         current = d0 ? { pattern: "plain", color: d0.color, ink: null } : { pattern: "plain", color: "#f2efe8", ink: null }; syncControls();
-        o.renderer.shadowMap.needsUpdate = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 400);
+        o.renderer.shadowMap.needsUpdate = true; if (T.__w3 && T.__w3.settle) T.__w3.settle(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 400);
       });
 
       // decorate mode on and off

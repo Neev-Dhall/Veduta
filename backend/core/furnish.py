@@ -52,6 +52,35 @@ FLOORS = ["oak", "dark-oak", "carpet", "stone", "tile"]
 FACES = ["up", "down", "left", "right"]
 MAX_ITEMS = 24
 
+# The room's finishes. The walk-through (public/tour/js/look.js) uses these for the room itself and, where the rooms
+# agree, for the whole home: joinery, metals and floors carry through to the rooms nobody photographed.
+STYLE_WORDS: dict[str, list[str]] = {
+    "floor_pattern": ["boards", "herringbone"],
+    "ceiling": ["flat", "tray", "cornice", "beams"],
+    "window_type": ["casement", "sash", "full"],
+    "curtains": ["none", "curtains", "blinds", "shutters"],
+    "metal": ["brass", "chrome", "black", "nickel"],
+    "tiles": ["none", "travertine", "marble", "porcelain", "metro"],
+}
+STYLE_COLOURS: dict[str, str] = {
+    "floor_color": "the floor",
+    "trim": "skirting boards and door frames",
+    "window_frame": "window frames",
+    "wood": "the main wood of the furniture",
+    "curtain_color": "curtains or blinds",
+    "tile_color": "wall tiles",
+    "cabinet_color": "kitchen units",
+    "island_color": "the kitchen island",
+    "worktop_color": "the kitchen worktop",
+}
+STYLE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        **{k: {"type": "string", "enum": v} for k, v in STYLE_WORDS.items()},
+        **{k: {"type": "string", "description": f"Colour of {v} as #rrggbb, as in neutral daylight"} for k, v in STYLE_COLOURS.items()},
+    },
+}
+
 ITEM_SCHEMA = {
     "type": "object",
     "properties": {
@@ -89,6 +118,7 @@ TOOL = {
         "properties": {
             "floor": {"type": "string", "enum": FLOORS + ["unknown"]},
             "walls": {"type": "string", "description": "Main wall colour as #rrggbb (the paint, not trim or tiles)"},
+            "style": STYLE_SCHEMA,
             "items": {"type": "array", "items": ITEM_SCHEMA},
             "art": {"type": "array", "items": ART_SCHEMA, "description": "Framed pictures, paintings and prints on the walls"},
         },
@@ -109,6 +139,12 @@ def _instructions(room_name: str, width: float, depth: float, n: int) -> str:
         "finish (oak, dark-oak, carpet, stone, tile, or unknown), and the main wall colour as #rrggbb (the paint "
         "most of the walls have, allowing for the lighting in the photos).\n\nAllowed types:\n"
         f"{kinds}\n\nSkip anything that isn't one of these types, and small things such as books and vases.\n\n"
+        "Under style, describe the finishes you can actually see, and leave out any you can't: floor_pattern (boards or "
+        "herringbone, for a wood floor), ceiling (flat, tray for a recessed or stepped one with hidden lighting, cornice "
+        "for period mouldings, beams), window_type (casement, sash, or full for floor-to-ceiling glass), what the windows "
+        "are dressed with, the metal of lamps, taps and handles, the wall tiles, and colours as #rrggbb, allowing for the "
+        "lighting: skirting and door frames (trim), window frames, floor, furniture wood, curtains, tiles and kitchen "
+        "units.\n\n"
         f"Also list up to {MAX_ART} framed pictures, paintings or prints hanging on the walls (not mirrors, windows "
         "or TVs): the photo that shows each best and its outline in that photo as box_2d [ymin, xmin, ymax, xmax] "
         "from 0 to 1000, just inside the frame; which wall it hangs on and where along it, as for the furniture; and "
@@ -125,6 +161,10 @@ def normalize(raw: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"floor": floor if floor in FLOORS else None, "items": []}
     walls = raw.get("walls")
     out["walls"] = walls.lower() if isinstance(walls, str) and _HEX.match(walls) else None
+    said = raw.get("style") if isinstance(raw.get("style"), dict) else {}
+    style = {k: said[k] for k, allowed in STYLE_WORDS.items() if said.get(k) in allowed}
+    style.update({k: said[k].lower() for k in STYLE_COLOURS if isinstance(said.get(k), str) and _HEX.match(said[k])})
+    out["style"] = style
     for it in raw.get("items") or []:
         if not isinstance(it, dict) or it.get("type") not in ITEM_TYPES:
             continue

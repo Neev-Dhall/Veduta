@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon'
 import { PhotoThumb } from '../components/PhotoThumb'
 import { matchPhotos, startBuild } from '../api/client'
 import { resolvedAssignments, useProject } from '../state/ProjectContext'
+import { joinPlanSheets } from '../lib/blueprint'
 
 function useDrop(onFiles: (files: File[]) => void) {
   const [dragging, setDragging] = useState(false)
@@ -35,10 +36,18 @@ export function Upload() {
   const planInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const mock = import.meta.env.VITE_USE_MOCK !== 'false'
 
+  // One PDF or image; several images are taken as one storey each and joined into a single sheet.
+  function choosePlan(files: File[]) {
+    const images = files.filter((x) => x.type.startsWith('image/'))
+    const pdf = files.find((x) => x.type === 'application/pdf')
+    setError(null)
+    if (images.length > 1) joinPlanSheets(images).then(setFloorPlan, () => { setFloorPlan(null); setError('Could not join those floor plan images. Please combine the floors into one file and try again.') })
+    else if (images[0] ?? pdf) setFloorPlan(images[0] ?? pdf!)
+  }
   const planDrop = useDrop((files) => {
-    const f = files.find((x) => x.type === 'application/pdf' || x.type.startsWith('image/'))
-    if (f) setFloorPlan(f)
+    choosePlan(files)
   })
   const photoDrop = useDrop(addPhotos)
 
@@ -47,7 +56,15 @@ export function Upload() {
     setBusy(true)
     setError(null)
     try {
-      const res = await matchPhotos(floorPlan.file, photos.map((p) => ({ id: p.id, file: p.file })))
+      const res = await matchPhotos(floorPlan.file, photos.map((p) => ({ id: p.id, file: p.file }))).catch((e) => {
+        navigate('/trace', { state: { reason: e instanceof Error ? e.message : 'Automatic matching failed.' } })
+        return null
+      })
+      if (!res) return
+      if (res.demo || !res.plan?.rooms?.length) {
+        navigate('/trace', { state: { reason: 'The server couldn’t read this plan. Check the rooms detected on this device instead.' } })
+        return
+      }
       setMatchResult(res.projectId, res.plan, res.matches)
       const unsure = res.matches.some((m) => !m.confident)
       if (unsure) {
@@ -91,10 +108,10 @@ export function Upload() {
                 id="plan-input"
                 type="file"
                 accept="application/pdf,image/*"
+                multiple
                 className="visually-hidden"
                 onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) setFloorPlan(f)
+                  choosePlan(Array.from(e.target.files ?? []))
                   e.target.value = ''
                 }}
               />
@@ -124,9 +141,13 @@ export function Upload() {
                   <strong>
                     Drop your floor plan here or <span className="browse">browse</span>
                   </strong>
-                  <span className="small">One file</span>
+                  <span className="small">One file, or one image per floor</span>
                 </label>
               )}
+              {floorPlan && <div style={{ marginTop: 14 }}>
+                <button type="button" className="btn" disabled={busy} onClick={() => navigate('/trace')}>Trace rooms on this device</button>
+                <p className="muted small">Check or draw the rooms yourself. No AI or remote build needed.</p>
+              </div>}
             </section>
 
             <section className="card" aria-labelledby="ph-h">
@@ -234,7 +255,7 @@ export function Upload() {
 
         <div className="actions">
           <p className="muted small" style={{ margin: 0 }}>
-            {floorPlan ? 'Next: we match each photo to a room for you.' : 'Add a floor plan to continue.'}
+            {floorPlan ? mock ? 'Demo mode uses a sample layout. Trace rooms above to use your own plan.' : 'Next: we match each photo to a room for you.' : 'Add a floor plan to continue.'}
           </p>
           <button type="button" className="btn btn-primary btn-lg" disabled={!floorPlan || busy} onClick={onContinue}>
             Continue

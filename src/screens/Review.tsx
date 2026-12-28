@@ -8,7 +8,7 @@ import { startBuild } from '../api/client'
 import { resolvedAssignments, useProject } from '../state/ProjectContext'
 
 export function Review() {
-  const { plan, matches, photos, assignments, assign, projectId, setJob } = useProject()
+  const { plan, matches, photos, assignments, assign, projectId, setJob, localOnly } = useProject()
   const navigate = useNavigate()
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -34,6 +34,7 @@ export function Review() {
     .join(' · ')
 
   async function build() {
+    if (localOnly) return navigate('/view')
     if (!projectId) return
     setBusy(true)
     setError(null)
@@ -64,15 +65,15 @@ export function Review() {
       <main className="page">
         <div className="pill-accent">
           <Icon name="check" size={16} strokeWidth={2.5} />
-          Matched automatically
+          {localOnly ? 'Local floor plan' : 'Matched automatically'}
         </div>
         <h1 className="page-title">
-          {open
+          {localOnly ? 'Assign photos to your rooms' : open
             ? `${total - flagged.length} of ${total} photos matched. ${open} ${open === 1 ? 'needs' : 'need'} a quick check.`
             : `All ${total} photos matched`}
         </h1>
         <p className="lede">
-          {open ? 'We matched the rest with confidence. Pick the right room below, then we can start building.' : 'Thanks. Everything is ready to build.'}
+          {localOnly ? 'Choose a room for each photo. Unassigned photos stay out of the tour.' : open ? 'We matched the rest with confidence. Pick the right room below, then we can start building.' : 'Thanks. Everything is ready to build.'}
         </p>
 
         {flagged.map((m) => {
@@ -141,7 +142,7 @@ export function Review() {
           {expanded && (
             <div id="all-matches" style={{ padding: '0 24px 24px', borderTop: '1px solid var(--line)' }}>
               <p className="muted small" style={{ margin: '16px 0 0' }}>
-                Change any match the model got wrong.
+                {localOnly ? 'Review your photo assignments.' : 'Change any match the model got wrong.'}
               </p>
               <div className="photo-grid">
                 {matches.map((m) => {
@@ -178,12 +179,12 @@ export function Review() {
         )}
 
         <div className="actions">
-          <Link to="/" className="btn btn-lg">
+          <Link to={localOnly ? '/trace' : '/'} className="btn btn-lg">
             <Icon name="arrowLeft" />
             Back
           </Link>
           <div className="actions-right">
-            <span className="muted small">{open ? 'Unchecked photos use our best guess.' : 'Ready to build'}</span>
+            <span className="muted small">{open ? localOnly ? `${open} unassigned` : 'Unchecked photos use our best guess.' : 'Ready to build'}</span>
             <button type="button" className="btn btn-primary btn-lg" onClick={build} disabled={busy}>
               Build 3D model
               <Icon name="arrowRight" />

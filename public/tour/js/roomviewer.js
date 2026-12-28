@@ -12,6 +12,7 @@
         <div class="rv-stage" aria-live="polite"></div>
         <div class="rv-bar">
           <div class="rv-title"><h2></h2><p class="rv-sub"></p></div>
+          <button type="button" class="pill-btn rv-capture" hidden></button>
           <div class="rv-media">
             <button type="button" class="rv-prev" aria-label="Previous photo">‹</button>
             <span class="rv-count"></span>
@@ -45,6 +46,8 @@
       const editJson = edit.querySelector(".rv-edit-json");
 
       let room = null, idx = 0, view = null, editing = false, pick = null, token = 0;
+      const capture = root.querySelector(".rv-capture");
+      capture.addEventListener("click", () => T.captureObject(root, null, room));
 
       prev.addEventListener("click", () => show(room, (idx - 1 + room.media.length) % room.media.length));
       next.addEventListener("click", () => show(room, (idx + 1) % room.media.length));
@@ -53,6 +56,8 @@
       async function show(r, i) {
         const my = ++token;
         room = r; idx = i;
+        capture.hidden = location.protocol === "file:" || !T.captureObject;
+        capture.textContent = r.media?.some(m => m.sweep) ? "Manage panorama" : "Capture this room";
         if (!r.media || !r.media.length) {
           title.textContent = r.name;
           const fl = T.floorById(P, r.floor); sub.textContent = fl ? fl.name : "";
@@ -134,6 +139,13 @@
           const b = el("button", "rv-chip rv-chip-video", `▶ ${room.media[v].label || "Video"}`);
           b.type = "button";
           b.addEventListener("click", () => show(room, v));
+          chips.unshift(b);
+        }
+        const sweep = room.media?.findIndex(m => m.sweep);
+        if (sweep >= 0 && sweep !== idx) {
+          const b = el("button", "rv-chip", "Your room 360°");
+          b.type = "button";
+          b.addEventListener("click", () => show(room, sweep));
           chips.unshift(b);
         }
         linksNav.replaceChildren(...chips);
@@ -219,15 +231,18 @@
         wrap.appendChild(renderer.domElement);
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(75, 1, 1, 1100);
-        const geo = new THREE.SphereGeometry(500, 60, 40);
+        const m = r.media[i];
+        const band = m.band || Math.PI;
+        const geo = new THREE.SphereGeometry(500, 96, 48, 0, 2 * Math.PI, (Math.PI - band) / 2, band);
         geo.scale(-1, 1, 1);
         const tex = image instanceof HTMLCanvasElement ? new THREE.CanvasTexture(image) : new THREE.Texture(image);
         tex.needsUpdate = true;
         const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex }));
         scene.add(mesh);
 
-        const m = r.media[i];
-        let lon = 360 * (m.startX != null ? m.startX : 0.5), lat = 0, fov = 75;
+        const limit = Math.min(90, THREE.MathUtils.radToDeg(band) * 0.98);
+        let lon = 360 * (m.startX != null ? m.startX : 0.5), lat = 0, fov = Math.min(limit, 75);
+        if (m.sweep) count.textContent = "Your room capture · Drag to look around";
         const dir = (x, y) => {
           const phi = THREE.MathUtils.degToRad(90 - (90 - 180 * y));
           const theta = THREE.MathUtils.degToRad(360 * x);
@@ -255,7 +270,7 @@
             setPick(lo / 360, (90 - la) / 180, null);
           }
         });
-        wrap.addEventListener("wheel", (e) => { e.preventDefault(); fov = Math.max(35, Math.min(90, fov + e.deltaY * 0.04)); }, { passive: false });
+        wrap.addEventListener("wheel", (e) => { e.preventDefault(); fov = Math.min(limit, Math.max(Math.min(35, limit / 2), fov + e.deltaY * 0.04)); }, { passive: false });
         wrap.addEventListener("keydown", (e) => {
           const step = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] }[e.key];
           if (step) { e.preventDefault(); lon += step[0]; lat = Math.max(-85, Math.min(85, lat + step[1])); }
@@ -266,7 +281,9 @@
         function frame() {
           if (!alive()) return;
           raf = requestAnimationFrame(frame);
+          if (root.hidden) return;
           lon -= looker.edge() * 1.1;
+          if (m.sweep) lat = THREE.MathUtils.clamp(lat, (fov - limit) / 2, (limit - fov) / 2);
           camera.fov = fov; camera.aspect = w / h; camera.updateProjectionMatrix();
           const phi = THREE.MathUtils.degToRad(90 - lat), theta = THREE.MathUtils.degToRad(lon);
           target.set(500 * Math.sin(phi) * Math.cos(theta), 500 * Math.cos(phi), 500 * Math.sin(phi) * Math.sin(theta));
@@ -288,7 +305,7 @@
             w = Math.max(1, s.width); h = Math.max(1, s.height);
             renderer.setSize(w, h);
           },
-          destroy() { cancelAnimationFrame(raf); renderer.dispose(); geo.dispose(); tex.dispose(); wrap.remove(); },
+          destroy() { cancelAnimationFrame(raf); renderer.dispose(); geo.dispose(); mesh.material.dispose(); tex.dispose(); wrap.remove(); },
         };
       }
 
@@ -790,6 +807,9 @@
       T.on("tour:photo", ({ roomId, index }) => {
         const r = T.roomById(P, roomId);
         if (r) show(r, index || 0);
+      });
+      T.on("tour:sweep", ({ room: changed }) => {
+        if (room === changed && !room.media.some(m => m.sweep)) show(room, idx < room.media.length ? idx : 0);
       });
     },
   };

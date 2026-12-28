@@ -45,6 +45,17 @@
           enterLabel: "Go inside",
         };
         if (Number.isFinite(loc.heading)) opts.heading = loc.heading;
+        // frame the real building at its real height, and mark the flat's floor on it
+        if (T.Building) {
+          let info = null; const place = T.Building.lookup(P).then((i) => (info = i));
+          await Promise.race([place, new Promise((r) => setTimeout(r, 6000))]);
+          if (!T.alive(gen)) return;
+          opts.aim = (pano, aspect) => T.Building.aim(info, pano, aspect);
+          opts.flatLabel = () => (info && info.found ? `${info.floorName}, about ${Math.max(0, Math.round(info.elevation))} m up` : "");
+          if (info && info.found && !opts.address.trim() && opts.lat === null) { opts.lat = info.lat; opts.lng = info.lng; }
+          T.on("tour:height", ({ info: i }) => { info = i; if (ext && ext.reaim) ext.reaim(); });
+          place.then(() => { if (T.alive(gen) && ext && ext.reaim) ext.reaim(); });
+        }
         ext = X.initExterior(opts);
       }
       T.on("tour:outside", () => { if (!started) start(); else if (ext) ext.show(); });

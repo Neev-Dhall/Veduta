@@ -13,9 +13,13 @@ export interface Room {
    * model's box round it). The walk-through uses it to put the room on the traced drawing.
    */
   box?: [number, number, number, number]
+  /** Which storey the room is on (0 ground, 1 first, -1 basement) when the plan shows more than one. */
+  floor?: number
 }
 
 export interface Plan {
+  /** Coordinates before snapping, for reopening a local trace from photo review. */
+  trace?: { page: number; width: number; rooms: { name: string; box: [number, number, number, number] }[] }
   width: number
   depth: number
   rooms: Room[]
@@ -54,6 +58,8 @@ export interface PhotoMatch {
 }
 
 export interface MatchResponse {
+  /** The server has no vision provider and returned its example instead of reading the file. */
+  demo?: boolean
   /** Identifies the uploaded files on the server for the build step. */
   projectId: string
   plan: Plan
@@ -119,6 +125,8 @@ export interface FurnishResponse {
   floor: 'oak' | 'dark-oak' | 'carpet' | 'stone' | 'tile' | null
   /** Main wall colour seen in the photos, #rrggbb */
   walls?: string | null
+  /** Finishes seen in the photos (backend/core/furnish.py lists them): words such as ceiling: 'tray', colours as #rrggbb */
+  style?: Record<string, string>
   items: FurnishItem[]
   art?: FurnishArt[]
 }
@@ -140,7 +148,7 @@ export interface ReimagineResponse {
   imageUrl: string
   /** true from the mock backend, which can't make one and sends the render back */
   mock?: boolean
-  /** true when Fal sent back something almost the same as the render, even after a second try */
+  /** true when the image model sent back something almost the same as the render, even after a second try */
   unchanged?: boolean
   /** which fal model made the picture */
   model?: string | null

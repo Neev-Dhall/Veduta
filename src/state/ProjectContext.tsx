@@ -18,6 +18,7 @@ interface ProjectState {
   floorPlan: FloorPlanFile | null
   photos: Photo[]
   projectId: string | null
+  localOnly: boolean
   plan: Plan | null
   matches: PhotoMatch[]
   /** photoId → roomId ("" = not decided, "skip" = not this property) */
@@ -34,7 +35,7 @@ interface ProjectApi extends ProjectState {
   setFloorPlan: (file: File | null) => void
   addPhotos: (files: File[]) => void
   removePhoto: (id: string) => void
-  setMatchResult: (projectId: string, plan: Plan, matches: PhotoMatch[]) => void
+  setMatchResult: (projectId: string, plan: Plan, matches: PhotoMatch[], localOnly?: boolean) => void
   assign: (photoId: string, roomId: string) => void
   setJob: (jobId: string | null) => void
   setBuildResult: (modelUrl: string | null, panoramas: Record<string, string>) => void
@@ -46,6 +47,7 @@ const empty: ProjectState = {
   floorPlan: null,
   photos: [],
   projectId: null,
+  localOnly: false,
   plan: null,
   matches: [],
   assignments: {},
@@ -74,22 +76,22 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     const added = files
       .filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name))
       .map((file) => ({ id: newId(), file, url: URL.createObjectURL(file) }))
-    setState((s) => ({ ...s, photos: [...s.photos, ...added], plan: null, matches: [] }))
+    setState((s) => ({ ...s, photos: [...s.photos, ...added], plan: s.localOnly ? s.plan : null, matches: [] }))
   }, [])
 
   const removePhoto = useCallback((id: string) => {
     setState((s) => {
       const p = s.photos.find((x) => x.id === id)
       if (p) URL.revokeObjectURL(p.url)
-      return { ...s, photos: s.photos.filter((x) => x.id !== id), plan: null, matches: [] }
+      return { ...s, photos: s.photos.filter((x) => x.id !== id), plan: s.localOnly ? s.plan : null, matches: [] }
     })
   }, [])
 
-  const setMatchResult = useCallback((projectId: string, plan: Plan, matches: PhotoMatch[]) => {
+  const setMatchResult = useCallback((projectId: string, plan: Plan, matches: PhotoMatch[], localOnly = false) => {
     const assignments: Record<string, string> = {}
     for (const m of matches) assignments[m.photoId] = m.confident && m.roomId ? m.roomId : ''
     // rooms joined at their shared walls (the backend does this too; this covers older servers and the mock)
-    setState((s) => ({ ...s, projectId, plan: tidyPlan(plan), matches, assignments, jobId: null, modelUrl: null, panoramas: {} }))
+    setState((s) => ({ ...s, projectId, localOnly, plan: tidyPlan(plan), matches, assignments, jobId: null, modelUrl: null, panoramas: {} }))
   }, [])
 
   const assign = useCallback((photoId: string, roomId: string) => {

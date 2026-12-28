@@ -1,13 +1,13 @@
-"""Reimagine a redesigned room with fal: the walk-through's 3D render of the new design, made photographic in
-the room's real setting.
+"""Reimagine a redesigned room: the walk-through's 3D render of the new design, made photographic in the
+room's real setting. Uses Google's Gemini image model directly (GEMINI_API_KEY); see make_google_reimagine.
+The older fal version (make_fal_reimagine) is kept below but no longer wired in.
 
-Two pictures go to an image-editing model that takes several images (default fal-ai/nano-banana/edit, about
-$0.04 an image): the room's original photo, for the real room (walls, windows, the view outside, floor,
+Check Google works with your key:  GEMINI_API_KEY=... python -m core.reimagine design.jpg photo.jpg "Bedroom"
+Use another Google image model with GEMINI_IMAGE_MODEL (and GEMINI_IMAGE_FALLBACK for the second try).
+
+Two pictures go to the image model: the room's original photo, for the real room (walls, windows, the view outside, floor,
 light), and a render of the visitor's design from the 3D walk, for what's in it and where (furniture,
 layout, colours, wall finish). The result is an AI impression, and the walk-through labels it so.
-
-Check it works with your key:  FAL_KEY=... python -m core.reimagine design.jpg photo.jpg "Bedroom"
-Use another fal model with FAL_REIMAGINE_MODEL (it must accept image_urls and a prompt).
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import os
 import sys
+import time
 from typing import Callable
 
 import logging
@@ -29,6 +30,10 @@ DEFAULT_MODEL = "fal-ai/nano-banana/edit"
 DEFAULT_FALLBACK = "fal-ai/flux/dev/image-to-image"
 I2I_STRENGTH = 0.6   # 0 = the mock-up as it is, 1 = ignore it; around 0.6 keeps layout and colours, renews the look
 MAX_SIDE = 1536
+# All the tries together stay inside this, so the browser (which waits 210 s) and the server (300 s on Modal)
+# get an answer: the best image so far, or a clear "took too long", rather than a dropped request.
+BUDGET_S = 170
+MIN_TRY_S = 25       # not worth starting another try with less time than this left
 
 
 MAX_FURNITURE = 40
@@ -44,8 +49,8 @@ def prompt_for(room_name: str, with_photo: bool, notes: str = "", photo_is_this_
     """
     room = (room_name or "room").lower()
     p = (
-        f"The first image is a 3D simulation of a {room} from an interior design tool: flat shading, simple "
-        "textures, computer lighting. Turn it into a real photograph of the same room.\n\n"
+        f"The first image is a computer-generated 3D render of a {room} from an interior design tool. However "
+        "realistic it looks, it is computer graphics. Turn it into a real photograph of the same room.\n\n"
         "Keep everything exactly as it is:\n"
         "- Use every piece of furniture and every object in the image, and nothing else. Don't add, remove, "
         "duplicate or swap anything: no extra plants, lamps, cushions, art, rugs, decor or people.\n"
@@ -137,17 +142,22 @@ def arguments_for(model: str, urls: list[str], prompt: str, short_prompt: str) -
 
 
 def reimagine_with(call: Callable[[str, dict], bytes], render: bytes, urls: list[str], models: list[str],
-                   prompts: dict) -> dict:
+                   prompts: dict, deadline: float | None = None, clock: Callable[[], float] = time.monotonic) -> dict:
     """Try the models in turn until one actually re-renders the mock-up.
 
     call(model, arguments) -> image bytes. prompts: {"full", "stronger", "short"}. The first model gets a second,
     firmer try if it sends the mock-up back unchanged; after that the next model is tried. Returns the image,
-    whether it's still unchanged, and which model made it.
+    whether it's still unchanged, and which model made it. deadline (on clock): no new try starts with less
+    than MIN_TRY_S left, and with nothing to show by then it raises TimeoutError.
     """
     best, best_model, last_error = None, None, None
     for i, model in enumerate(models):
         tries = [prompts["full"], prompts["stronger"]] if i == 0 else [prompts["full"]]
         for prompt in tries:
+            if deadline is not None and deadline - clock() < MIN_TRY_S:
+                if best is not None:
+                    return {"image": best, "unchanged": True, "model": best_model}
+                raise TimeoutError("Fal took too long to reimagine the room. Please try again.")
             try:
                 image = call(model, arguments_for(model, urls, prompt, prompts["short"]))
             except Exception as e:   # a model that fails or isn't available: try the next
@@ -163,7 +173,7 @@ def reimagine_with(call: Callable[[str, dict], bytes], render: bytes, urls: list
     return {"image": best, "unchanged": True, "model": best_model}
 
 
-def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callable[..., dict]:
+def make_fal_reimagine(model: str | None = None, budget: float | None = None) -> Callable[..., dict]:
     """Returns run(render, photo, room_name, notes, photo_is_this_room, furniture) -> {"image", "unchanged", "model"}."""
     import fal_client  # reads FAL_KEY
     import httpx
@@ -171,9 +181,11 @@ def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callab
     first = model or os.environ.get("FAL_REIMAGINE_MODEL", DEFAULT_MODEL)
     fallback = os.environ.get("FAL_REIMAGINE_FALLBACK", DEFAULT_FALLBACK)
     models = [first] + ([fallback] if fallback and fallback != first else [])
+    budget = budget or float(os.environ.get("FAL_REIMAGINE_BUDGET", BUDGET_S))
 
-    def call(m: str, arguments: dict) -> bytes:
-        result = fal_client.subscribe(m, arguments=arguments, client_timeout=timeout)
+    def call(m: str, arguments: dict, deadline: float) -> bytes:
+        left = max(MIN_TRY_S, deadline - time.monotonic())
+        result = fal_client.subscribe(m, arguments=arguments, client_timeout=left)
         url = first_image_url(result)
         if not url:
             keys = list(result) if isinstance(result, dict) else type(result).__name__
@@ -181,12 +193,14 @@ def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callab
             raise RuntimeError(f"{m} returned no image (got {keys}) {str(text)[:200]}")
         if isinstance(result, dict) and result.get("description"):
             log.info("Reimagine: %s said: %s", m, str(result["description"])[:300])
-        r = httpx.get(url, timeout=120, follow_redirects=True)
+        # what's left now, after the generating: the browser stops waiting at the deadline, finished image or not
+        r = httpx.get(url, timeout=max(5.0, min(60.0, deadline - time.monotonic())), follow_redirects=True)
         r.raise_for_status()
         return r.content
 
     def run(render: bytes, photo: bytes | None, room_name: str, notes: str = "", photo_is_this_room: bool = True,
             furniture: list[str] | None = None) -> dict:
+        deadline = time.monotonic() + budget   # this request's own: the server answers several at once
         # the mock-up first (the picture to re-render), the real photo second (the look to match)
         urls = [fal_client.upload(render, "image/jpeg")]
         if photo:
@@ -196,21 +210,85 @@ def make_fal_reimagine(model: str | None = None, timeout: float = 240) -> Callab
             "stronger": prompt_for(room_name, bool(photo), notes, photo_is_this_room, stronger=True, furniture=furniture),
             "short": photo_prompt(room_name, furniture, notes),
         }
-        return reimagine_with(call, render, urls, models, prompts)
+        return reimagine_with(lambda m, a: call(m, a, deadline), render, urls, models, prompts, deadline=deadline)
+
+    return run
+
+
+# ---- Google (Gemini image generation, "Nano Banana") ----
+DEFAULT_GOOGLE_MODEL = "gemini-2.5-flash-image"          # fast, about 5-15 s an image
+DEFAULT_GOOGLE_FALLBACK = "gemini-3-pro-image-preview"   # slower, stronger; tried if the first sends the design back
+
+
+def google_key() -> str | None:
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+
+
+def first_inline_image(response) -> bytes | None:
+    """The first picture in a Gemini response (its parts can mix text and images)."""
+    for cand in getattr(response, "candidates", None) or []:
+        content = getattr(cand, "content", None)
+        for part in getattr(content, "parts", None) or []:
+            blob = getattr(part, "inline_data", None)
+            if blob is not None and getattr(blob, "data", None):
+                return blob.data
+    return None
+
+
+def make_google_reimagine(model: str | None = None, timeout_s: float = 120) -> Callable[..., dict]:
+    """Returns run(render, photo, room_name, notes, photo_is_this_room, furniture) -> {"image", "unchanged", "model"}.
+
+    Both pictures go straight to Gemini in one request (no uploads), mock-up first, real photo second.
+    """
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(  # reads GEMINI_API_KEY (or GOOGLE_API_KEY)
+        http_options=types.HttpOptions(timeout=int(timeout_s * 1000), retry_options=types.HttpRetryOptions(attempts=1)),
+    )
+    first = model or os.environ.get("GEMINI_IMAGE_MODEL", DEFAULT_GOOGLE_MODEL)
+    fallback = os.environ.get("GEMINI_IMAGE_FALLBACK", DEFAULT_GOOGLE_FALLBACK)
+    models = [first] + ([fallback] if fallback and fallback != first else [])
+
+    def run(render: bytes, photo: bytes | None, room_name: str, notes: str = "", photo_is_this_room: bool = True,
+            furniture: list[str] | None = None) -> dict:
+        images = [types.Part.from_bytes(data=render, mime_type="image/jpeg")]
+        if photo:
+            images.append(types.Part.from_bytes(data=photo, mime_type="image/jpeg"))
+
+        def call(m: str, arguments: dict) -> bytes:
+            response = client.models.generate_content(
+                model=m,
+                contents=[*images, types.Part.from_text(text=arguments["prompt"])],
+                config=types.GenerateContentConfig(response_modalities=["TEXT", "IMAGE"]),
+            )
+            data = first_inline_image(response)
+            if not data:
+                text = (getattr(response, "text", None) or "")[:200]
+                raise RuntimeError(f"{m} returned no image. {text}")
+            return to_jpeg(data)
+
+        prompts = {
+            "full": prompt_for(room_name, bool(photo), notes, photo_is_this_room, furniture=furniture),
+            "stronger": prompt_for(room_name, bool(photo), notes, photo_is_this_room, stronger=True, furniture=furniture),
+            "short": photo_prompt(room_name, furniture, notes),
+        }
+        # the urls aren't used by Google (the images go in the request itself); reimagine_with only passes them on
+        return reimagine_with(call, render, ["inline"], models, prompts)
 
     return run
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or not os.environ.get("FAL_KEY"):
-        sys.exit('Usage: FAL_KEY=... python -m core.reimagine design.jpg [photo.jpg] ["Room name"]')
+    if len(sys.argv) < 2 or not google_key():
+        sys.exit('Usage: GEMINI_API_KEY=... python -m core.reimagine design.jpg [photo.jpg] ["Room name"]')
     from pathlib import Path
 
     design = Path(sys.argv[1])
     photo = Path(sys.argv[2]) if len(sys.argv) > 2 and Path(sys.argv[2]).exists() else None
     name = sys.argv[3] if len(sys.argv) > 3 else (sys.argv[2] if len(sys.argv) > 2 and not photo else "room")
-    print(f"Asking {os.environ.get('FAL_REIMAGINE_MODEL', DEFAULT_MODEL)} to reimagine {design}{' in ' + str(photo) if photo else ''} …")
-    res = make_fal_reimagine()(to_jpeg(design.read_bytes()), to_jpeg(photo.read_bytes()) if photo else None, name)
+    print(f"Asking {os.environ.get('GEMINI_IMAGE_MODEL', DEFAULT_GOOGLE_MODEL)} to reimagine {design}{' in ' + str(photo) if photo else ''} …")
+    res = make_google_reimagine()(to_jpeg(design.read_bytes()), to_jpeg(photo.read_bytes()) if photo else None, name)
     out = design.with_name(f"{design.stem}-reimagined.jpg")
     out.write_bytes(res["image"])
-    print(f"Wrote {out}, made by {res['model']}" + (" (but it's almost the same as the design: try another model with FAL_REIMAGINE_MODEL)" if res["unchanged"] else ""))
+    print(f"Wrote {out}, made by {res['model']}" + (" (but it's almost the same as the design: try GEMINI_IMAGE_MODEL)" if res["unchanged"] else ""))

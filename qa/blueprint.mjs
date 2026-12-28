@@ -190,4 +190,27 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
   assert.equal(placed.map((it) => it.type).sort().join(), "bath,vanity,wc", "a basin moved to keep its mirror should not push the bath out");
   assert.equal(placed.find((it) => it.type === "vanity").mirror, false, "the basin by the window should have no mirror");
 }
+// a building drawn apart from the house is reached by a path outside
+{
+  const I = tourWin.Tour.vedutaInternals, R = (name, x, y, width, depth) => ({ name, src: { x, y, width, depth }, type: I.typeOf(name) });
+  const reached = (list) => {
+    const rooms = list.map((r) => R(...r)), n = rooms.length, plan = { width: Math.max(...rooms.map((r) => r.src.x + r.src.width)), depth: Math.max(...rooms.map((r) => r.src.y + r.src.depth)) };
+    const { tr, mpp } = I.syntheticModel(plan, rooms); I.closeFrontDoors(tr, rooms, mpp); I.ensureConnected(tr, rooms, mpp);
+    const { GW, GH, CELL, g } = tr, rad = 3, ok = (k) => { for (let y = -rad; y <= rad; y++) for (let x = -rad; x <= rad; x++) if (!(g[k + y * GW + x] >= 2)) return false; return true; };
+    const mid = (r) => Math.floor((r.px[1] + r.px[3]) / 2 / CELL) * GW + Math.floor((r.px[0] + r.px[2]) / 2 / CELL), seen = new Set([mid(rooms[0])]), todo = [...seen];
+    while (todo.length) { const k = todo.pop(); for (const q of [k - 1, k + 1, k - GW, k + GW]) if (!seen.has(q) && ok(q)) { seen.add(q); todo.push(q); } }
+    return rooms.slice(0, n).filter((r) => !seen.has(mid(r))).map((r) => r.name);
+  };
+  const home = [["Living Room", 0, 0, 5, 6]], away = (name, x, y) => [...home, [name, x, y, 3, 5]];
+  assert.deepEqual(reached([["Hall", 0, 0, 3, 5], ["Garage", 8, 0, 3, 5]]), [], "garage facing a hall's closed front door");
+  assert.deepEqual(reached([["Hall", 0, 0, 3, 5], ["Garage", 6, 9, 3, 5]]), [], "garage off the corner of a hall");
+  for (const over of [2, 1.2, 1, 0.8, 0.4, 0, -1]) {
+    assert.deepEqual(reached(away("Garage", 10, 6 - over)), [], `garage beside the house, ${over} m of facing wall`);
+    assert.deepEqual(reached(away("Garage", 5 - over, 11)), [], `garage below the house, ${over} m of facing wall`);
+  }
+  for (const y of [0, 0.5, 1]) assert.deepEqual(reached(away("Garage", 10, y)), [], `garage facing a window, ${y} m down`);
+  for (const name of ["Garden Cabin", "Garden Lodge", "Garden Annexe", "Garden Summer House", "Garden Stable"]) assert.deepEqual(reached(away(name, 10, 1)), [], name);
+  for (const name of ["Garden", "Annexe Garden", "Cabin Terrace"]) assert.equal(I.typeOf(name), "terrace", name);
+}
+
 console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

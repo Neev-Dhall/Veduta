@@ -42,7 +42,7 @@
     [/kitchen/i, "kitchen"], [/dining/i, "dining"], [/living|reception|lounge|sitting|family|drawing|snug|tv|media/i, "living"],
     [/study|office|library/i, "study"], [/hall|landing|corridor|entrance|lobby|foyer|stair/i, "hall"],
     [/wardrobe|dressing|closet/i, "wardrobe"], [/utility|laundry|boot/i, "utility"],
-    [/shed\b|\bstore|storage|outbuilding|\bbarn|garden (annexe?|cabin|lodge|stables?|summer ?house)/i, "other"],   // (a "garden shed" has walls)
+    [/(shed\b|\bstore|storage|outbuilding|\bbarn|garden (annexe?s?\b|cabin|lodge|stables?|summer ?house))(?!\s+garden\s*$|((?!\b(under|below|beneath|behind|beside|by|near|next|off|on|at|to|with)\b)[^(])*(terrace|balcony|patio|deck))/i, "other"],   // (a "garden shed" has walls, and so has a "store under deck"; a "garden shed patio" doesn't)
     [/terrace|balcony|garden|patio|deck|roof/i, "terrace"],
   ];
   const cleanName = (name) => {
@@ -459,7 +459,8 @@
       for (let y = Math.max(0, Math.floor(y0 / CELL)); y < Math.min(GH, Math.ceil(y1 / CELL)); y++)
         for (let x = Math.max(0, Math.floor(x0 / CELL)); x < Math.min(GW, Math.ceil(x1 / CELL)); x++) owner[y * GW + x] = i;
     });
-    const floor = (i) => g[i] !== 1 && (g[i] >= 2 || owner[i] >= 0);
+    const glazed = new Set();   // windows beside a path laid outside: they stay, but nobody walks through them
+    const floor = (i) => g[i] !== 1 && (g[i] >= 2 || (owner[i] >= 0 && !glazed.has(i)));
     const doorWay = new Set();   // cells up the middle of the doorways cut: a person fits, but the square check below can be too coarse to see it
     const walkable = () => {   // floor with room for a person
       const ok = new Uint8Array(GW * GH);
@@ -532,8 +533,8 @@
       for (const [x0, y0, x1, y1] of lay.legs) {
         const k = rooms.filter((r) => r.path).length + 1, pid = `path-${k}`, px = [x0 * CELL, y0 * CELL, x1 * CELL, y1 * CELL];
         for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { if (!g[y * GW + x]) g[y * GW + x] = FLOOR.terrace; owner[y * GW + x] = rooms.length; }
-        // (a window in the wall here would pass for a way through, and no doorway would be cut: it's walled up)
-        for (let y = Math.max(0, y0 - skin); y < Math.min(GH, y1 + skin); y++) for (let x = Math.max(0, x0 - skin); x < Math.min(GW, x1 + skin); x++) { const i = y * GW + x; if (g[i] === 0 && owner[i] >= 0 && owner[i] < rooms.length && !rooms[owner[i]].path) g[i] = 1; }
+        // (a window in a wall here would pass for a way through, and no doorway would be cut)
+        for (let y = Math.max(0, y0 - skin); y < Math.min(GH, y1 + skin); y++) for (let x = Math.max(0, x0 - skin); x < Math.min(GW, x1 + skin); x++) { const i = y * GW + x; if (g[i] === 0 && owner[i] >= 0 && owner[i] < rooms.length && !rooms[owner[i]].path) glazed.add(i); }
         rooms.push({ id: pid, name: k === 1 ? "Path" : `Path ${k}`, type: "terrace", auto: true, path: true, px, area: (px[2] - px[0]) * (px[3] - px[1]),
           src: { id: pid, name: "Path", x: 0, y: 0, width: (x1 - x0) * cm, depth: (y1 - y0) * cm, floor: 0 } });
         stand.push(1);

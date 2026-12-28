@@ -767,7 +767,50 @@ def test_reimagine_stays_inside_its_time_budget():
         reimagine_with(stuck, render, ["u1"], ["a/edit", "b/image-to-image"], prompts, deadline=170, clock=lambda: now[0])
 
 
-def test_reimagine_endpoint_says_when_fal_takes_too_long(tmp_path):
+def test_gemini_reimagine_uses_shared_deadline_for_call_timeouts(monkeypatch):
+    from google import genai
+    from core import reimagine
+
+    now = [1000.0]
+    timeouts = []
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.models = self
+
+        def generate_content(self, **kwargs):
+            timeouts.append(kwargs["config"].http_options.timeout)
+            now[0] += 100
+            return object()
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    monkeypatch.setattr(reimagine.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(reimagine, "first_inline_image", lambda response: b"image")
+    monkeypatch.setattr(reimagine, "to_jpeg", lambda image: image)
+    unchanged = iter([True, False])
+    monkeypatch.setattr(reimagine, "looks_unchanged", lambda render, image: next(unchanged))
+    run_with_fake_clock = reimagine.reimagine_with
+    monkeypatch.setattr(reimagine, "reimagine_with", lambda call, render, urls, models, prompts, deadline=None:
+                        run_with_fake_clock(call, render, urls, models, prompts, deadline=deadline, clock=lambda: now[0]))
+
+    result = reimagine.make_google_reimagine(model="first", timeout_s=120)(_jpeg((1, 2, 3)), None, "room")
+    assert result["model"] == "first"
+    assert timeouts == [120_000, 85_000]
+
+    def call_with_exhausted_budget(call, render, urls, models, prompts, deadline=None):
+        now[0] = deadline - 4
+        return call(models[0], {"prompt": prompts["full"]})
+
+    monkeypatch.setattr(reimagine, "reimagine_with", call_with_exhausted_budget)
+    with pytest.raises(TimeoutError, match="Google took too long to reimagine the room"):
+        reimagine.make_google_reimagine(model="first", timeout_s=120)(_jpeg((1, 2, 3)), None, "room")
+
+
+@pytest.mark.parametrize("message", [
+    "Fal took too long to reimagine the room. Please try again.",
+    "Google took too long to reimagine the room. Please try again.",
+])
+def test_reimagine_endpoint_maps_provider_timeout(tmp_path, message):
     import base64
 
     from fastapi.testclient import TestClient
@@ -775,11 +818,11 @@ def test_reimagine_endpoint_says_when_fal_takes_too_long(tmp_path):
     from core.storage import Store
 
     def too_long(*a):
-        raise TimeoutError("Fal took too long to reimagine the room. Please try again.")
+        raise TimeoutError(message)
     client = TestClient(create_app(Store(tmp_path, {}), lambda j, p: None, demo_match, reimagine_fn=too_long))
     data = "data:image/jpeg;base64," + base64.b64encode(_jpeg((1, 2, 3))).decode()
     r = client.post("/reimagine", json={"render": data})
-    assert r.status_code == 504 and "too long" in r.json()["detail"]
+    assert r.status_code == 504 and r.json()["detail"] == message
 
 
 def test_reimagine_endpoint_says_when_fal_refuses_the_key(tmp_path):
@@ -992,6 +1035,32 @@ def test_an_expanded_storey_stays_off_the_other_storeys():
     assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
     f, r = plan["fixtures"][0], next(r for r in up if r["id"] == "bathroom")
     assert r["x"] < f["x"] + f["width"] / 2 < r["x"] + r["width"], (f, r)
+    bx, by = (f["box"][0] + f["box"][2]) / 2, (f["box"][1] + f["box"][3]) / 2
+    assert r["box"][0] < bx < r["box"][2] and r["box"][1] < by < r["box"][3], (f, r)
+
+
+def test_fixture_box_moved_off_sheet_is_shifted_inside_sheet():
+    def room(name, x, y, w, d, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": 4, "depth_m": 4, "floor": floor}
+
+    ground = [room("Kitchen", 50, 50, 450, 450, 0), room("Living room", 500, 50, 450, 450, 0),
+              room("Dining room", 50, 500, 450, 450, 0), room("Study", 500, 500, 450, 450, 0)]
+    first = [room("Bedroom 1", 100, 100, 60, 40, 1), room("Bathroom", 750, 100, 60, 40, 1),
+             room("Bedroom 2", 100, 750, 60, 40, 1)]
+    bath = {"type": "bath", "room": "Bathroom", "box_2d": [102, 752, 138, 808]}
+
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bath]}, "photos": []}, [])["plan"]
+    fixture = plan["fixtures"][0]
+
+    box = fixture["box"]
+    assert all(0 <= value <= 1 for value in box)
+    assert all(key in fixture for key in ("x", "y", "width", "depth"))
+    assert fixture["width"] > 0 and fixture["depth"] > 0
+    kitchen = next(room for room in plan["rooms"] if room["id"] == "kitchen")
+    scale_x = kitchen["width"] / (kitchen["box"][2] - kitchen["box"][0])
+    scale_y = kitchen["depth"] / (kitchen["box"][3] - kitchen["box"][1])
+    assert abs((box[2] - box[0]) - fixture["width"] / scale_x) < 0.001
+    assert abs((box[3] - box[1]) - fixture["depth"] / scale_y) < 0.001
 
 
 def test_storeys_stay_apart_when_the_whole_sheet_is_brought_together():

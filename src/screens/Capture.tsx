@@ -68,6 +68,24 @@ async function validateGlb(file: Blob, name: string) {
   const header = new DataView(bytes)
   if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2 ||
       header.getUint32(8, true) !== bytes.byteLength) throw new Error('This is not a valid GLB 2 file.')
+  let offset = 12
+  let gltfJson: { buffers?: { uri?: unknown }[]; images?: { uri?: unknown }[] } | undefined
+  while (offset + 8 <= bytes.byteLength) {
+    const length = header.getUint32(offset, true)
+    const type = header.getUint32(offset + 4, true)
+    offset += 8
+    if (offset + length > bytes.byteLength) throw new Error('This is not a valid GLB 2 file.')
+    if (type === 0x4e4f534a) {
+      try { gltfJson = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, offset, length))) }
+      catch { throw new Error('This is not a valid GLB 2 file.') }
+      break
+    }
+    offset += length
+  }
+  if (!gltfJson) throw new Error('This is not a valid GLB 2 file.')
+  const external = [...(gltfJson.buffers || []), ...(gltfJson.images || [])]
+    .some(resource => resource.uri !== undefined && (typeof resource.uri !== 'string' || !resource.uri.startsWith('data:')))
+  if (external) throw new Error('This GLB links to outside files. Export it as a single self-contained GLB.')
   return bytes
 }
 
@@ -264,10 +282,20 @@ function DimensionsStep({ object, onCancel }: { object: CapturedObject; onCancel
   const initial = (value: number) => Math.max(1, Math.min(500, Math.round(value * 100) || 1))
   const estimate = { w: initial(object.estimate.w), d: initial(object.estimate.d), h: initial(object.estimate.h) }
   const [values, setValues] = useState(estimate)
+  const [status, setStatus] = useState('')
+  useEffect(() => {
+    function message(e: MessageEvent) {
+      if (e.origin === location.origin && e.source === parent && e.data?.type === 'veduta:no-fit')
+        setStatus("This piece doesn't fit here. Try a bigger room or check its size.")
+    }
+    window.addEventListener('message', message)
+    return () => window.removeEventListener('message', message)
+  }, [])
   return <>
     <h1>Enter measured size</h1>
     {object.source === 'model' && <p>{object.name} · estimated bounding size {estimate.w} × {estimate.d} × {estimate.h} cm</p>}
     <p>Enter the real width, depth and height. Each measurement must be 1–500 cm.</p>
+    {status && <p role="status">{status}</p>}
     <form onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget
@@ -528,11 +556,15 @@ export default function Capture() {
       <div className="cap-line"><strong>VEDUTA &nbsp; / &nbsp; {mode === 'room' ? 'ROOM' : 'OBJECT'} STUDIO</strong>
         {embedded && <button aria-label="Close" onClick={close}>×</button>}
       </div>
-      {!embedded ? <Phone ticket={location.hash.slice(1)} mode={mode} /> : captured ?
-        <DimensionsStep object={captured} onCancel={() => setCaptured(undefined)} /> : photo ?
-        mode === 'room' ? <RoomPreview photo={photo} reset={reset} /> : mode === 'model' ?
-          <ModelStage file={photo} reset={reset} onReady={setCaptured} /> :
-          <Editor photo={photo} reset={reset} orbit={mode === 'orbit'} onReady={setCaptured} /> :
+      {!embedded ? <Phone ticket={location.hash.slice(1)} mode={mode} /> :
+        mode === 'room' && photo ? <RoomPreview photo={photo} reset={reset} /> :
+        photo && mode !== 'model' ? <>
+          <div hidden={!!captured}>
+            <Editor photo={photo} reset={reset} orbit={mode === 'orbit'} onReady={setCaptured} />
+          </div>
+          {captured && <DimensionsStep object={captured} onCancel={() => setCaptured(undefined)} />}
+        </> : captured ? <DimensionsStep object={captured} onCancel={captured.source === 'model' ? reset : () => setCaptured(undefined)} /> :
+        photo ? <ModelStage file={photo} reset={reset} onReady={setCaptured} /> :
         <>
           <h1>{saved ? 'Room panorama' : mode === 'room' ? 'Capture room' : 'Scan furniture'}</h1>
           {mode === 'room' ? <strong>{params.get('room')}</strong> : <div className="cap-modes">

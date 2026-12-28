@@ -194,9 +194,15 @@
         const hit = ray.intersectObjects([wallMesh, skins], true)[0];
         if (!hit) return null;
         if (hit.object.userData.seg) return hit.object.userData.seg;
-        if (hit.instanceId == null || !hit.face) return null;
+        if (!hit.face) return null;
         const n = hit.face.normal, dir = Math.abs(n.x) > Math.abs(n.z) ? (n.x > 0 ? "e" : "w") : (n.z > 0 ? "s" : "n");
         const a = dir === "n" || dir === "s" ? hit.point.x / cs : hit.point.z / cs;
+        if (hit.object === wallMesh && hit.instanceId == null) {
+          const plane = dir === "n" || dir === "s" ? hit.point.z / cs : hit.point.x / cs;
+          return segs.filter((sg) => sg.dir === dir && Math.abs(sg.plane - plane) <= 0.6 && a >= sg.from - 0.5 && a <= sg.to + 0.5)
+            .sort((x, y) => Math.abs(x.plane - plane) - Math.abs(y.plane - plane))[0] || null;
+        }
+        if (hit.instanceId == null) return null;
         return (byRect.get(hit.instanceId) || []).find((sg) => sg.dir === dir && a >= sg.from - 0.5 && a <= sg.to + 0.5) || null;
       };
 

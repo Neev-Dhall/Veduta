@@ -210,7 +210,36 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
   }
   for (const y of [0, 0.5, 1]) assert.deepEqual(reached(away("Garage", 10, y)), [], `garage facing a window, ${y} m down`);
   for (const name of ["Garden Cabin", "Garden Lodge", "Garden Annexe", "Garden Summer House", "Garden Stable"]) assert.deepEqual(reached(away(name, 10, 1)), [], name);
-  for (const name of ["Garden", "Annexe Garden", "Cabin Terrace"]) assert.equal(I.typeOf(name), "terrace", name);
+  for (const name of ["Garden", "Annexe Garden", "Cabin Terrace", "Garden Cabin Patio", "Garden Lodge Decking", "Garden Shed Terrace", "Garden Annexe Garden", "Garden Cabin Rear Patio", "Garden Cabin, Rear Patio", "Shed - Patio"]) assert.equal(I.typeOf(name), "terrace", name);
+  for (const name of ["Garden Shed", "Shed (garden)", "Patio Store", "Store Under Deck", "Shed by the Patio", "Garden Cabin with Terrace", "Store (deck)", "Store, Under Deck"]) assert.equal(I.typeOf(name), "other", name);
+  // a path running past windows leaves them alone, even those of a storey drawn beside it
+  {
+    const rooms = [["Living Room", 0, 0, 5, 6], ["Garage", 14, 1, 3, 5], ["Bedroom", 7, 4.6, 5, 4, 1]].map(([name, x, y, width, depth, fl = 0]) => ({ name, src: { x, y, width, depth, floor: fl }, type: I.typeOf(name) }));
+    const { tr, mpp } = I.syntheticModel({ width: 17, depth: 9 }, rooms), k = Math.floor(rooms[2].px[1] / tr.CELL), row = () => { let n = 0; for (let y = k - 2; y <= k + 2; y++) for (let x = Math.ceil(rooms[2].px[0] / tr.CELL) + 3; x < rooms[2].px[2] / tr.CELL - 3; x++) n += tr.g[y * tr.GW + x] === 1; return n; };
+    const before = row(); I.ensureConnected(tr, rooms, mpp);
+    assert.ok(rooms.some((r) => r.path), "a path should run past the bedroom"); assert.equal(row(), before, "the bedroom's window should stay");
+  }
+  // in the finished model a path is only entered from its own storey: a window touching it upstairs is glass, not a way in
+  for (const y of [3.4, 3.8, 4.2, 4.24, 4.28, 4.32, 4.4, 4.6]) {
+    const room = (id, name, x, yy, width, depth, floor = 0) => ({ id, name, x, y: yy, width, depth, floor });
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "path-window", title: "Path by a window", plan: { width: 17, depth: 9, rooms: [room("living", "Living Room", 0, 0, 5, 6), room("garage", "Garage", 14, 1, 3, 5), room("bed", "Bedroom", 7, y, 5, 4, 1)] }, photos: {}, planImage: null, planIsImage: false });
+    const { w, h } = prop.model.grid, G = tourWin.Tour.decodeGrid(prop.model.grid), cell = prop.model.cell, bed = prop.rooms.find((r) => r.id === "bed").outline, xs = bed.map((p) => p[0] / cell), ys = bed.map((p) => p[1] / cell);
+    const inBed = (i) => { const X = i % w + 0.5, Y = Math.floor(i / w) + 0.5; return X > Math.min(...xs) && X < Math.max(...xs) && Y > Math.min(...ys) && Y < Math.max(...ys); };
+    const seen = new Set(), todo = []; G.forEach((v, i) => { if (v === 5 && !inBed(i)) { seen.add(i); todo.push(i); } });
+    while (todo.length) { const i = todo.pop(); for (const j of [i - 1, i + 1, i - w, i + w]) if (G[j] >= 2 && !seen.has(j)) { seen.add(j); todo.push(j); } }
+    assert.ok(![...seen].some(inBed), `the bedroom upstairs at ${y} m should not open onto the path`);
+  }
+  // a doorway cut through a window on to a path has wall each side, so it's drawn as a doorway and not a hole between panes
+  {
+    const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth, floor: 0 });
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "path-door", title: "Path to a window", plan: { width: 20, depth: 14, rooms: [room("hall", "Hall", 6, 7, 2, 7), room("living", "Living Room", 2, 7, 4, 7), room("bed", "Bedroom", 8, 7, 4, 3.5), room("bath", "Bathroom", 8, 10.5, 4, 3.5), room("cabin", "Garden Cabin", 16, 7, 3.5, 3.5)] }, photos: {}, planImage: null, planIsImage: false });
+    const { w } = prop.model.grid, G = tourWin.Tour.decodeGrid(prop.model.grid), cell = prop.model.cell, path = prop.rooms.find((r) => r.name === "Path").outline;
+    const xs = path.map((p) => Math.round(p[0] / cell)), ys = path.map((p) => Math.round(p[1] / cell));
+    for (const x of [Math.min(...xs) - 1, Math.max(...xs)]) {
+      let line = ""; for (let y = Math.min(...ys) - 2; y < Math.max(...ys) + 2; y++) { const v = G[y * w + x]; line += v === 1 ? "#" : v >= 2 && v !== 5 ? "." : "o"; }
+      assert.match(line, /#\.+#/, `the path's doorway should stand between walls: ${line}`);
+    }
+  }
 }
 
 console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

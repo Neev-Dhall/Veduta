@@ -38,6 +38,9 @@ assert.equal((await load(() => null).Tour.Building.lookup({ streetAddress: "1 No
 // living rooms over a garage: one floor up in a flat (or when nothing says what the building is), but a house on the map stands on its garage
 for (const [kind, want] of [["terrace", 0], ["detached", 0], ["apartments", 1], [undefined, 1]])
   assert.equal(B.place({ streetAddress: "1 Nowhere", rooms: [{ name: "Garage", storey: 0 }, { name: "Living room", storey: 1 }, { name: "Bedroom", storey: 2 }] }, { kind, buildings: [] }).floor, want, `garage under ${kind}`);
+// a flat upstairs in a converted house (still a house on the map) keeps its floor whatever stands in the garden
+for (const low of ["Shed", "Bike Store", "Garden", "Summer House"])
+  assert.equal(B.place({ streetAddress: "1 Nowhere", rooms: [{ name: low, storey: 0 }, { name: "Kitchen", storey: 1 }, { name: "Bedroom", storey: 1 }] }, { kind: "terrace", buildings: [] }).floor, 1, `${low} under a flat in a house`);
 // an address the map can't find falls back to its postcode; offline still gives a height from the floor
 const asked = []; w = load((u) => { asked.push(u); return /nominatim/.test(u) ? [] : /postcodes/.test(u) ? { result: { latitude: AT.lat, longitude: AT.lng } } : osm(u); }); i = await w.Tour.Building.lookup({ streetAddress: "Flat 5, Second Floor, Made Up House, W1J 7EF", rooms: [] }); assert.ok(i.found); assert.equal(i.floor, 2); assert.ok(asked.some((u) => /postcodes/.test(u)));
 i = await load(() => null).Tour.Building.lookup({ streetAddress: "Third floor, 1 Nowhere", rooms: [] }); assert.ok(!i.found); near(i.elevation, 9.65, 0.1, "offline");

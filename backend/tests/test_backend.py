@@ -1041,3 +1041,15 @@ def test_a_storey_outlined_at_a_smaller_scale_keeps_its_gaps(scale):
     r = {x["name"]: x for x in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
     one, two, three = r["Bedroom 1"], r["Bedroom 2"], r["Bedroom 3"]
     assert two["x"] - one["x"] - one["width"] > 1 and three["y"] - one["y"] - one["depth"] > 1, r
+
+
+def test_same_sized_captions_on_same_sized_rooms_are_still_names():
+    # every room is 3 m square and every name box the same shape: boxes that all fall short alike prove nothing here
+    def room(name, x, y, w, d, size, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": size, "depth_m": size, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 200, 200, 5, 0), room("Living room", 250, 50, 200, 200, 5, 0),
+              room("Dining room", 50, 250, 200, 200, 5, 0), room("Study", 250, 250, 200, 200, 5, 0)]
+    first = [room("Bedroom 1", 520, 90, 70, 65, 3, 1), room("Bedroom 2", 860, 90, 70, 65, 3, 1), room("Bedroom 3", 520, 430, 70, 65, 3, 1)]
+    rooms = [r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"] if r["floor"] == 1]
+    assert all(abs(r["width"] - 3) < 0.3 and abs(r["depth"] - 3) < 0.3 for r in rooms), rooms
+    assert max(r["x"] + r["width"] for r in rooms) - min(r["x"] for r in rooms) < 7 and max(r["y"] + r["depth"] for r in rooms) - min(r["y"] for r in rooms) < 7, rooms

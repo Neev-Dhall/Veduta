@@ -60,6 +60,25 @@
         script.onload = resolve; script.onerror = reject; document.head.appendChild(script);
       }));
     const bytes = await (await fetch(src)).arrayBuffer();
+    const view = new DataView(bytes);
+    if (bytes.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== bytes.byteLength)
+      throw new Error("This is not a valid GLB 2 file.");
+    let offset = 12, gltfJson = null;
+    while (offset + 8 <= bytes.byteLength) {
+      const length = view.getUint32(offset, true), type = view.getUint32(offset + 4, true);
+      offset += 8;
+      if (offset + length > bytes.byteLength) throw new Error("This is not a valid GLB 2 file.");
+      if (type === 0x4e4f534a) {
+        try { gltfJson = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, offset, length))); }
+        catch { throw new Error("This is not a valid GLB 2 file."); }
+        break;
+      }
+      offset += length;
+    }
+    if (!gltfJson) throw new Error("This is not a valid GLB 2 file.");
+    if ([...(gltfJson.buffers || []), ...(gltfJson.images || [])].some((resource) =>
+      resource.uri !== undefined && (typeof resource.uri !== "string" || !resource.uri.startsWith("data:"))))
+      throw new Error("This GLB links to outside files. Export it as a single self-contained GLB.");
     return new Promise((resolve, reject) => new THREE.GLTFLoader().parse(bytes, "", resolve, reject))
       .then((gltf) => gltf.scene);
   };
@@ -69,8 +88,14 @@
     const saved = await T.loadCapture(fp);
     if (!saved) return null;
     await Promise.all(saved.images.map(async ([id, src]) => {
-      assetSources.set(id, src);
-      assets.set(id, await loadAsset(src));
+      try {
+        assets.set(id, await loadAsset(src));
+        assetSources.set(id, src);
+      } catch (error) {
+        assets.delete(id);
+        assetSources.set(id, src);
+        console.warn("Could not load saved capture asset", id, error);
+      }
     }));
     return saved.items;
   };
@@ -149,6 +174,7 @@
     if (!asset) return false;
     if (item.source === "model") {
       const model = asset.clone(true);
+      model.userData.noBatch = true;
       model.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
@@ -253,10 +279,14 @@
       const asset = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
       assets.set(asset, images);
       assetSources.set(asset, msg.views || msg.src);
-      dialog.close();
       const size = Object.fromEntries(["w", "d", "h"].map(key => [key, Math.max(0.01, Math.min(5, msg.size[key]))]));
-      place({ asset, name: typeof msg.name === "string" ? msg.name.slice(0, 40) : "Scanned furniture",
+      const placed = place({ asset, name: typeof msg.name === "string" ? msg.name.slice(0, 40) : "Scanned furniture",
         source: msg.source, w: size.w, depth: size.d, h: size.h, elev: 0 });
+      if (placed === false) {
+        frame.contentWindow?.postMessage({ type: "veduta:no-fit" }, location.origin);
+        return;
+      }
+      dialog.close();
     }
     window.addEventListener("message", handle);
     dialog.addEventListener("close", () => {

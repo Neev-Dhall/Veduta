@@ -41,7 +41,12 @@ export function Upload() {
   // One PDF or image; several images are taken as one storey each and joined into a single sheet.
   function choosePlan(files: File[]) {
     const images = files.filter((x) => x.type.startsWith('image/'))
-    const pdf = files.find((x) => x.type === 'application/pdf')
+    const pdfs = files.filter((x) => x.type === 'application/pdf')
+    if (pdfs.length > 1 || (pdfs.length && images.length)) {
+      setError('Choose one PDF, or select only images to join.')
+      return
+    }
+    const pdf = pdfs[0]
     setError(null)
     if (images.length > 1) joinPlanSheets(images).then(setFloorPlan, () => { setFloorPlan(null); setError('Could not join those floor plan images. Please combine the floors into one file and try again.') })
     else if (images[0] ?? pdf) setFloorPlan(images[0] ?? pdf!)

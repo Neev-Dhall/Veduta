@@ -196,6 +196,16 @@ def _median(values: list[float]) -> float:
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
+def _own_scale(sized: list[dict[str, Any]], mx: float, my: float) -> bool:
+    """Rooms of different sizes, all scaled by the same factor both ways: real outlines, on a storey drawn at its own scale."""
+    if not sized:
+        return False
+    across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
+    down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
+    varied = any(max(e[k] for e in sized) > 1.25 * min(e[k] for e in sized) for k in ("w", "d"))
+    return varied and max(across + down) <= 1.25 * min(across + down)
+
+
 def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | None:
     """Put rooms in metres using where they are on the drawing (the boxes) and the scale their written sizes give.
 
@@ -212,6 +222,30 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     if not sx or not sy:
         return None
     mx, my = _median(sx), _median(sy)   # metres across the whole image, and down it
+    storeys: dict[Any, list[dict[str, Any]]] = {}
+    for e in boxed:
+        storeys.setdefault(e["r"].get("floor") or 0, []).append(e)
+    rescaled_storeys: set[Any] = set()
+    # Rescale any storey outlined at its own scale before checking the whole sheet for scattered captions,
+    # otherwise a larger-scale storey inflates its spanned area and makes the whole sheet look scattered.
+    if len(storeys) > 1:
+        for floor, group in storeys.items():
+            sized = [e for e in group if e["w"] and e["d"]]
+            if not _own_scale(sized, mx, my):
+                continue
+            smx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in sized])
+            smy = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in sized])
+            fx, fy = smx / mx, smy / my
+            box_area = sum((e["box"][2] - e["box"][0]) * (e["box"][3] - e["box"][1]) for e in group)
+            box_span = (max(e["box"][2] for e in group) - min(e["box"][0] for e in group)) * (max(e["box"][3] for e in group) - min(e["box"][1] for e in group))
+            if (abs(fx - 1.0) > 0.05 or abs(fy - 1.0) > 0.05) and box_area >= 0.3 * box_span:
+                rescaled_storeys.add(floor)
+                gx = (min(e["box"][0] for e in group) + max(e["box"][2] for e in group)) / 2
+                gy = (min(e["box"][1] for e in group) + max(e["box"][3] for e in group)) / 2
+                for e in group:
+                    x0, y0, x1, y1 = e["box"]
+                    e["box"] = [gx + (x0 - gx) * fx, gy + (y0 - gy) * fy, gx + (x1 - gx) * fx, gy + (y1 - gy) * fy]
+                    e["move"] = (fx, fy, gx * (1 - fx), gy * (1 - fy))
     kx, ky = _caption_scale(boxed, mx, my)
     captioned = min(kx, ky) < 0.95
     if captioned:
@@ -224,20 +258,15 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
             e["box"] = [cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2]
     # A well-boxed storey can hide a scattered one on the same sheet, or stop the whole-sheet shrink early:
     # check each storey on its own and bring together any that is still scattered or still caption-boxed.
-    storeys: dict[Any, list[dict[str, Any]]] = {}
-    for e in boxed:
-        storeys.setdefault(e["r"].get("floor") or 0, []).append(e)
     if len(storeys) > 1:
-        for group in storeys.values():
+        for floor, group in storeys.items():
             skx, sky = _caption_scale(group, mx, my)
             sized = [e for e in group if e["w"] and e["d"]]
             area = sum(e["w"] * e["d"] for e in sized)
             # (across, down or in area: a name can be as wide as its room and still much shallower, or run down it instead)
             across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
             down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
-            # (rooms of different sizes, all scaled by the same factor both ways: real outlines, on a storey drawn at its own scale)
-            varied = any(max(e[k] for e in sized) > 1.25 * min(e[k] for e in sized) for k in ("w", "d") if sized)
-            own_scale = varied and max(across + down) <= 1.25 * min(across + down)
+            own_scale = floor in rescaled_storeys or _own_scale(sized, mx, my)
             undersized = bool(sized) and not own_scale and (min(_median(across), _median(down)) < 0.7
                                                             or _median([a * b for a, b in zip(across, down)]) < 0.5)
             scattered = min(skx, sky) < 0.95 and (captioned or undersized)   # (rooms boxed at full size really are that far apart)
@@ -248,7 +277,6 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                 and len(sized) >= 0.6 * len(group)
                 and _caption_overlap(sized, mx, my, 1.0, 1.0) <= 0.05 * area
             )
-            rescaled = False
             if scattered or caption_only:
                 if caption_only:
                     skx = sky = 1.0
@@ -261,20 +289,9 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                     w = e["w"] or (e["box"][2] - e["box"][0]) * mx * skx
                     d = e["d"] or (e["box"][3] - e["box"][1]) * my * sky
                     e["box"] = [ncx - w / mx / 2, ncy - d / my / 2, ncx + w / mx / 2, ncy + d / my / 2]
-                    e["move"] = (skx, sky, gx * (1 - skx), gy * (1 - sky))   # the same move for the fixtures drawn in it
-            elif not captioned and own_scale:
-                smx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in sized])
-                smy = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in sized])
-                fx, fy = smx / mx, smy / my
-                if abs(fx - 1.0) > 0.05 or abs(fy - 1.0) > 0.05:
-                    rescaled = True
-                    gx = (min(e["box"][0] for e in group) + max(e["box"][2] for e in group)) / 2
-                    gy = (min(e["box"][1] for e in group) + max(e["box"][3] for e in group)) / 2
-                    for e in group:
-                        x0, y0, x1, y1 = e["box"]
-                        e["box"] = [gx + (x0 - gx) * fx, gy + (y0 - gy) * fy, gx + (x1 - gx) * fx, gy + (y1 - gy) * fy]
-                        e["move"] = (fx, fy, gx * (1 - fx), gy * (1 - fy))
-            if captioned or scattered or caption_only or rescaled:
+                    ax, ay, bx, by = e.get("move") or (1.0, 1.0, 0.0, 0.0)
+                    e["move"] = (ax * skx, ay * sky, bx * skx + gx * (1 - skx), by * sky + gy * (1 - sky))   # the same move for the fixtures drawn in it
+            if captioned or scattered or caption_only or floor in rescaled_storeys:
                 tx, ty = _clear_of([e["box"] for e in group], [e["box"] for e in boxed if e not in group], 1 / mx, 1 / my)
                 for e in group:
                     e["box"] = [e["box"][0] + tx, e["box"][1] + ty, e["box"][2] + tx, e["box"][3] + ty]

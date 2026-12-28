@@ -1,6 +1,7 @@
-"""One-shot phone-to-tour photo transfer. Only the waiting tour can read the image."""
+"""One-shot phone-to-tour capture transfer. Only the waiting tour can read the upload."""
 
 import io
+import re
 import secrets
 import time
 from typing import Literal
@@ -14,7 +15,17 @@ from .images import normalize_photo
 
 TTL = 600
 MAX_BYTES = 12 * 1024 * 1024
-Mode = Literal["photo", "orbit", "room"]
+MAX_MODEL_BYTES = 25 * 1024 * 1024
+Mode = Literal["photo", "orbit", "room", "model"]
+
+
+def valid_glb(raw: bytes) -> bool:
+    return (
+        len(raw) >= 12
+        and raw[:4] == b"glTF"
+        and int.from_bytes(raw[4:8], "little") == 2
+        and int.from_bytes(raw[8:12], "little") == len(raw)
+    )
 
 
 def prune(captures):
@@ -56,8 +67,32 @@ def capture_routes(shared=None):
 
     @routes.post("/photo")
     def upload(ticket: str = Form(...), photo: UploadFile = File(...), mode: Mode = Form("photo")):
-        if lookup(ticket).get("mode", "photo") != mode:
+        record = lookup(ticket)
+        if record.get("mode", "photo") != mode:
             raise HTTPException(400, "This code is for a different capture. Scan the new code.")
+        if mode == "model":
+            if (photo.content_type not in {"model/gltf-binary", "application/octet-stream"}
+                    or not (photo.filename or "").lower().endswith(".glb")):
+                raise HTTPException(400, "Choose a GLB file.")
+            raw = photo.file.read(MAX_MODEL_BYTES + 1)
+            if len(raw) > MAX_MODEL_BYTES:
+                raise HTTPException(413, "Choose a GLB up to 25 MiB.")
+            if not valid_glb(raw):
+                raise HTTPException(400, "Choose a valid GLB 2 file.")
+            record["model_name"] = re.sub(r"[^A-Za-z0-9._-]", "_", photo.filename or "scan.glb")[:80] or "scan.glb"
+            key = ticket + ".model"
+            lookup(ticket)
+            if shared is None:
+                accepted = captures.setdefault(key, raw) is raw
+            else:
+                accepted = captures.put(key, raw, skip_if_exists=True)
+            if not accepted:
+                raise HTTPException(410, expired)
+            if captures.get(ticket) is None:
+                captures.pop(key, None)
+                raise HTTPException(410, expired)
+            return {"sent": True}
+
         raw = photo.file.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise HTTPException(413, "Choose a photo smaller than 12 MB.")
@@ -93,17 +128,26 @@ def capture_routes(shared=None):
 
     @routes.post("/receive")
     def receive(req: Receiver):
-        lookup(req.ticket, req.reader)
-        image = captures.get(req.ticket + ".image")
-        if image is None:
+        record = lookup(req.ticket, req.reader)
+        is_model = record.get("mode") == "model"
+        payload = captures.get(req.ticket + (".model" if is_model else ".image"))
+        if payload is None:
             return Response(status_code=204)
-        return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        return Response(
+            payload,
+            media_type="model/gltf-binary" if is_model else "image/jpeg",
+            headers={
+                "Cache-Control": "no-store",
+                **({"X-Capture-Name": record.get("model_name", "scan.glb")} if is_model else {}),
+            },
+        )
 
     @routes.post("/close")
     def close(req: Receiver):
         lookup(req.ticket, req.reader)
         captures.pop(req.ticket, None)
         captures.pop(req.ticket + ".image", None)
+        captures.pop(req.ticket + ".model", None)
         return Response(status_code=204)
 
     return routes

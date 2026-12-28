@@ -24,7 +24,9 @@
 .capture button:disabled { opacity: .55; cursor: wait; }
 .capture input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .capture label:focus-within { outline: 2px solid #ad7945; outline-offset: 3px; }
-.capture input[type=text] { font: inherit; padding: 10px 12px; color: inherit; border-radius: 10px; border: 1px solid #c9bda9; background: #fff; }
+.capture input[type=text], .capture input[type=number] { font: inherit; padding: 10px 12px; color: inherit; border-radius: 10px; border: 1px solid #c9bda9; background: #fff; }
+.capture input[type=number] { flex: 0 0 120px; max-width: 45%; text-align: right; }
+.capture form { display: flex; flex-direction: column; gap: 12px; }
 .cap-line { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 13px; }
 .cap-line input { accent-color: #825e37; flex: 1; min-width: 50px; max-width: 55%; }
 .cap-modes, .cap-frames { display: flex; gap: 3px; padding: 3px; background: #eae4da; border-radius: 22px; }

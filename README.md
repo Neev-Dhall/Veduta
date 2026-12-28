@@ -81,16 +81,18 @@ layout in the same browser recovers saved captures. The editor itself resets on 
 
 ## Capture objects and rooms from a phone
 
-In **3D walk → Add object**, scan the code, take or choose one picture and tap **Send to tour**.
-Use a plain contrasting backdrop and photograph the object straight on. Adjust background removal
-before brushing (the slider rebuilds the mask), then place it. Drag to move, or adjust height,
-depth, rotation and lift. The back mirrors the front: this is a textured relief, not a full scan.
-The photo and its placement stay in IndexedDB in the receiving browser for that project and plan.
-They aren't part of the downloaded GLB. **Choose a photo on this device** works without the capture API.
+In **3D walk → Scan furniture**, take or choose one photo, record a 360° orbit, or choose a GLB
+exported by a 3D scanning app such as Polycam or iPhone Object Capture. Scan files should be
+exported in metres. Enter the real width, depth and height in centimetres before placing; the
+entered dimensions set the furniture's size and walking footprint. Drag to move, or adjust its
+width, height, depth, rotation and lift. The single-photo relief and eight-view orbit are
+approximations; only a GLB carries the scan's full 3D shape. Captures and placements stay in
+IndexedDB in the receiving browser for that project and plan. They aren't part of the downloaded GLB.
+**Choose a file on this device** works without the capture API.
 
 For optional video, choose a mode **before** scanning. Each QR code is for one mode.
 
-- **Add object → 360° video:** walk clockwise around a stationary object in 10–20 seconds.
+- **Scan furniture → 360° video:** walk clockwise around a stationary object in 10–20 seconds.
   Keep it centred at the same height and distance. Review the eight cutouts and brush each as
   needed. Use **Filmed anticlockwise** for the other direction, or **Use this view only** for
   the original single-photo relief. The mesh estimates each horizontal slice from the silhouettes
@@ -118,7 +120,7 @@ browser for the current project and plan. Clearing site data removes them.
   (allow for multipart overhead). No image-generation key is needed.
 - **Transfer:** a code allows one upload for ten minutes. Only the receiving browser has the separate
   read token. The server accepts images up to 12 MiB and 50 MP, applies EXIF rotation and strips
-  metadata. The receiver closes the transfer after download. Expired transfers are inaccessible;
+  metadata, or a GLB up to 25 MiB without re-encoding. The receiver closes the transfer after download. Expired transfers are inaccessible;
   Modal additionally sweeps abandoned transfers every ten minutes.
 - **Regression test:** with both local servers running, `node qa/capture.mjs studio` or
   `node qa/capture.mjs demo` decodes the QR, submits a fixture in a separate mobile browser

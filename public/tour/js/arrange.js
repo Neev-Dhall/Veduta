@@ -58,7 +58,7 @@
 
   // adjustable sizes per type: [key, label, min, max, step, default, shown as]
   const SIZES = {
-    photoObject: [["h", "Height", 0.05, 2.5, 0.01, 1], ["depth", "Depth", 0.01, 1.5, 0.01, 0.4], ["elev", "Lift", 0, 2.5, 0.01, 0]],
+    photoObject: [["w", "Width", 0.05, 5, 0.01, 0.6], ["h", "Height", 0.05, 2.5, 0.01, 1], ["depth", "Depth", 0.01, 5, 0.01, 0.4], ["elev", "Lift", 0, 2.5, 0.01, 0]],
     sofa: [["len", "Length", 1.6, 3.6, 0.1, 2.4]],
     ottoman: [["w", "Width", 0.5, 1.6, 0.05, 1], ["d", "Depth", 0.4, 1.2, 0.05, 0.8]],
     sideboard: [["len", "Length", 1, 3, 0.1, 2.2]],
@@ -100,8 +100,8 @@
       // ---- interface ----
       const toggle = el("button", "w3-deco w3-arrange", "Arrange furniture"); toggle.type = "button"; toggle.setAttribute("aria-pressed", "false");
       root.querySelector(".w3-style").insertBefore(toggle, root.querySelector(".w3-style p"));
-      const capture = el("button", "pill-btn w3-capture", "Add object");
-      capture.type = "button"; capture.title = "Scan a QR code or choose a photo or video";
+      const capture = el("button", "pill-btn w3-capture", "Scan furniture");
+      capture.type = "button"; capture.title = "Scan a QR code or choose a photo, video or GLB file";
       capture.hidden = location.protocol === "file:";
       root.querySelector(".w3-style").prepend(capture);
       function openCapture() {
@@ -117,7 +117,7 @@
       panel.setAttribute("role", "dialog"); panel.setAttribute("aria-label", "Arrange furniture");
       panel.innerHTML = `
         <div class="dc-head"><h2>Furniture</h2><button type="button" class="dc-done">Done</button></div>
-        <button type="button" class="ar-btn ar-photo">Add object from photo or video</button>
+        <button type="button" class="ar-btn ar-photo">Scan furniture</button>
         <section class="ar-sel" hidden>
           <div class="ar-title"><p class="ar-name"></p><p class="ar-where"></p></div>
           <div class="ar-row" role="group" aria-label="Turn">
@@ -213,13 +213,13 @@
           const [key, label, min, max, step, def] = sp;
           const row = el("label", "ar-slider"), input = el("input"), out = el("output");
           input.type = "range"; input.min = min; input.max = max; input.step = step;
-          input.value = it[key] != null ? it[key] : def; out.textContent = fmt(sp, +input.value);
+          input.value = it[key] != null ? it[key] : it.type === "photoObject" && key === "w" ? T.photoWidth(it) : def; out.textContent = fmt(sp, +input.value);
           input.addEventListener("input", () => {
             it[key] = +input.value; out.textContent = fmt(sp, +input.value);
             if (it.type === "photoObject") {
               T.sizePhoto(sel.children[0], it);
               sel.position.y = it.elev || 0;
-              sel.userData.solid = !it.elev;
+              sel.userData.solid = true;
               outline(); shadows();
             } else rebuildSelected();
           });

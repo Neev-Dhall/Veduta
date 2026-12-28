@@ -789,6 +789,9 @@ def test_gemini_reimagine_uses_shared_deadline_for_call_timeouts(monkeypatch):
     monkeypatch.setattr(reimagine, "to_jpeg", lambda image: image)
     unchanged = iter([True, False])
     monkeypatch.setattr(reimagine, "looks_unchanged", lambda render, image: next(unchanged))
+    run_with_fake_clock = reimagine.reimagine_with
+    monkeypatch.setattr(reimagine, "reimagine_with", lambda call, render, urls, models, prompts, deadline=None:
+                        run_with_fake_clock(call, render, urls, models, prompts, deadline=deadline, clock=lambda: now[0]))
 
     result = reimagine.make_google_reimagine(model="first", timeout_s=120)(_jpeg((1, 2, 3)), None, "room")
     assert result["model"] == "first"

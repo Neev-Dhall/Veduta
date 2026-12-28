@@ -28,6 +28,9 @@ let w = load((u) => (/\/building\?/.test(u) ? { height: 36.2 } : osm(u))); w.TOU
 i = await load(osm).Tour.Building.lookup({ ...flat, floors: [{ name: "Twentieth floor" }] }); assert.ok(i.heightNow > i.elevation + 3 && i.raised);
 // no floor given, the viewer's own choice, and staying put next time
 w = load(osm); i = await w.Tour.Building.lookup({ location: AT, floors: [], rooms: [] }); assert.equal(i.sure, false); i = await w.Tour.Building.setFloor({ location: AT }, 4); assert.equal(i.floor, 4); assert.equal((await w.Tour.Building.lookup({ location: AT, floors: [{ name: "Seventh floor" }] })).floor, 4);
+// no floor given, but the plan says which storeys it shows: a house stands on the ground, a flat where the plan puts it
+for (const [rooms, want] of [[[{ name: "Kitchen", storey: 0 }, { name: "Bedroom", storey: 1 }], 0], [[{ name: "Kitchen", storey: 2 }], 2], [[{ name: "Kitchen", storey: 0 }], 1], [[{ name: "Kitchen" }, { name: "Garage" }], 0]])
+  assert.equal((await load(() => null).Tour.Building.lookup({ streetAddress: "1 Nowhere", rooms })).floor, want, JSON.stringify(rooms));
 // an address the map can't find falls back to its postcode; offline still gives a height from the floor
 const asked = []; w = load((u) => { asked.push(u); return /nominatim/.test(u) ? [] : /postcodes/.test(u) ? { result: { latitude: AT.lat, longitude: AT.lng } } : osm(u); }); i = await w.Tour.Building.lookup({ streetAddress: "Flat 5, Second Floor, Made Up House, W1J 7EF", rooms: [] }); assert.ok(i.found); assert.equal(i.floor, 2); assert.ok(asked.some((u) => /postcodes/.test(u)));
 i = await load(() => null).Tour.Building.lookup({ streetAddress: "Third floor, 1 Nowhere", rooms: [] }); assert.ok(!i.found); near(i.elevation, 9.65, 0.1, "offline");

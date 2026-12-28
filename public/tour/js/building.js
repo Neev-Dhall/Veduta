@@ -148,7 +148,12 @@
     let height = info.height || null, storeys = info.storeys || null;
     if (!storeys && height) storeys = Math.max(1, Math.round((height - (house ? 2.2 : 0.9)) / STOREY));
     if (floor === "top") floor = storeys ? storeys - 1 : 5;
-    if (floor === null) floor = house || /garden|patio|conservatory|orangery/i.test(rooms) || (storeys && storeys < 3) ? 0 : 1;
+    // the plan's own storeys: a home drawn over several of them stands on its lowest (a house on the ground, a
+    // maisonette on its entrance floor), and one the plan puts above or below ground is there. A lone "ground" isn't
+    // taken as said: the plan reader writes 0 for any single-storey sheet.
+    const drawn = [...new Set((P.rooms || []).map((r) => r.storey).filter(Number.isInteger))].sort((p, q) => p - q);
+    if (floor === null && drawn.length && (drawn.length > 1 || drawn[0] !== 0)) floor = drawn[0];
+    if (floor === null) floor = house || /garden|patio|conservatory|orangery|garage|car ?port|porch/i.test(rooms) || (storeys && storeys < 3) ? 0 : 1;
     // a storey's height from the building itself, when both are known and it comes out sensibly
     let storey = STOREY; if (height && info.storeys) { const s = (height - 0.9) / info.storeys; if (s > 2.6 && s < 4.6) storey = s; }
     // the listing knows its own floor better than the map knows the roof

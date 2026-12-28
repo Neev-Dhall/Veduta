@@ -1113,6 +1113,7 @@
       if (panos[r.id]) media.push({ type: "pano", src: panos[r.id], label: "AI-generated 360° view" });
       return {
         id: r.id, name: r.name, floor: "plan", type: r.type, uses: r.uses,
+        ...(r.src && Number.isInteger(r.src.floor) ? { storey: r.src.floor } : {}),   // as the plan gave it; building.js sets the home on the ground from it
         outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], media,
         links: rooms.filter((o) => o !== r && near(r, o) && storey(o) === storey(r)).map((o) => ({ to: o.id })),
         big,

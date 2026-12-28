@@ -1098,8 +1098,9 @@ def test_a_scattered_storey_with_wide_and_tall_captions_is_brought_together():
     assert max(r["x"] + r["width"] for r in rooms) - min(r["x"] for r in rooms) < 7 and max(r["y"] + r["depth"] for r in rooms) - min(r["y"] for r in rooms) < 7, rooms
 
 
+@pytest.mark.parametrize("label", [{"room": "Bedroom 2"}, {}])
 @pytest.mark.parametrize("scale", [0.7, 0.6])
-def test_a_storey_outlined_at_a_smaller_scale_keeps_its_gaps(scale):
+def test_a_storey_outlined_at_a_smaller_scale_keeps_its_gaps(scale, label):
     # upstairs is outlined room by room, only drawn smaller than the ground floor: its rooms keep their written
     # sizes, a 1 m gap isn't shrunk below plan_tidy's 0.6 m threshold, fixtures stay in their rooms, and the
     # grown storey stays clear of the ground floor
@@ -1113,7 +1114,7 @@ def test_a_storey_outlined_at_a_smaller_scale_keeps_its_gaps(scale):
     k = 40 * scale
     first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, k), room("Bedroom 2", 5, 0, 3, 2.5, 1, 520, k),
              room("Bedroom 3", 0, 4, 3, 2.5, 1, 520, k), room("Landing", 3, 4, 2, 2.5, 1, 520, k, sized=False)]
-    bed = {"type": "bed", "room": "Bedroom 2", "box_2d": [60 + 0.3 * k, 520 + 5.5 * k, 60 + 2.3 * k, 520 + 7.5 * k]}
+    bed = {"type": "bed", **label, "box_2d": [60 + 0.3 * k, 520 + 5.5 * k, 60 + 2.3 * k, 520 + 7.5 * k]}
     plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bed]}, "photos": []}, [])["plan"]
     r = {x["name"]: x for x in plan["rooms"]}
     one, two, three, landing = r["Bedroom 1"], r["Bedroom 2"], r["Bedroom 3"], r["Landing"]

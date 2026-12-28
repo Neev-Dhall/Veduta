@@ -288,6 +288,12 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     return mx, my
 
 
+def _apart(box: list[float], room: list[float]) -> float:
+    """How far the middle of a box is from a room's box: 0 inside it."""
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return max(room[0] - cx, cx - room[2], 0.0) + max(room[1] - cy, cy - room[3], 0.0)
+
+
 def _clear_of(boxes: list[list[float]], others: list[list[float]], gap_x: float, gap_y: float) -> tuple[float, float]:
     """The shortest move, straight across or down, that takes boxes off any others they overlap and leaves a gap."""
     def hits(tx: float, ty: float, gx: float, gy: float) -> list[tuple[list[float], list[float]]]:
@@ -438,6 +444,7 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
         hits = {i for kk, i in by_key.items() if k in kk or kk in k}
         return hits.pop() if len(hits) == 1 else None
 
+    drawn = [(b, e.get("move")) for e in entries if (b := _box(e["r"].get("box_2d")))]   # each room as read, before any move
     # fixtures drawn on the plan: where they are on the image, and (when rooms were placed from boxes) in metres
     fixtures = []
     for f in plan_in.get("fixtures") or []:
@@ -452,7 +459,9 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
             fx["room"] = room_id
         if scale:
             mx, my = scale
-            kx, ky, tx, ty = moves.get(room_id or "", (1.0, 1.0, 0.0, 0.0))
+            # (no room given: it moves with the room it is drawn in, or nearest to)
+            move = moves.get(room_id) if room_id else min(drawn, key=lambda d: _apart(box, d[0]))[1]
+            kx, ky, tx, ty = move or (1.0, 1.0, 0.0, 0.0)
             box = [box[0] * kx + tx, box[1] * ky + ty, box[2] * kx + tx, box[3] * ky + ty]
             x0, y0, x1, y1 = box
             if x1 - x0 > 1:

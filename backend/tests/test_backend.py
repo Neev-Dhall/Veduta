@@ -767,6 +767,34 @@ def test_reimagine_stays_inside_its_time_budget():
         reimagine_with(stuck, render, ["u1"], ["a/edit", "b/image-to-image"], prompts, deadline=170, clock=lambda: now[0])
 
 
+def test_gemini_reimagine_uses_shared_deadline_for_call_timeouts(monkeypatch):
+    from google import genai
+    from core import reimagine
+
+    now = [1000.0]
+    timeouts = []
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.models = self
+
+        def generate_content(self, **kwargs):
+            timeouts.append(kwargs["config"].http_options.timeout)
+            now[0] += 100
+            return object()
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    monkeypatch.setattr(reimagine.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(reimagine, "first_inline_image", lambda response: b"image")
+    monkeypatch.setattr(reimagine, "to_jpeg", lambda image: image)
+    unchanged = iter([True, False])
+    monkeypatch.setattr(reimagine, "looks_unchanged", lambda render, image: next(unchanged))
+
+    result = reimagine.make_google_reimagine(model="first", timeout_s=120)(_jpeg((1, 2, 3)), None, "room")
+    assert result["model"] == "first"
+    assert timeouts == [120_000, 85_000]
+
+
 def test_reimagine_endpoint_says_when_fal_takes_too_long(tmp_path):
     import base64
 

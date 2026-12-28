@@ -304,11 +304,11 @@
           return true;
         };
         // a clear spot in view ahead: far enough to be seen from eye height, off other pieces, inside the flat
-        const clear = (x, z) => {
+        const clear = (x, z, checkVisibility = true) => {
           if (!reachable(x, z)) return false;
           for (let a = 0; a < 8; a++) if (!walkable(x + Math.cos((a * Math.PI) / 4) * 0.45, z + Math.sin((a * Math.PI) / 4) * 0.45)) return false;
           const c = Math.floor(x / cs) + Math.floor(z / cs) * GW;
-          return !(F.blocked && F.blocked[c]) && footprintFree(x, z) && visible(x, z);
+          return !(F.blocked && F.blocked[c]) && footprintFree(x, z) && (!checkVisibility || visible(x, z));
         };
         const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
         let x = null, z = null;
@@ -329,6 +329,18 @@
             const value = d + Math.cos(angle - v.yaw) * 0.6 - (blocked ? 4 : 0);
             if (value > score) { x = tx; z = tz; score = value; }
           }
+        }
+        if (x === null && type === "photoObject" && here) {
+          const x0 = Math.max(0, Math.floor(here.x * s / cs)), x1 = Math.min(GW, Math.ceil((here.x + here.width) * s / cs));
+          const z0 = Math.max(0, Math.floor(here.y * s / cs)), z1 = Math.min(GH, Math.ceil((here.y + here.depth) * s / cs));
+          const candidates = [];
+          for (let iz = z0; iz < z1; iz++) for (let ix = x0; ix < x1; ix++) {
+            const tx = (ix + 0.5) * cs, tz = (iz + 0.5) * cs;
+            if (clear(tx, tz, false)) candidates.push({ x: tx, z: tz, distance: Math.hypot(tx - v.x, tz - v.z) });
+          }
+          candidates.sort((a, b) => a.distance - b.distance);
+          const fit = candidates.find(({ x: tx, z: tz }) => visible(tx, tz)) || candidates[0];
+          if (fit) { x = fit.x; z = fit.z; }
         }
         if (x === null) {
           if (type === "photoObject") {

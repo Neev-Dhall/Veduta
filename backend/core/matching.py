@@ -37,6 +37,11 @@ TOOL = {
             "plan": {
                 "type": "object",
                 "properties": {
+                    "is_floor_plan": {
+                        "type": "boolean",
+                        "description": "False if the first image is not a floor plan drawing at all (a price list, brochure page, "
+                        "site map, certificate or photo). Then leave rooms empty.",
+                    },
                     "width_m": {"type": "number", "description": "Overall width of the plan in metres"},
                     "depth_m": {"type": "number", "description": "Overall depth (top to bottom) in metres"},
                     "fixtures": {
@@ -67,6 +72,7 @@ TOOL = {
                                     "type": "array", "items": {"type": "integer"},
                                     "description": "Where the room is on the plan image, inside its walls: [ymin, xmin, ymax, xmax], each 0-1000",
                                 },
+                                "floor": {"type": "integer", "description": "Which storey the room is on when the plan shows more than one: 0 ground, 1 first, 2 second, -1 basement or lower ground. An outbuilding drawn apart from the house (garage, shed, annexe) counts as the ground floor."},
                                 "x_m": {"type": "number", "description": "Left edge, metres from the plan's left"},
                                 "y_m": {"type": "number", "description": "Top edge, metres from the plan's top"},
                                 "width_m": {"type": "number", "description": "Left to right, from the dimensions written on the plan if there are any, else estimated"},
@@ -123,6 +129,11 @@ INSTRUCTIONS = """You are helping turn a property's floor plan and room photos i
    estimate from typical sizes (a door is about 0.8 m wide). Approximate an L-shaped or irregular room
    with its bounding box. x_m and y_m (its position in metres) are optional.
    If the plan shows several floors, place them side by side, left to right, without overlapping.
+   Then also give each room its floor (0 ground, 1 first, 2 second, -1 basement or lower ground), read
+   from the headings on the sheet ("Ground Floor", "First Floor") or, without headings, from what the
+   rooms are: the entrance hall and kitchen are on the ground floor, a landing is upstairs.
+   If the first image is not a floor plan drawing (a price list, brochure page, site map, certificate
+   or photo), set is_floor_plan to false and list no rooms; never invent a layout.
    Give rooms with the same type distinct names (as labelled, e.g. "Bedroom 1", "Bedroom 2").
    Unlabelled spaces count too: an entrance lobby or hallway behind the front door, a corridor, a landing.
    Call them "Entrance hall", "Hall" or "Landing" and give each a box like any room.
@@ -201,16 +212,132 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     if not sx or not sy:
         return None
     mx, my = _median(sx), _median(sy)   # metres across the whole image, and down it
+    kx, ky = _caption_scale(boxed, mx, my)
+    captioned = min(kx, ky) < 0.95
+    if captioned:
+        # The boxes are round the room names, not the rooms: each room goes on its caption at its written size,
+        # at the scale that brings the rooms together, and its box becomes where that puts it on the drawing.
+        mx, my = mx * kx, my * ky
+        for e in boxed:
+            w, d = e["w"] or (e["box"][2] - e["box"][0]) * mx, e["d"] or (e["box"][3] - e["box"][1]) * my
+            cx, cy = (e["box"][0] + e["box"][2]) / 2, (e["box"][1] + e["box"][3]) / 2
+            e["box"] = [cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2]
+    # A well-boxed storey can hide a scattered one on the same sheet, or stop the whole-sheet shrink early:
+    # check each storey on its own and bring together any that is still scattered or still caption-boxed.
+    storeys: dict[Any, list[dict[str, Any]]] = {}
+    for e in boxed:
+        storeys.setdefault(e["r"].get("floor") or 0, []).append(e)
+    if len(storeys) > 1:
+        for group in storeys.values():
+            skx, sky = _caption_scale(group, mx, my)
+            sized = [e for e in group if e["w"] and e["d"]]
+            area = sum(e["w"] * e["d"] for e in sized)
+            # (across, down or in area: a name can be as wide as its room and still much shallower, or run down it instead)
+            across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
+            down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
+            # (rooms of different sizes, all short by the same factor both ways: real outlines, on a storey drawn at a smaller scale)
+            varied = any(max(e[k] for e in sized) > 1.25 * min(e[k] for e in sized) for k in ("w", "d") if sized)
+            smaller_scale = varied and max(across + down) <= 1.25 * min(across + down)
+            undersized = bool(sized) and not smaller_scale and (min(_median(across), _median(down)) < 0.7
+                                                                or _median([a * b for a, b in zip(across, down)]) < 0.5)
+            scattered = min(skx, sky) < 0.95 and (captioned or undersized)   # (rooms boxed at full size really are that far apart)
+            caption_only = (
+                min(skx, sky) >= 0.95
+                and undersized
+                and len(sized) >= 2
+                and len(sized) >= 0.6 * len(group)
+                and _caption_overlap(sized, mx, my, 1.0, 1.0) <= 0.05 * area
+            )
+            if scattered or caption_only:
+                if caption_only:
+                    skx = sky = 1.0
+                cxs = [(e["box"][0] + e["box"][2]) / 2 for e in group]
+                cys = [(e["box"][1] + e["box"][3]) / 2 for e in group]
+                gx, gy = (min(cxs) + max(cxs)) / 2, (min(cys) + max(cys)) / 2
+                for e in group:
+                    cx, cy = (e["box"][0] + e["box"][2]) / 2, (e["box"][1] + e["box"][3]) / 2
+                    ncx, ncy = gx + (cx - gx) * skx, gy + (cy - gy) * sky
+                    w = e["w"] or (e["box"][2] - e["box"][0]) * mx * skx
+                    d = e["d"] or (e["box"][3] - e["box"][1]) * my * sky
+                    e["box"] = [ncx - w / mx / 2, ncy - d / my / 2, ncx + w / mx / 2, ncy + d / my / 2]
+                    e["move"] = (skx, sky, gx * (1 - skx), gy * (1 - sky))   # the same move for the fixtures drawn in it
+            if captioned or scattered or caption_only:
+                tx, ty = _clear_of([e["box"] for e in group], [e["box"] for e in boxed if e not in group], 1 / mx, 1 / my)
+                for e in group:
+                    e["box"] = [e["box"][0] + tx, e["box"][1] + ty, e["box"][2] + tx, e["box"][3] + ty]
+                    ax, ay, bx, by = e.get("move") or (1.0, 1.0, 0.0, 0.0)
+                    e["move"] = (ax, ay, bx + tx, by + ty)
     for e in boxed:
         x0, y0, x1, y1 = e["box"]
         e["x"], e["y"], e["w"], e["d"] = x0 * mx, y0 * my, (x1 - x0) * mx, (y1 - y0) * my
+        e["box"] = [min(1.0, max(0.0, v)) for v in e["box"]]   # (a room can reach past the paper; its box can't)
         e["placed"] = True
     return mx, my
+
+
+def _clear_of(boxes: list[list[float]], others: list[list[float]], gap_x: float, gap_y: float) -> tuple[float, float]:
+    """The shortest move, straight across or down, that takes boxes off any others they overlap and leaves a gap."""
+    def hits(tx: float, ty: float, gx: float, gy: float) -> list[tuple[list[float], list[float]]]:
+        return [(b, o) for b in boxes for o in others
+                if min(b[2] + tx, o[2] + gx) - max(b[0] + tx, o[0] - gx) > 1e-6 and min(b[3] + ty, o[3] + gy) - max(b[1] + ty, o[1] - gy) > 1e-6]
+
+    if not hits(0.0, 0.0, 0.0, 0.0):
+        return 0.0, 0.0
+    moves = []
+    for axis, gap in ((0, gap_x), (1, gap_y)):
+        for sign in (-1, 1):
+            t = [0.0, 0.0]
+            while touching := hits(t[0], t[1], gap_x, gap_y):
+                far = [o[axis + 2] + gap - b[axis] if sign > 0 else b[axis + 2] - o[axis] + gap for b, o in touching]
+                t[axis] = sign * max(far)
+            moves.append((abs(t[0]) / gap_x + abs(t[1]) / gap_y, t[0], t[1]))   # (compared in metres)
+    return min(moves)[1:]
+
+
+def _caption_rects(sized: list[dict[str, Any]], mx: float, my: float, kx: float, ky: float) -> list[tuple[float, float, float, float]]:
+    mid = [((e["box"][0] + e["box"][2]) / 2 * mx * kx, (e["box"][1] + e["box"][3]) / 2 * my * ky, e["w"] / 2, e["d"] / 2) for e in sized]
+    return [(x - w, y - d, x + w, y + d) for x, y, w, d in mid]
+
+
+def _caption_overlap(sized: list[dict[str, Any]], mx: float, my: float, kx: float, ky: float) -> float:
+    rs = _caption_rects(sized, mx, my, kx, ky)
+    return sum(max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])) for i, a in enumerate(rs) for b in rs[i + 1:])
+
+
+def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[float, float]:
+    """1, 1 when the boxes are the rooms. Weaker models box the room names instead, which leaves rooms of the right
+    size scattered across a sheet several times too big (and no way to walk between them). Then: how much
+    smaller the sheet has to be, across and down, for the rooms to meet, each centred on its caption at its written
+    size. (Across and down separately: a caption's shape says nothing about the room's.)"""
+    sized = [e for e in boxed if e["w"] and e["d"]]
+    if len(sized) < 3 or len(sized) < 0.6 * len(boxed):
+        return 1.0, 1.0
+    area = sum(e["w"] * e["d"] for e in sized)
+
+    storeys: dict[Any, list[tuple[float, float, float, float]]] = {}   # drawn apart on the sheet: the paper between them is not a gap
+    for e, r in zip(sized, _caption_rects(sized, mx, my, 1.0, 1.0)):
+        storeys.setdefault(e["r"].get("floor") or 0, []).append(r)   # (no label: ground floor, as in the walk-through)
+    spanned = sum((max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)) for rs in storeys.values())
+    if area >= 0.5 * spanned:
+        return 1.0, 1.0   # the rooms already fill the space they span
+    kx = ky = 1.0
+    # a row of rooms never overlaps more as the sheet gets shorter: the sheet still has to hold its biggest room
+    least_x, least_y = max(e["w"] for e in sized) / mx, max(e["d"] for e in sized) / my
+    moved = True
+    while moved:
+        moved = False
+        if kx * 0.98 >= least_x and _caption_overlap(sized, mx, my, kx * 0.98, ky) <= 0.05 * area:
+            kx, moved = kx * 0.98, True
+        if ky * 0.98 >= least_y and _caption_overlap(sized, mx, my, kx, ky * 0.98) <= 0.05 * area:
+            ky, moved = ky * 0.98, True
+    return kx, ky
 
 
 def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
     """Turn the model's tool input into the API's {plan, matches} shape, fixing what we can."""
     plan_in = raw.get("plan") or {}
+    if plan_in.get("is_floor_plan") is False:
+        raise ValueError("That file doesn't look like a floor plan. Please upload a drawing of the rooms.")
     entries: list[dict[str, Any]] = []
     for r in plan_in.get("rooms") or []:
         if not isinstance(r, dict):
@@ -235,6 +362,7 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
 
     rooms: list[dict[str, Any]] = []
     by_name: dict[str, str] = {}
+    moves: dict[str, tuple[float, float, float, float]] = {}
     taken: set[str] = set()
     for e in entries:
         r = e["r"]
@@ -248,7 +376,11 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
         if name.lower() in by_name:  # duplicate label: keep the room, give it a distinct name
             name = f"{name} ({rid.rsplit('-', 1)[-1]})"
         by_name.setdefault(name.lower(), rid)
+        if e.get("move"):
+            moves[rid] = e["move"]
         room: dict[str, Any] = {"id": rid, "name": name, "x": round(x, 3), "y": round(y, 3), "width": round(w, 3), "depth": round(d, 3)}
+        if isinstance(r.get("floor"), int) and not isinstance(r.get("floor"), bool) and -3 <= r["floor"] <= 9:
+            room["floor"] = r["floor"]   # which storey, so the walk-through doesn't join upstairs to downstairs
         if e["box"]:
             room["box"] = [round(v, 4) for v in e["box"]]   # where it is on the plan image, for the walk-through
         rooms.append(room)
@@ -307,8 +439,9 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
             fx["room"] = room_id
         if scale:
             mx, my = scale
-            fx.update(x=round(box[0] * mx - ox, 3), y=round(box[1] * my - oy, 3),
-                      width=round((box[2] - box[0]) * mx, 3), depth=round((box[3] - box[1]) * my, 3))
+            kx, ky, tx, ty = moves.get(room_id or "", (1.0, 1.0, 0.0, 0.0))
+            fx.update(x=round((box[0] * kx + tx) * mx - ox, 3), y=round((box[1] * ky + ty) * my - oy, 3),
+                      width=round((box[2] - box[0]) * kx * mx, 3), depth=round((box[3] - box[1]) * ky * my, 3))
         fixtures.append(fx)
         if len(fixtures) >= 60:
             break

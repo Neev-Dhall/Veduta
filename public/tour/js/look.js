@@ -23,9 +23,9 @@
       cabinet: "#efebe5", island: "#2d333c", worktop: "marble", seat: "#d9cfbf", bedside: "#15100d", oak: "oak-herringbone", tile: "travertine", art: ["#1f6b78", "#8a7560", "#c9a55a", "#2c3550", "#e3dccf"], ceiling: "tray",
     },
     sage: {
-      walls: { any: "#e6e4d9", bedroom: "#ccd3c5", kitchen: "#ebe9e1", study: "#b9c2b0" }, trim: "#f3f0e9", frame: "#f3f0e9", wood: "#80603f", tableWood: "#b18a62", metal: "#b08d57", tap: "#b9995f",
-      sofa: "#d9d2c3", cushions: ["#7d8f78", "#b8744a", "#eae3d5"], chair: "#8a9a84", chairCushion: "#e6dccb", accent: "#a8623d", lacquer: "#6f8270", rug: "#e4dccd", rugLine: "rgba(125,143,120,0.5)", headboard: "#8f9d87", bedAccent: "#a8623d", throw: "#d3c1a2", curtain: "#dbd3c2",
-      cabinet: "#7c8b78", island: "#6a7867", worktop: "marble", seat: "#d8cdb9", bedside: "#8a6846", oak: "oak-boards", tile: "porcelain", art: ["#7d8f78", "#b8744a", "#e0c9a4", "#445244", "#ded5c3"], ceiling: "cornice",
+      walls: { any: "#e6e4d9", bedroom: "#ccd3c5", kitchen: "#ebe9e1", study: "#b9c2b0" }, trim: "#f3f0e9", frame: "#f3f0e9", wood: "#423122", tableWood: "#9a734c", metal: "#b08d57", tap: "#b9995f",
+      sofa: "#d9d2c3", cushions: ["#4b5c4a", "#b8744a", "#eae3d5"], chair: "#536351", chairCushion: "#e6dccb", accent: "#a8623d", lacquer: "#3c4d3d", rug: "#e4dccd", rugLine: "rgba(75,92,74,0.55)", headboard: "#4e5e4c", bedAccent: "#a8623d", throw: "#c7b291", curtain: "#bcb19b",
+      cabinet: "#4b5c4a", island: "#324033", worktop: "marble", seat: "#7e563b", bedside: "#423122", oak: "oak-boards", tile: "porcelain", art: ["#4b5c4a", "#b8744a", "#e0c9a4", "#324033", "#ded5c3"], ceiling: "cornice",
     },
     ink: {
       walls: { any: "#e2ded6", bedroom: "#c6c5c1", kitchen: "#e8e5df", study: "#3f4a55" }, trim: "#f1eee8", frame: "#23262a", wood: "#33261d", tableWood: "#8b6442", metal: "#2f2f31", tap: "#2f2f31",
@@ -33,9 +33,9 @@
       cabinet: "#2f3a47", island: "#e9e6df", worktop: "marble", seat: "#a4714a", bedside: "#2a211a", oak: "oak-boards", tile: "porcelain", art: ["#2f3b4c", "#b98a5a", "#8d8f92", "#1d1f22", "#e2dacb"], ceiling: "tray",
     },
     coast: {
-      walls: { any: "#ecebe5", bedroom: "#cfd9df", kitchen: "#f0efea", study: "#dfe3e2" }, trim: "#f5f3ee", frame: "#f5f3ee", wood: "#a27d57", tableWood: "#bd9a72", metal: "#c3c6c9", tap: "#d8d8d8",
-      sofa: "#8fa3b4", cushions: ["#ece6da", "#3f5f7d", "#d8b98f"], chair: "#e4ddcf", chairCushion: "#3f5f7d", accent: "#3f5f7d", lacquer: "#e9e7e1", rug: "#e7e2d7", rugLine: "rgba(80,110,140,0.4)", headboard: "#7a91a5", bedAccent: "#d8b98f", throw: "#c9d2d8", curtain: "#e3ddd1",
-      cabinet: "#e8eaea", island: "#7d92a3", worktop: "marble", seat: "#cfd6da", bedside: "#a9855e", oak: "oak-boards", tile: "porcelain", art: ["#3f5f7d", "#8fa3b4", "#d8b98f", "#24384a", "#ece6da"], ceiling: "cornice",
+      walls: { any: "#ecebe5", bedroom: "#cfd9df", kitchen: "#f0efea", study: "#dfe3e2" }, trim: "#f5f3ee", frame: "#f5f3ee", wood: "#543f2d", tableWood: "#a48058", metal: "#8e959c", tap: "#d8d8d8",
+      sofa: "#637d94", cushions: ["#ece6da", "#2b4661", "#d8b98f"], chair: "#d9d1c2", chairCushion: "#2b4661", accent: "#3f5f7d", lacquer: "#39526b", rug: "#e7e2d7", rugLine: "rgba(63,95,125,0.45)", headboard: "#4a6680", bedAccent: "#d8b98f", throw: "#9db0bf", curtain: "#cfc7b8",
+      cabinet: "#546e85", island: "#2d445b", worktop: "marble", seat: "#c2b39b", bedside: "#4f3b2a", oak: "oak-boards", tile: "porcelain", art: ["#2b4661", "#637d94", "#d8b98f", "#1e3245", "#ece6da"], ceiling: "cornice",
     },
   };
   const NAMES = Object.keys(SCHEMES);

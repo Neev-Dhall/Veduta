@@ -137,7 +137,8 @@
 
       // Walls, floors, skirting and doorways (shell3d.js). The flat plane underneath is only for picking a spot to walk to.
       const punched = M.windows === "punched", SILL = 0.9, HEAD = Math.min(2.1, H - 0.3);
-      const shell = T.Shell3D.build({ THREE, G, GW, GH, cs, H, M, P, s, surfaces, hdr: !!(FX && FX.hdr), punched });
+      const built = T.buildFurniture && P.furnishing ? T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso: anis, baked }) : null;
+      const shell = T.Shell3D.build({ THREE, G, GW, GH, cs, H, M, P, s, surfaces, hdr: !!(FX && FX.hdr), punched, taken: built && built.blocked });
       scene.add(shell.group);
       const wallMesh = shell.wallMesh;
       const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({ visible: false }));
@@ -461,8 +462,7 @@
       // ---- Furniture ----
       // F holds the furniture now in the scene; Arrange swaps in a live, movable copy while you rearrange
       const F = { group: null, blocked: null };
-      if (T.buildFurniture && P.furnishing) {
-        const built = T.buildFurniture(THREE, P, { s, cs, GW, GH, H, aniso: anis, baked });
+      if (built) {
         F.group = built.group; F.blocked = built.blocked; F.lamps = built.lamps;
         scene.add(F.group);
       }
@@ -556,12 +556,12 @@
 
       // ---- Movement and collision ----
       const R = 0.22;
+      const doorBlock = (i, j) => (shell.doorBlocked && i >= 0 && j >= 0 && i < GW && j < GH ? shell.doorBlocked[j * GW + i] : 0);
       const open = (x, z) => {
         if (cellAt(x, z) < 2) return false;
-        if (F.blocked && F.group && F.group.visible) {
-          const cx = Math.floor(x / cs), cz = Math.floor(z / cs);
-          if (F.blocked[cz * GW + cx]) return false;
-        }
+        const cx = Math.floor(x / cs), cz = Math.floor(z / cs);
+        if (doorBlock(cx, cz)) return false;
+        if (F.blocked && F.group && F.group.visible && F.blocked[cz * GW + cx]) return false;
         return true;
       };
       const free = (x, z) => {
@@ -600,7 +600,7 @@
       }
       const piece = (i, j) => (F.blocked && F.group && F.group.visible ? F.blocked[j * GW + i] : 0);   // furniture there: 1 low, 2 tall
       const findWay = (from, to) => {
-        const go = (solid) => T.Route.find({ gw: GW, gh: GH, cell: cs, from, to, kind: (i, j) => (G[j * GW + i] < 2 || piece(i, j) >= solid ? 0 : piece(i, j) ? 1 : 2) });
+        const go = (solid) => T.Route.find({ gw: GW, gh: GH, cell: cs, from, to, kind: (i, j) => (G[j * GW + i] < 2 || doorBlock(i, j) || piece(i, j) >= solid ? 0 : piece(i, j) ? 1 : 2) });
         return go(2) || go(3);   // through a wardrobe only if there's no other way
       };
       function travel(to) {
@@ -627,7 +627,8 @@
         const fan = (x, z) => Array.from({ length: RAYS }, (_, a) => {   // what each direction shows: the room's floor, and more for its furniture
           const dx = -Math.sin((a / RAYS) * 2 * Math.PI) * 0.15, dz = -Math.cos((a / RAYS) * 2 * Math.PI) * 0.15; let sum = 0;
           for (let k = 1; k < 90; k++) {
-            const px = x + dx * k, pz = z + dz * k, p = piece(Math.floor(px / cs), Math.floor(pz / cs));
+            const px = x + dx * k, pz = z + dz * k, ci = Math.floor(px / cs), cj = Math.floor(pz / cs), p = piece(ci, cj), db = doorBlock(ci, cj);
+            if (db) { if (k < near) sum -= (near - k) * (P.look ? 16 : 11); break; }   // an ajar door leaf blocks the view, never counts as furniture
             if (cellAt(px, pz) < 2 || p === 2) { if (P.look && p === 2 && cook && k > 5 && within(px, pz)) sum += 170; else if (k < near) sum -= (near - k) * (P.look ? (p === 2 && !cook ? 16 : 11) : 8); else if (cellAt(px, pz) === 0) sum += 70; else if (p === 2 && within(px, pz)) sum += room.type === "kitchen" ? 170 : 40; break; }   // a wall or a wardrobe right beside you spoils the picture
             if (P.look && !within(px, pz) && !within(px + dx * 2, pz + dz * 2)) { if (k < near) sum -= (near - k) * 11; break; }   // out through a doorway: that's the next room's picture
             if (within(px, pz)) sum += Math.min(k, 14) * (p === 1 && k > 5 ? 3 : 1);
@@ -992,8 +993,9 @@
       let glide = null;
       T.__w3 = {
         renderer, scene, camera, THREE, fx: FX, get furniture() { return F.group; },
+        get blocked() { return F.blocked; }, s, cs, GW, GH,
         render: () => (FX ? FX.render(performance.now() / 1000) : renderer.render(scene, camera)),
-        photo, gi, shell, settle, rebake, sun, findWay, cellAt, lookout, get trip() { return glide; }, get at() { return { x: pos.x, z: pos.z, yaw }; }, get outside() { return outside; }, get place() { return placeInfo; },
+        photo, gi, shell, settle, rebake, sun, findWay, cellAt, free, lookout, get trip() { return glide; }, get at() { return { x: pos.x, z: pos.z, yaw }; }, get outside() { return outside; }, get place() { return placeInfo; },
         refreshProbe: () => { rebake(); if (FX && FX.hdr) probeDue = performance.now() + 100; },
       };
       // the real view out of the windows from Google Street View, when there's a key; the drawn scenery otherwise
@@ -1003,13 +1005,18 @@
         const el = document.createElement("div"); el.className = "w3-height"; el.setAttribute("role", "group"); el.setAttribute("aria-label", "Floor the flat is on");
         el.innerHTML = `<button type="button" class="w3-floor-down" aria-label="One floor down">−</button><span aria-live="polite"></span><button type="button" class="w3-floor-up" aria-label="One floor up">+</button>`;
         const line = el.querySelector("span"), note = document.createElement("p"); note.className = "w3-height-note";
+        const credit = document.createElement("p"); credit.className = "w3-map-credit"; credit.hidden = true;
         const step = (d) => placeInfo && T.Building.setFloor(P, Math.max(-1, Math.min(60, placeInfo.floor + d))).then((i) => alive() && setOutside(i));
         el.querySelector(".w3-floor-down").addEventListener("click", () => step(-1)); el.querySelector(".w3-floor-up").addEventListener("click", () => step(1));
         const style = root.querySelector(".w3-style"); if (style) style.append(el, note);
+        const dock = root.querySelector(".w3-dock"); if (dock) dock.append(credit);
         return (i) => {
           line.textContent = `${i.floorName} · ${Math.max(0, Math.round(i.eye))} m up`;
-          el.title = T.Building.describe(i); note.textContent = i.found ? `Building about ${Math.round(i.heightNow)} m tall. Map © OpenStreetMap contributors${i.basis === "surveyed" ? "; height: Environment Agency survey" : ""}.` : "";
+          el.title = T.Building.describe(i);
+          note.textContent = i.found ? `Building about ${Math.round(i.heightNow)} m tall.` : "";
           note.hidden = !note.textContent;
+          credit.textContent = i.found ? `Map © OpenStreetMap contributors${i.basis === "surveyed" ? "; height: Environment Agency survey" : ""}` : "";
+          credit.hidden = !credit.textContent;
         };
       })();
       setOutside(T.Building.place(P, { found: false, buildings: [] }));

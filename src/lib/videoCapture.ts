@@ -1,4 +1,4 @@
-export type CaptureMode = 'photo' | 'orbit' | 'room'
+export type CaptureMode = 'photo' | 'orbit' | 'room' | 'model'
 
 const videoError = 'Could not read this clip. Try an MP4 (H.264) or use a photo.'
 
@@ -22,6 +22,7 @@ function waitFor(video: HTMLVideoElement, event: string, signal: AbortSignal) {
 
 // The receiver and phone use the same layout. Only the sampled frames leave the device.
 export async function sampleClip(file: File, mode: CaptureMode, signal: AbortSignal, progress: (n: number) => void) {
+  if (mode !== 'orbit' && mode !== 'room') return file
   const video = document.createElement('video')
   video.muted = true
   video.playsInline = true

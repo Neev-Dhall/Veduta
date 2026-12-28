@@ -13,6 +13,8 @@ export interface Room {
    * model's box round it). The walk-through uses it to put the room on the traced drawing.
    */
   box?: [number, number, number, number]
+  /** Which storey the room is on (0 ground, 1 first, -1 basement) when the plan shows more than one. */
+  floor?: number
 }
 
 export interface Plan {
@@ -146,7 +148,7 @@ export interface ReimagineResponse {
   imageUrl: string
   /** true from the mock backend, which can't make one and sends the render back */
   mock?: boolean
-  /** true when Fal sent back something almost the same as the render, even after a second try */
+  /** true when the image model sent back something almost the same as the render, even after a second try */
   unchanged?: boolean
   /** which fal model made the picture */
   model?: string | null

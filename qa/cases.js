@@ -98,18 +98,41 @@ export async function planImageFor(c) {
     x.fillText(r.name, x0 + w / 2, y0 + h / 2 - 6);
     x.font = "12px sans-serif"; x.fillText(`${r.width.toFixed(2)} x ${r.depth.toFixed(2)} m`, x0 + w / 2, y0 + h / 2 + 12);
   });
-  // door gaps between rooms that share a wall
+  // door gaps between rooms that share a wall (single-door rule for bathrooms, WCs, wardrobes, utilities)
   const rs = c.plan.rooms;
+  const kind = (n) => /en.?suite/i.test(n) ? "ensuite" : /bath|shower|wc|toilet|cloak/i.test(n) ? "bath" : /wardrobe|dressing|store|pantry|utility/i.test(n) ? "closet" : /hall|landing|corridor|entry|foyer/i.test(n) ? "hall" : /bed|master|principal/i.test(n) ? "bed" : /terrace|patio|balcony/i.test(n) ? "terrace" : "pub";
+  const single = (k) => k === "ensuite" || k === "bath" || k === "closet";
+  const edges = [];
   for (let a = 0; a < rs.length; a++) for (let b = a + 1; b < rs.length; b++) {
     const A = rs[a], B = rs[b];
     if (Math.abs(A.x + A.width - B.x) < 0.05 || Math.abs(B.x + B.width - A.x) < 0.05) {
       const lo = Math.max(A.y, B.y), hi = Math.min(A.y + A.depth, B.y + B.depth);
-      if (hi - lo > 1.2) { const xm = Math.abs(A.x + A.width - B.x) < 0.05 ? B.x : A.x; x.fillStyle = "#f6f1e8"; x.fillRect(px(xm) - 6, px((lo + hi) / 2 - 0.42), 12, 0.84 * ppm); }
+      if (hi - lo > 1.2) { const xm = Math.abs(A.x + A.width - B.x) < 0.05 ? B.x : A.x; edges.push({ a, b, span: hi - lo, draw: () => { x.fillStyle = "#f6f1e8"; x.fillRect(px(xm) - 6, px((lo + hi) / 2 - 0.42), 12, 0.84 * ppm); } }); }
     } else if (Math.abs(A.y + A.depth - B.y) < 0.05 || Math.abs(B.y + B.depth - A.y) < 0.05) {
       const lo = Math.max(A.x, B.x), hi = Math.min(A.x + A.width, B.x + B.width);
-      if (hi - lo > 1.2) { const ym = Math.abs(A.y + A.depth - B.y) < 0.05 ? B.y : A.y; x.fillStyle = "#f6f1e8"; x.fillRect(px((lo + hi) / 2 - 0.42), px(ym) - 6, 0.84 * ppm, 12); }
+      if (hi - lo > 1.2) { const ym = Math.abs(A.y + A.depth - B.y) < 0.05 ? B.y : A.y; edges.push({ a, b, span: hi - lo, draw: () => { x.fillStyle = "#f6f1e8"; x.fillRect(px((lo + hi) / 2 - 0.42), px(ym) - 6, 0.84 * ppm, 12); } }); }
     }
   }
+  const chosen = new Set(), ks = rs.map((r) => kind(r.name));
+  edges.forEach((e, i) => {
+    const ka = ks[e.a], kb = ks[e.b];
+    if (single(ka) || single(kb) || (ka === "bed" && kb === "bed")) return;
+    if (ka === "hall" || kb === "hall" || ((ka === "pub" || ka === "terrace") && (kb === "pub" || kb === "terrace"))) chosen.add(i);
+  });
+  rs.forEach((r, idx) => {
+    if (ks[idx] !== "bed") return;
+    if ([...chosen].some((i) => edges[i].a === idx || edges[i].b === idx)) return;
+    const cs = edges.map((e, i) => ({ e, i, ok: e.a === idx ? ks[e.b] : e.b === idx ? ks[e.a] : null })).filter((q) => q.ok === "pub" || q.ok === "hall").sort((u, v) => v.e.span - u.e.span);
+    if (cs[0]) chosen.add(cs[0].i);
+  });
+  rs.forEach((r, idx) => {
+    if (!single(ks[idx])) return;
+    const k = ks[idx];
+    const score = (o) => k === "ensuite" || k === "closet" ? (o === "bed" ? 30 : o === "hall" ? 20 : 5) : (o === "hall" ? 40 : o === "pub" ? 25 : o === "bed" ? 15 : 5);
+    const cs = edges.map((e, i) => ({ e, i, ok: e.a === idx ? ks[e.b] : e.b === idx ? ks[e.a] : null })).filter((q) => q.ok && q.ok !== "terrace").sort((u, v) => score(v.ok) - score(u.ok) || v.e.span - u.e.span);
+    if (cs[0]) chosen.add(cs[0].i);
+  });
+  chosen.forEach((i) => edges[i].draw());
   x.fillStyle = "#111"; x.font = "13px sans-serif"; x.textAlign = "left";
   x.fillText(`${c.title}. Approximate gross internal area. Not to scale.`, pad, H - 25);
   return cv.toDataURL("image/png");

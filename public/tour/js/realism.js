@@ -176,11 +176,14 @@
     }`;
   function addDetail(m) {
     if (m.userData.detail !== undefined) return;
-    const ok = m.isMeshStandardMaterial && !m.bumpMap && !m.normalMap && !m.transparent && !m.isMeshPhysicalMaterial
-      && m.metalness < 0.5 && m.roughness > 0.3 && !(m.emissiveIntensity > 0.2 && m.emissive && m.emissive.getHex());
+    // scanned surfaces (surfaces.js) bring their own weave and grain, but one picture repeated across a room is
+    // perfectly even: those get only the broad, room-scale variation, which also hides the repeat
+    const scan = !!m.userData.surface;
+    const ok = m.isMeshStandardMaterial && (scan || (!m.bumpMap && !m.normalMap)) && !m.transparent && !m.isMeshPhysicalMaterial
+      && m.metalness < 0.5 && (scan || m.roughness > 0.3) && !(m.emissiveIntensity > 0.2 && m.emissive && m.emissive.getHex());
     m.userData.detail = ok;
     if (!ok) return;
-    const amt = Math.min(1, (m.roughness - 0.3) / 0.6);
+    const amt = scan ? 1 : Math.min(1, (m.roughness - 0.3) / 0.6);
     const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey ? m.customProgramCacheKey() : "";
     m.onBeforeCompile = (sh, r) => {
       if (prev) prev(sh, r);
@@ -191,9 +194,11 @@
           float dBroad = dNoise(vDetailW * 1.7) * 0.6 + dNoise(vDetailW * 4.3) * 0.4;
           float dPx = length(fwidth(vDetailW));   // metres per pixel: fade detail the screen can't resolve
           float dFine = mix(0.5, dNoise(vDetailW * 60.0), 1.0 - smoothstep(0.004, 0.012, dPx));
-          diffuseColor.rgb *= 1.0 + ((dBroad - 0.5) * 0.035 + (dFine - 0.5) * 0.03) * uDetail;`)
+          float dWide = dNoise(vDetailW * 0.55 + 7.3);   // metres across: uneven fading, wear and cleaning
+          diffuseColor.rgb *= 1.0 + ((dBroad - 0.5) * ${scan ? "0.08" : "0.035"} + (dWide - 0.5) * ${scan ? "0.1" : "0.03"} + (dFine - 0.5) * ${scan ? "0.0" : "0.03"}) * uDetail;`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = clamp(roughnessFactor * (1.0 + (dBroad - 0.5) * 0.25 * uDetail), 0.04, 1.0);`)
+          roughnessFactor = clamp(roughnessFactor * (1.0 + ((dBroad - 0.5) * 0.25 + (dWide - 0.5) * 0.2) * uDetail), 0.04, 1.0);`);
+      if (!scan) sh.fragmentShader = sh.fragmentShader
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           {
             float dHgt = (dNoise(vDetailW * 140.0) + dNoise(vDetailW * 330.0) * 0.5) * 0.0007 * uDetail * (1.0 - smoothstep(0.0015, 0.005, dPx));
@@ -204,7 +209,7 @@
             normal = normalize(abs(dDet) * normal - dGrad);
           }`);
     };
-    m.customProgramCacheKey = () => "detail|" + prevKey;   // materials with different hooks must not share a program
+    m.customProgramCacheKey = () => (scan ? "detailS|" : "detail|") + prevKey;   // materials with different hooks must not share a program
     m.needsUpdate = true;
   }
 
@@ -276,8 +281,8 @@
         const dx = (x + 0.5) / MW - 0.5, dy = (y + 0.5) / MH - 0.5, k = Math.max(0.15, 1 - 2.2 * (dx * dx + dy * dy));
         meterW[y * MW + x] = k; meterSum += k;
       }
-      const KEY = 0.3, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
-      const BASE = 1.53, RANGE = 2.6; let contrast = BASE, contrastWant = BASE, meterRange = 0;
+      const KEY = 0.265, EV_LO = 0.35, EV_HI = 3.2;   // mid-grey the meter aims for; how far it may push either way
+      const BASE = 1.53, RANGE = 3.0; let contrast = BASE, contrastWant = BASE, meterRange = 0;
       let adapt = 1, meterTarget = 1, lastT = null, meterN = 0, meterLog = null;
       // white balance, also as a camera does it: a room lit by warm lamps is corrected most of the way to neutral
       const wbNow = new THREE.Vector3(1, 1, 1), wbWant = new THREE.Vector3(1, 1, 1), WB = 0.58;
@@ -300,7 +305,7 @@
           // contrast, set as a photographer would at the desk: a room of pale walls and furniture has little range of its own,
           // so it gets more, until its shadows sit where they do in listing photographs
           seen.sort((a, b) => a - b); const range = seen[Math.floor(seen.length * 0.55)] - seen[Math.floor(seen.length * 0.1)];
-          contrastWant = Math.min(2.02, Math.max(1.42, RANGE / Math.max(0.6, range)));
+          contrastWant = Math.min(2.2, Math.max(1.5, RANGE / Math.max(0.6, range)));
           // turning the contrast up must not make the middle brighter: aim lower so it lands in the same place
           const mid = 0.18 * Math.pow((0.18 * Math.pow(KEY / 0.18, BASE)) / 0.18, 1 / contrastWant); meterRange = range;
           meterTarget = Math.min(EV_HI, Math.max(EV_LO, mid / Math.pow(2, meterLog)));

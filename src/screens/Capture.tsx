@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import QRCode from 'qrcode'
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { cutout, trim } from '../lib/cutout'
 import { readFrames, sampleClip, type CaptureMode } from '../lib/videoCapture'
 import { panorama } from '../lib/panorama'
@@ -9,6 +11,15 @@ import './capture.css'
 const api = import.meta.env.DEV ? '' : (import.meta.env.VITE_CAPTURE_API || import.meta.env.VITE_API_URL || '/api')
 const endpoint = `${api.replace(/\/$/, '')}/captures`
 type Pair = { ticket: string; reader: string; ttl: number; mode?: CaptureMode }
+type Dimensions = { w: number; d: number; h: number }
+type CapturedObject = {
+  source: 'photo' | 'orbit' | 'model'
+  src?: string
+  views?: string[]
+  name: string
+  estimate: Dimensions
+}
+const MAX_MODEL_BYTES = 25 * 1024 * 1024
 const tellTour = (type: string, data = {}) => parent.postMessage({ type, ...data }, location.origin)
 const guide = {
   photo: 'Photograph it straight on against a plain, contrasting background. Leave a little space around every edge.',
@@ -49,8 +60,38 @@ function useClip(mode: CaptureMode) {
   return { prepare, progress }
 }
 
+async function validateGlb(file: Blob, name: string) {
+  if (!name.toLowerCase().endsWith('.glb')) throw new Error('Choose a .glb file.')
+  if (file.size > MAX_MODEL_BYTES) throw new Error('Choose a GLB up to 25 MiB.')
+  const bytes = await file.arrayBuffer()
+  if (bytes.byteLength < 12) throw new Error('This is not a valid GLB file.')
+  const header = new DataView(bytes)
+  if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2 ||
+      header.getUint32(8, true) !== bytes.byteLength) throw new Error('This is not a valid GLB 2 file.')
+  return bytes
+}
+
+async function inspectGlb(file: Blob, name: string): Promise<{ bytes: ArrayBuffer; estimate: Dimensions }> {
+  const bytes = await validateGlb(file, name)
+  const gltf = await new GLTFLoader().parseAsync(bytes, '')
+  gltf.scene.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(gltf.scene)
+  const size = box.getSize(new THREE.Vector3())
+  if (![size.x, size.y, size.z].every(n => Number.isFinite(n) && n > 0))
+    throw new Error('Could not measure the model. Choose a different GLB.')
+  return { bytes, estimate: { w: size.x, d: size.z, h: size.y } }
+}
+
+function toModelUrl(bytes: ArrayBuffer) {
+  const data = new Uint8Array(bytes)
+  let binary = ''
+  for (let i = 0; i < data.length; i += 0x8000)
+    binary += String.fromCharCode(...data.subarray(i, Math.min(i + 0x8000, data.length)))
+  return `data:model/gltf-binary;base64,${btoa(binary)}`
+}
+
 function Phone({ ticket, mode }: { ticket: string; mode: CaptureMode }) {
-  const video = mode !== 'photo'
+  const video = mode === 'orbit' || mode === 'room'
   const { prepare, progress } = useClip(mode)
   const [photo, setPhoto] = useState<File>()
   const [preview, setPreview] = useState('')
@@ -77,30 +118,41 @@ function Phone({ ticket, mode }: { ticket: string; mode: CaptureMode }) {
       setStatus('ready')
     }
   }
-  if (status === 'sent') return <><h1>{video ? 'Views sent' : 'Photo sent'}</h1><p>Return to the tour to {mode === 'room' ? 'preview and save the room panorama.' : 'clean up the background and place your object.'} Scan a new code to send another.</p></>
-  if (!/^\d+\.[\w-]{32}$/.test(ticket)) return <><h1>Link your tour</h1><p>Choose Add object in the walk-through, then scan the QR code.</p></>
+  if (status === 'sent') return <><h1>{mode === 'model' ? 'Model sent' : video ? 'Views sent' : 'Photo sent'}</h1><p>Return to the tour to {mode === 'room' ? 'preview and save the room panorama.' : mode === 'model' ? 'measure and place your scan.' : 'clean up the background and place your object.'} Scan a new code to send another.</p></>
+  if (!/^\d+\.[\w-]{32}$/.test(ticket)) return <><h1>Link your tour</h1><p>Choose Scan furniture in the walk-through, then scan the QR code.</p></>
   return <>
-    <h1>{photo ? 'Ready to send?' : mode === 'room' ? 'Film your room' : mode === 'orbit' ? 'Orbit your object' : 'Capture an object'}</h1>
+    <h1>{photo ? 'Ready to send?' : mode === 'room' ? 'Film your room' : mode === 'orbit' ? 'Orbit your object' : mode === 'model' ? 'Choose a 3D scan' : 'Capture an object'}</h1>
     {photo ? <>
-      {video ? <video className="cap-preview" src={preview} playsInline controls muted /> : <img className="cap-preview" src={preview} alt={photo.name} />}
+      {mode === 'model' ? <p>{photo.name}</p> : video ? <video className="cap-preview" src={preview} playsInline controls muted /> : <img className="cap-preview" src={preview} alt={photo.name} />}
       <button className="cap-button primary" disabled={status === 'sending'} onClick={send}>
         {progress || (status === 'sending' ? 'Sending…' : 'Send to tour')}
       </button>
       <button className="cap-button" disabled={status === 'sending'} onClick={() => { setPhoto(undefined); setPreview(''); setError('') }}>Retake</button>
     </> : <>
-      <p>{guide[mode]}</p>
-      <Picker video={video} onPick={file => {
-        if (!video && file.size > 12 * 1024 * 1024) { setError('Choose a photo smaller than 12 MB.'); return }
-        setPhoto(file); setPreview(URL.createObjectURL(file)); setError('')
-      }} />
+      {mode !== 'model' && <p>{guide[mode]}</p>}
+      {mode === 'model' ?
+        <label className="cap-button primary">Choose a GLB file
+          <input type="file" accept=".glb,model/gltf-binary" onChange={async e => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            try { await validateGlb(file, file.name); setPhoto(file); setError('') }
+            catch (err) { setError(err instanceof Error ? err.message : 'Choose a valid GLB file.') }
+          }} />
+        </label> :
+        <Picker video={video} onPick={file => {
+          if (!video && file.size > 12 * 1024 * 1024) { setError('Choose a photo smaller than 12 MB.'); return }
+          setPhoto(file); setPreview(URL.createObjectURL(file)); setError('')
+        }} />}
     </>}
     {error && <p role="alert">{error}</p>}
-    <small>Send only to a tour you trust. {video ? 'Only still frames are sent, not your video or audio.' : 'The receiving browser can save your photo.'}</small>
+    <small>Send only to a tour you trust. {video ? 'Only still frames are sent, not your video or audio.' : mode === 'model' ? 'The receiving browser can save your GLB.' : 'The receiving browser can save your photo.'}</small>
   </>
 }
 
 function Pairing({ receive, mode }: { receive: (b: Blob) => void; mode: CaptureMode }) {
-  const video = mode !== 'photo'
+  const video = mode === 'orbit' || mode === 'room'
+  const model = mode === 'model'
   const { prepare, progress } = useClip(mode)
   const [fileError, setFileError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -128,9 +180,14 @@ function Pairing({ receive, mode }: { receive: (b: Blob) => void; mode: CaptureM
         if (signal.aborted) return
         if (r.status === 204) { failures = 0; timer = window.setTimeout(poll, 2000); return }
         if (r.status === 410) { setError('This code expired. Create a new one.'); stop(); return }
-        if (!r.ok || !r.headers.get('content-type')?.startsWith('image/')) throw Error()
+        if (!r.ok || !(model ? r.headers.get('content-type')?.includes('model/gltf-binary') ||
+          r.headers.get('content-type')?.includes('octet-stream') : r.headers.get('content-type')?.startsWith('image/'))) throw Error()
         const photo = await r.blob()
-        if (!signal.aborted) { receive(photo); stop() }
+        if (!signal.aborted) {
+          const name = r.headers.get('x-capture-name') || 'scan.glb'
+          receive(model ? new File([photo], name, { type: 'model/gltf-binary' }) : photo)
+          stop()
+        }
       } catch {
         if (signal.aborted) return
         if (++failures < 3) { timer = window.setTimeout(poll, 3000); return }
@@ -144,10 +201,10 @@ function Pairing({ receive, mode }: { receive: (b: Blob) => void; mode: CaptureM
         const data: Pair = await r.json()
         if (signal.aborted) return
         pair = data
-        if (video && data.mode !== mode) throw Error()
+        if (mode !== 'photo' && data.mode !== mode) throw Error()
         const end = Date.now() + data.ttl * 1000
         const url = new URL('/capture', location.origin)
-        if (video) url.searchParams.set('mode', mode)
+        if (mode !== 'photo') url.searchParams.set('mode', mode)
         url.hash = data.ticket
         const image = await QRCode.toDataURL(url.href, { width: 512, margin: 4, color: { dark: '#261e17' } })
         if (signal.aborted) return
@@ -159,23 +216,24 @@ function Pairing({ receive, mode }: { receive: (b: Blob) => void; mode: CaptureM
         }, 1000)
         void poll()
       } catch {
-        if (!signal.aborted) { setError(`Phone transfer is unavailable. Check the capture server or choose a ${video ? 'video' : 'photo'} here.`); stop() }
+        if (!signal.aborted) { setError(`Phone transfer is unavailable. Check the capture server or choose a ${model ? 'GLB' : video ? 'video' : 'photo'} here.`); stop() }
       }
     }
     const launch = window.setTimeout(start, 0)
     window.addEventListener('pagehide', stop)
     return () => { clearTimeout(launch); window.removeEventListener('pagehide', stop); stop() }
-  }, [attempt, receive, mode, video])
+  }, [attempt, receive, mode, video, model])
   return <>
-    {video && <p>{guide[mode]}</p>}
+    {video && <p>{guide[mode as 'orbit' | 'room']}</p>}
+    {model && <p>Choose a GLB exported in metres. It stays on this device and is sent only to the paired tour.</p>}
     {error ? <>
       <p role="alert">{error}</p>
       <button className="cap-button" onClick={() => { setError(''); setQr(''); setCopied(false); setAttempt(a => a + 1) }}>New code</button>
     </> : qr ? <>
       <p>Scan with your phone’s camera. Keep this window open.</p>
-      <img className="cap-qr" src={qr} alt={video ? 'Scan to record a video' : 'Scan to photograph an object'} />
+      <img className="cap-qr" src={qr} alt={model ? 'Scan to send a GLB model' : video ? 'Scan to record a video' : 'Scan to photograph an object'} />
       <div className="cap-line">
-        <small>One {video ? 'video' : 'photo'} · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left</small>
+        <small>One {model ? 'GLB model' : video ? 'video' : 'photo'} · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left</small>
         <button onClick={async () => {
           try { await navigator.clipboard.writeText(link); setCopied(true) }
           catch { window.prompt('Copy the phone link', link) }
@@ -184,18 +242,76 @@ function Pairing({ receive, mode }: { receive: (b: Blob) => void; mode: CaptureM
       {['localhost', '127.0.0.1', '0.0.0.0', '[::1]'].includes(location.hostname) &&
         <small role="alert">This address only works on this computer. Open the tour at its network URL before scanning from your phone.</small>}
     </> : <p role="status">Preparing a private link…</p>}
-    <label className="cap-button">{progress || `Choose a ${video ? 'video' : 'photo'} on this device`}
-      <input type="file" disabled={!!progress} accept={video ? 'video/*' : 'image/*'} onChange={async e => {
+    <label className="cap-button">{progress || `Choose a ${model ? 'GLB' : video ? 'video' : 'photo'} on this device`}
+      <input type="file" disabled={!!progress} accept={model ? '.glb,model/gltf-binary' : video ? 'video/*' : 'image/*'} onChange={async e => {
         const file = e.target.files?.[0]
         e.target.value = ''
         if (!file) return
         setFileError('')
-        try { receive(await prepare(file)) }
+        try {
+          if (model) await validateGlb(file, file.name)
+          receive(await prepare(file))
+        }
         catch (e) { setFileError(e instanceof Error ? e.message : 'Cannot open clip.') }
       }} />
     </label>
     {fileError && <p role="alert">{fileError}</p>}
     <small>Saved in this browser, not shared with other viewers.</small>
+  </>
+}
+
+function DimensionsStep({ object, onCancel }: { object: CapturedObject; onCancel: () => void }) {
+  const initial = (value: number) => Math.max(1, Math.min(500, Math.round(value * 100) || 1))
+  const estimate = { w: initial(object.estimate.w), d: initial(object.estimate.d), h: initial(object.estimate.h) }
+  const [values, setValues] = useState(estimate)
+  return <>
+    <h1>Enter measured size</h1>
+    {object.source === 'model' && <p>{object.name} · estimated bounding size {estimate.w} × {estimate.d} × {estimate.h} cm</p>}
+    <p>Enter the real width, depth and height. Each measurement must be 1–500 cm.</p>
+    <form onSubmit={e => {
+      e.preventDefault()
+      const form = e.currentTarget
+      if (!form.reportValidity()) return
+      tellTour('veduta:object', {
+        source: object.source, src: object.src, views: object.views, name: object.name,
+        size: { w: values.w / 100, d: values.d / 100, h: values.h / 100 },
+      })
+    }}>
+      {(['w', 'd', 'h'] as const).map((key, i) => {
+        const label = ['Width', 'Depth', 'Height'][i]
+        return <label className="cap-line" key={key}>{label} (cm)
+          <input aria-label={`${label} (cm)`} name={key} type="number" min="1" max="500" step="1" required
+            value={values[key]} onChange={e => setValues(prev => ({ ...prev, [key]: Number(e.target.value) }))} />
+        </label>
+      })}
+      <div className="cap-line">
+        <button type="button" onClick={onCancel}>{object.source === 'model' ? 'Choose another file' : 'Edit capture'}</button>
+        <button className="cap-button primary" type="submit">Place in room</button>
+      </div>
+    </form>
+  </>
+}
+
+function ModelStage({ file, onReady, reset }: { file: Blob; onReady: (object: CapturedObject) => void; reset: () => void }) {
+  const [error, setError] = useState('')
+  const [progress, setProgress] = useState('Measuring GLB…')
+  useEffect(() => {
+    let active = true
+    void inspectGlb(file, file instanceof File ? file.name : 'scan.glb').then(({ bytes, estimate }) => {
+      if (!active) return
+      onReady({
+        source: 'model', src: toModelUrl(bytes),
+        name: file instanceof File ? file.name.slice(0, 40) : 'Scanned model', estimate,
+      })
+    }).catch(e => {
+      if (active) { setError(e instanceof Error ? e.message : 'Could not read this GLB.'); setProgress('') }
+    })
+    return () => { active = false }
+  }, [file, onReady])
+  return <>
+    <h1>{error ? 'Could not read the scan' : progress}</h1>
+    {error && <p role="alert">{error}</p>}
+    <button className="cap-button" onClick={reset}>Choose another file</button>
   </>
 }
 
@@ -270,7 +386,7 @@ function RoomPreview({ photo, reset }: ReviewProps) {
   </>
 }
 
-function Editor({ photo, reset, orbit }: ReviewProps & { orbit: boolean }) {
+function Editor({ photo, reset, orbit, onReady }: ReviewProps & { orbit: boolean; onReady: (object: CapturedObject) => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const original = useRef<ImageData | null>(null)
   const frames = useRef<HTMLCanvasElement[]>([])
@@ -339,7 +455,7 @@ function Editor({ photo, reset, orbit }: ReviewProps & { orbit: boolean }) {
   function place(single: boolean) {
     if (orbit && !single) {
       keepEdit()
-      const views = []
+      const views: string[] = [], aspects: number[] = []
       for (const [i, frame] of frames.current.entries()) {
         const c = document.createElement('canvas')
         c.width = frame.width; c.height = frame.height
@@ -347,16 +463,24 @@ function Editor({ photo, reset, orbit }: ReviewProps & { orbit: boolean }) {
         c.getContext('2d')!.putImageData(pixels, 0, 0)
         const object = trim(c)
         if (!object) { show(i); setError(`View ${i + 1} is empty. Restore the object or use one view.`); return }
-        views.push(object.src)
+        views.push(object.src); aspects.push(object.aspect)
       }
       // Walking clockwise from the front sees the object's left side first.
       if (!reverse) views.splice(1, 7, ...views.slice(1).reverse())
-      tellTour('veduta:object', { src: views[0], views, name: name.trim() || 'Video object' })
+      const h = Math.max(0.05, Math.min(1, 1.2 / aspects[0]))
+      onReady({
+        source: 'orbit', src: views[0], views, name: name.trim() || 'Video object',
+        estimate: { w: h * aspects[0], d: Math.max(0.03, Math.min(1.5, Math.min(h, h * aspects[2]) * 0.5)), h },
+      })
       return
     }
     const object = trim(ref.current!)
     if (!object) { setError('Nothing left to place. Reduce background removal or restore the object.'); return }
-    tellTour('veduta:object', { ...object, name: name.trim() || 'Photo object' })
+    const h = Math.max(0.05, Math.min(1, 1.2 / object.aspect))
+    onReady({
+      source: 'photo', src: object.src, name: name.trim() || 'Photo object',
+      estimate: { w: h * object.aspect, d: Math.max(0.03, Math.min(1.5, Math.min(h, h * object.aspect) * 0.5)), h },
+    })
   }
   return <>
     <h1>Shape your object</h1>
@@ -393,23 +517,28 @@ function Editor({ photo, reset, orbit }: ReviewProps & { orbit: boolean }) {
 export default function Capture() {
   const params = new URLSearchParams(location.search)
   const embedded = window !== parent && params.has('pair')
-  const [mode, setMode] = useState<CaptureMode>(params.get('mode') === 'room' ? 'room' : params.get('mode') === 'orbit' ? 'orbit' : 'photo')
+  const [mode, setMode] = useState<CaptureMode>(params.get('mode') === 'room' ? 'room' : params.get('mode') === 'orbit' ? 'orbit' : params.get('mode') === 'model' ? 'model' : 'photo')
   const [saved, setSaved] = useState(mode === 'room' && params.has('saved'))
   const [photo, setPhoto] = useState<Blob>()
+  const [captured, setCaptured] = useState<CapturedObject>()
   const close = () => tellTour('veduta:cancel-capture')
-  const reset = () => setPhoto(undefined)
+  const reset = () => { setPhoto(undefined); setCaptured(undefined) }
   return <main className={'capture' + (embedded ? ' paired' : '')} onKeyDown={e => { if (embedded && e.key === 'Escape') close() }}>
     <section>
       <div className="cap-line"><strong>VEDUTA &nbsp; / &nbsp; {mode === 'room' ? 'ROOM' : 'OBJECT'} STUDIO</strong>
         {embedded && <button aria-label="Close" onClick={close}>×</button>}
       </div>
-      {!embedded ? <Phone ticket={location.hash.slice(1)} mode={mode} /> : photo ?
-        mode === 'room' ? <RoomPreview photo={photo} reset={reset} /> : <Editor photo={photo} reset={reset} orbit={mode === 'orbit'} /> :
+      {!embedded ? <Phone ticket={location.hash.slice(1)} mode={mode} /> : captured ?
+        <DimensionsStep object={captured} onCancel={() => setCaptured(undefined)} /> : photo ?
+        mode === 'room' ? <RoomPreview photo={photo} reset={reset} /> : mode === 'model' ?
+          <ModelStage file={photo} reset={reset} onReady={setCaptured} /> :
+          <Editor photo={photo} reset={reset} orbit={mode === 'orbit'} onReady={setCaptured} /> :
         <>
-          <h1>{saved ? 'Room panorama' : mode === 'room' ? 'Capture room' : 'Add an object'}</h1>
+          <h1>{saved ? 'Room panorama' : mode === 'room' ? 'Capture room' : 'Scan furniture'}</h1>
           {mode === 'room' ? <strong>{params.get('room')}</strong> : <div className="cap-modes">
             <button aria-pressed={mode === 'photo'} onClick={() => setMode('photo')}>Single photo</button>
             <button aria-pressed={mode === 'orbit'} onClick={() => setMode('orbit')}>360° video</button>
+            <button aria-pressed={mode === 'model'} onClick={() => setMode('model')}>3D scan file (GLB)</button>
           </div>}
           {saved ? <SavedRoom replace={() => setSaved(false)} /> : <Pairing key={mode} mode={mode} receive={setPhoto} />}
         </>}

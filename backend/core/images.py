@@ -17,6 +17,12 @@ except ImportError:  # pragma: no cover
 def _open(data: bytes) -> Image.Image:
     img = Image.open(io.BytesIO(data))
     img = ImageOps.exif_transpose(img)  # apply the phone's rotation so "up" is up
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+        # a see-through background (common on agents' PNG floor plans) is paper, not black
+        img = img.convert("RGBA")
+        paper = Image.new("RGBA", img.size, "white")
+        paper.alpha_composite(img)
+        img = paper
     return img.convert("RGB")
 
 

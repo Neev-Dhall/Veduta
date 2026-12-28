@@ -136,7 +136,7 @@
       // how deep the wall is here, from the wall either side of the opening
       let deep = 0; for (const e of [horiz ? x - 2 : y - 2, horiz ? x + w + 1 : y + h + 1]) { let d = 0; for (let q = 0; q < Math.ceil(0.5 / cs); q++) { const c = horiz ? at(e, side < 0 ? y + q : y + h - 1 - q) : at(side < 0 ? x + q : x + w - 1 - q, e); if (c !== 1) break; d++; } deep = Math.max(deep, d); }
       const type = room ? room.type : "other", st = (room && look.rooms && look.rooms[room.id]) || {}, wt = st.window_type;
-      const style = windowStyle(type, st, len, look);
+      const style = windowStyle(room, look, len);
       const door = (onto && len >= 0.75) || wt === "full" || (wt == null && len > 2.6 && ["living", "dining", "kitchen", "bedroom"].includes(type) && look.trimDark);
       const head = Math.min(H - 0.22, door ? 2.25 : wt === "sash" ? 2.4 : 2.2), sill = door ? 0 : style.wet ? 1.15 : type === "kitchen" ? 1.08 : type === "bedroom" || type === "study" ? 0.78 : 0.6;
       return { rect: r, horiz, len, side, room: room ? room.id : null, deep: Math.max(1, deep) * cs, sill, head, door: !!door, dress: style.dress, cloth: style.color, sash: wt === "sash" || (wt == null && look.ceiling === "cornice" && !door) };
@@ -145,7 +145,7 @@
       const room = P.rooms.find((r) => r.id === opening.roomId) || P.rooms.find((r) => r.name === opening.roomName);
       if (!room || ["hall", "terrace"].includes(room.type)) return null;
       const [x, y, w, h] = opening.rect, horiz = w >= h, len = Math.max(w, h) * cs, st = (look.rooms && look.rooms[room.id]) || {}, wt = st.window_type;
-      const style = windowStyle(room.type, st, len, look), horizontalWall = opening.wallSide % 2 === 0;
+      const style = windowStyle(room, look, len), horizontalWall = opening.wallSide % 2 === 0;
       let onto = false;
       for (let k = 0; k < (horizontalWall ? w : h) && !onto; k++) {
         let left = false;
@@ -173,11 +173,12 @@
     return windows.concat(extras);
   }
 
-  function windowStyle(type, st, len, look) {
-    const wet = type === "bathroom" || type === "utility", cloth = !wet && type !== "kitchen" && type !== "hall" && len >= 0.55, said = st.curtains;
+  function windowStyle(room, look, len) {
+    const type = room ? room.type : "other", st = (room && look && look.rooms && look.rooms[room.id]) || {};
+    const wet = type === "bathroom" || type === "utility";
     return {
       wet,
-      dress: ["none", "curtains", "blinds", "shutters"].includes(said) ? said : cloth ? "curtains" : wet || type === "kitchen" ? "blinds" : "none",
+      dress: windowDress(room, look, len),
       color: T.Look.hex(st.curtain_color) || look.curtain,
     };
   }

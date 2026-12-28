@@ -1020,6 +1020,8 @@ def test_an_expanded_storey_stays_off_the_other_storeys():
     assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
     f, r = plan["fixtures"][0], next(r for r in up if r["id"] == "bathroom")
     assert r["x"] < f["x"] + f["width"] / 2 < r["x"] + r["width"], (f, r)
+    bx, by = (f["box"][0] + f["box"][2]) / 2, (f["box"][1] + f["box"][3]) / 2
+    assert r["box"][0] < bx < r["box"][2] and r["box"][1] < by < r["box"][3], (f, r)
 
 
 def test_storeys_stay_apart_when_the_whole_sheet_is_brought_together():

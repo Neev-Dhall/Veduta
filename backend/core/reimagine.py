@@ -262,7 +262,7 @@ def make_google_reimagine(model: str | None = None, timeout_s: float = 120) -> C
             remaining = deadline - time.monotonic()
             timeout_ms = int(min(120, timeout_s, remaining - 5) * 1000)
             if timeout_ms <= 0:
-                raise TimeoutError("Fal took too long to reimagine the room. Please try again.")
+                raise TimeoutError("Google took too long to reimagine the room. Please try again.")
             response = client.models.generate_content(
                 model=m,
                 contents=[*images, types.Part.from_text(text=arguments["prompt"])],

@@ -797,8 +797,20 @@ def test_gemini_reimagine_uses_shared_deadline_for_call_timeouts(monkeypatch):
     assert result["model"] == "first"
     assert timeouts == [120_000, 85_000]
 
+    def call_with_exhausted_budget(call, render, urls, models, prompts, deadline=None):
+        now[0] = deadline - 4
+        return call(models[0], {"prompt": prompts["full"]})
 
-def test_reimagine_endpoint_says_when_fal_takes_too_long(tmp_path):
+    monkeypatch.setattr(reimagine, "reimagine_with", call_with_exhausted_budget)
+    with pytest.raises(TimeoutError, match="Google took too long to reimagine the room"):
+        reimagine.make_google_reimagine(model="first", timeout_s=120)(_jpeg((1, 2, 3)), None, "room")
+
+
+@pytest.mark.parametrize("message", [
+    "Fal took too long to reimagine the room. Please try again.",
+    "Google took too long to reimagine the room. Please try again.",
+])
+def test_reimagine_endpoint_maps_provider_timeout(tmp_path, message):
     import base64
 
     from fastapi.testclient import TestClient
@@ -806,11 +818,11 @@ def test_reimagine_endpoint_says_when_fal_takes_too_long(tmp_path):
     from core.storage import Store
 
     def too_long(*a):
-        raise TimeoutError("Fal took too long to reimagine the room. Please try again.")
+        raise TimeoutError(message)
     client = TestClient(create_app(Store(tmp_path, {}), lambda j, p: None, demo_match, reimagine_fn=too_long))
     data = "data:image/jpeg;base64," + base64.b64encode(_jpeg((1, 2, 3))).decode()
     r = client.post("/reimagine", json={"render": data})
-    assert r.status_code == 504 and "too long" in r.json()["detail"]
+    assert r.status_code == 504 and r.json()["detail"] == message
 
 
 def test_reimagine_endpoint_says_when_fal_refuses_the_key(tmp_path):

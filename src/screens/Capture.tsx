@@ -264,10 +264,20 @@ function DimensionsStep({ object, onCancel }: { object: CapturedObject; onCancel
   const initial = (value: number) => Math.max(1, Math.min(500, Math.round(value * 100) || 1))
   const estimate = { w: initial(object.estimate.w), d: initial(object.estimate.d), h: initial(object.estimate.h) }
   const [values, setValues] = useState(estimate)
+  const [status, setStatus] = useState('')
+  useEffect(() => {
+    function message(e: MessageEvent) {
+      if (e.origin === location.origin && e.source === parent && e.data?.type === 'veduta:no-fit')
+        setStatus("This piece doesn't fit here. Try a bigger room or check its size.")
+    }
+    window.addEventListener('message', message)
+    return () => window.removeEventListener('message', message)
+  }, [])
   return <>
     <h1>Enter measured size</h1>
     {object.source === 'model' && <p>{object.name} · estimated bounding size {estimate.w} × {estimate.d} × {estimate.h} cm</p>}
     <p>Enter the real width, depth and height. Each measurement must be 1–500 cm.</p>
+    {status && <p role="status">{status}</p>}
     <form onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget

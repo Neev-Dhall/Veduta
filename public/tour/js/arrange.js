@@ -107,8 +107,9 @@
       function openCapture() {
         T.captureObject(root, (opts) => {
           setOn(true);
-          addPiece("photoObject", opts);
+          const placed = addPiece("photoObject", opts);
           panel.scrollTop = 0;
+          return placed;
         });
       }
       capture.addEventListener("click", openCapture);
@@ -329,12 +330,19 @@
             if (value > score) { x = tx; z = tz; score = value; }
           }
         }
-        if (x === null) { x = v.x; z = v.z; }
+        if (x === null) {
+          if (type === "photoObject") {
+            note.textContent = "This piece doesn't fit here. Try a bigger room or check its size.";
+            return false;
+          }
+          x = v.x; z = v.z;
+        }
         const room = roomOf(x / s, z / s) || o.roomAt();
         const rot = rotationAt(x, z);
         place(Object.assign({ room: room ? room.id : (P.rooms[0] || {}).id, type, x: +(x / s).toFixed(1), y: +(z / s).toFixed(1), rot }, clone(opts)));
         if (type === "photoObject") o.lookAt(x, opts.h / 2, z);
         tip.hidden = true;
+        return true;
       }
       function duplicate() {
         if (!sel) return;

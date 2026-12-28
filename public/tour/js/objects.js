@@ -254,10 +254,14 @@
       const asset = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
       assets.set(asset, images);
       assetSources.set(asset, msg.views || msg.src);
-      dialog.close();
       const size = Object.fromEntries(["w", "d", "h"].map(key => [key, Math.max(0.01, Math.min(5, msg.size[key]))]));
-      place({ asset, name: typeof msg.name === "string" ? msg.name.slice(0, 40) : "Scanned furniture",
+      const placed = place({ asset, name: typeof msg.name === "string" ? msg.name.slice(0, 40) : "Scanned furniture",
         source: msg.source, w: size.w, depth: size.d, h: size.h, elev: 0 });
+      if (placed === false) {
+        frame.contentWindow?.postMessage({ type: "veduta:no-fit" }, location.origin);
+        return;
+      }
+      dialog.close();
     }
     window.addEventListener("message", handle);
     dialog.addEventListener("close", () => {

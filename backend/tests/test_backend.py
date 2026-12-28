@@ -1203,6 +1203,19 @@ def test_equal_room_count_storeys_with_larger_scale_keep_their_gaps():
     assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
 
 
+def test_a_sparse_storey_outlined_at_a_smaller_scale_gets_its_written_sizes():
+    # upstairs rooms fill under 30 % of the rectangle round them, but nothing on the sheet is a caption
+    def room(name, x, y, w, d, floor, left, k):
+        return {"name": name, "box_2d": [40 + y * k, left + x * k, 40 + (y + d) * k, left + (x + w) * k], "width_m": w, "depth_m": d, "floor": floor}
+    ground = [room("Kitchen", 0, 0, 5, 5, 0, 30, 40), room("Living room", 5, 0, 5, 5, 0, 30, 40), room("Dining room", 0, 5, 5, 5, 0, 30, 40),
+              room("Study", 5, 5, 5, 5, 0, 30, 40), room("Hall", 0, 10, 10, 3, 0, 30, 40)]
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, 24), room("Bedroom 2", 10, 0, 3, 3, 1, 520, 24), room("Bathroom", 0, 9, 2, 2.5, 1, 520, 24)]
+    r = {x["name"]: x for x in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    for name, w, d in [("Kitchen", 5, 5), ("Bedroom 1", 4, 3), ("Bedroom 2", 3, 3), ("Bathroom", 2, 2.5)]:
+        assert abs(r[name]["width"] - w) < 0.25 and abs(r[name]["depth"] - d) < 0.25, (name, r[name])
+    assert abs(r["Bedroom 2"]["x"] - r["Bedroom 1"]["x"] - 10) < 0.3 and abs(r["Bathroom"]["y"] - r["Bedroom 1"]["y"] - 9) < 0.3, r
+
+
 @pytest.mark.parametrize("k", [20, 28])
 def test_an_outlined_storey_keeps_its_gaps_when_another_is_boxed_by_its_names(k):
     # upstairs boxes are round the room names, far apart; downstairs is outlined, with real 1 m gaps and an unsized hall

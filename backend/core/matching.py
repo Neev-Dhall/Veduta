@@ -258,7 +258,11 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
         rescale(floor)
     kx, ky = _caption_scale(boxed, mx, my)
     captioned = min(kx, ky) < 0.95
-    if captioned and not outlined:   # (with a storey outlined, only the others need bringing together, one by one below)
+    if not captioned:
+        for floor in own:
+            if floor not in outlined:
+                rescale(floor)
+    elif not outlined:   # (with a storey outlined, only the others need bringing together, one by one below)
         # The boxes are round the room names, not the rooms: each room goes on its caption at its written size,
         # at the scale that brings the rooms together, and its box becomes where that puts it on the drawing.
         mx, my = mx * kx, my * ky

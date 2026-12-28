@@ -182,7 +182,7 @@ try {
   await pair.getByText("Place in room").click();
   await fillSize(pair, { w: 50, d: 30, h: 70 });
   await shot("dimensions-photo");
-  await pair.getByText("Place in room").click();
+  await pair.locator("form button[type=submit]").click();
   await walk.getByText("Teal vase").waitFor();
   const [before] = await objects();
   assert.equal(before.source, "photo");
@@ -226,7 +226,7 @@ try {
   await pair.locator("input[type=file]").setInputFiles(file);
   await pair.getByText("Place in room").click();
   await fillSize(pair, { w: 50, d: 30, h: 70 });
-  await pair.getByText("Place in room").click();
+  await pair.locator("form button[type=submit]").click();
   await walk.locator(".ar-sel").waitFor();
   assert.equal((await objects()).length, 2);
   assert.deepEqual(errors, []);
@@ -256,7 +256,7 @@ try {
   await pair.getByText("Place in room").click();
   await fillSize(pair, { w: 50, d: 30, h: 70 });
   await shot("dimensions-photo-same-device");
-  await pair.getByText("Place in room").click();
+  await pair.locator("form button[type=submit]").click();
   await walk.getByText("Photo object").waitFor();
   const [photoPiece] = await objects();
   await assertWorldSize(photoPiece, { w: 0.5, d: 0.3, h: 0.7 });

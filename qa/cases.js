@@ -56,6 +56,14 @@ export const CASES = [
     photos: "mayfair", planImage: true, furnish: "mock",
   },
   {
+    id: "outbuildings-offset", title: "House with outbuildings that barely face it", note: "garage facing the hall's front door, garage a metre past the living room, garden cabin facing a window",
+    plan: { width: 20, depth: 19, rooms: [
+      R("hall", "Hall", 6, 7, 2, 7), R("living", "Living room", 2, 7, 4, 4), R("kitchen", "Kitchen", 2, 11, 4, 3), R("bed1", "Bedroom 1", 8, 7, 4, 3.5), R("bath", "Bathroom", 8, 10.5, 4, 3.5),
+      R("garage", "Garage", 5.5, 0, 3, 4), R("garage2", "Garage 2", 0, 16, 3, 3), R("cabin", "Garden Cabin", 16, 7, 3.5, 3.5),
+    ] },
+    photos: "none", planImage: false,
+  },
+  {
     id: "outbuildings", title: "House with a garage, a shed and an annexe drawn apart from it", note: "garage straight across a drive, shed off one corner, two-room annexe behind; reached by paths outside",
     plan: { width: 17, depth: 16.5, rooms: [R("hall", "Hall", 4, 0, 2, 7), R("living", "Living room", 0, 0, 4, 4), R("kitchen", "Kitchen", 0, 4, 4, 3), R("bed1", "Bedroom 1", 6, 0, 4, 3.5), R("bath", "Bathroom", 6, 3.5, 4, 3.5), R("garage", "Garage", 14, 1, 3, 5.5), R("shed", "Garden shed", 12, 9.5, 2.5, 2.5), R("annexe", "Annexe", 1, 11.5, 4.5, 4), R("annexe-shower", "Annexe shower room", 5.5, 11.5, 2, 2.5)] },
     photos: "none", planImage: false,

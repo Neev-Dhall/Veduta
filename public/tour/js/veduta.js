@@ -504,19 +504,21 @@
       // (a piece that's mostly ordinary rooms is part of the house, measured too far from the rest of it)
       const apart = new Set([...size.keys()].filter((m) => m !== house[0] && on0.filter((i) => main[i] === m && !rooms[i].pathed && APART.test(rooms[i].name)).length * 2 >= size.get(m)));
       const box = (r) => [Math.floor(r.px[0] / CELL), Math.floor(r.px[1] / CELL), Math.ceil(r.px[2] / CELL), Math.ceil(r.px[3] / CELL)];
-      const W = Math.max(2 * rad + 2, Math.round(1.5 / cm)), pairs = [];
+      const W = Math.max(2 * rad + 2, Math.round(1.5 / cm)), least = Math.max(2 * rad + 2, Math.ceil(slimPx / CELL) + 2), pairs = [];
       for (const vi of on0) if (apart.has(main[vi])) for (const ui of on0) if (main[ui] === house[0] || (rooms[ui].pathed && main[ui] !== main[vi])) {
         const [ux0, uy0, ux1, uy1] = box(rooms[ui]), [vx0, vy0, vx1, vy1] = box(rooms[vi]);
         const dx = Math.max(vx0 - ux1, ux0 - vx1), dy = Math.max(vy0 - uy1, uy0 - vy1), ox = Math.min(ux1, vx1) - Math.max(ux0, vx0), oy = Math.min(uy1, vy1) - Math.max(uy0, vy0);
         const far = Math.max(dx, 0) + Math.max(dy, 0); if (far < 1 || far * cm > 40) continue;
-        const w = Math.min(W, ux1 - ux0, uy1 - uy0, vx1 - vx0, vy1 - vy0), legs = [];
-        if (dx > 0 && oy >= w) { const y = Math.max(uy0, vy0) + ((oy - w) >> 1); legs.push([Math.min(ux1, vx1), y, Math.max(ux0, vx0), y + w]); }
-        else if (dy > 0 && ox >= w) { const x = Math.max(ux0, vx0) + ((ox - w) >> 1); legs.push([x, Math.min(uy1, vy1), x + w, Math.max(uy0, vy0)]); }
-        else if (dx > 0 && dy > 0) {
-          const right = vx0 >= ux1, below = vy0 >= uy1, x = right ? vx0 : vx1 - w, y = below ? uy1 - w : uy0;
-          legs.push(right ? [ux1, y, x + w, y + w] : [x, y, ux0, y + w], below ? [x, uy1, x + w, vy0] : [x, vy1, x + w, uy0]);
-        } else continue;
-        pairs.push({ far, vi, legs, ends: [box(rooms[ui]), box(rooms[vi])] });
+        const w = Math.min(W, ux1 - ux0, uy1 - uy0, vx1 - vx0, vy1 - vy0); if (w < least) continue;
+        const add = (...legs) => pairs.push({ far, vi, legs, ends: [box(rooms[ui]), box(rooms[vi])] });
+        if (dx > 0 && oy >= least) { const k = Math.min(w, oy), y = Math.max(uy0, vy0) + ((oy - k) >> 1); add([Math.min(ux1, vx1), y, Math.max(ux0, vx0), y + k]); }
+        else if (dy > 0 && ox >= least) { const k = Math.min(w, ox), x = Math.max(ux0, vx0) + ((ox - k) >> 1); add([x, Math.min(uy1, vy1), x + k, Math.max(uy0, vy0)]); }
+        // round a corner: out of one building's side, then up or down to the other (or along its edge, where they barely overlap)
+        else for (const [[ax0, ay0, ax1, ay1], [bx0, by0, bx1, by1]] of [[box(rooms[ui]), box(rooms[vi])], [box(rooms[vi]), box(rooms[ui])]]) {
+          const right = bx0 + bx1 > ax0 + ax1, below = by0 + by1 > ay0 + ay1, x = right ? Math.max(bx0, ax1) : Math.min(bx1, ax0) - w, y = below ? Math.min(ay1, by0) - w : Math.max(ay0, by1);
+          if (x < bx0 || x + w > bx1 || y < ay0 || y + w > ay1) continue;
+          add(...[right ? [ax1, y, x + w, y + w] : [x, y, ax0, y + w], below ? [x, y + w, x + w, by0] : [x, by1, x + w, y]].filter(([, y0, , y1]) => y1 > y0));
+        }
       }
       // open ground, but for the walls of the two buildings themselves (a closed front door's stands just outside its hall): they stay, and the doorway is cut through them
       const skin = Math.ceil(0.35 / cm), byWall = (ends, x, y) => ends.some(([x0, y0, x1, y1]) => x >= x0 - skin && x < x1 + skin && y >= y0 - skin && y < y1 + skin);

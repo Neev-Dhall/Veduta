@@ -13,14 +13,14 @@
     travertine: { size: 2.4, maps: "col nrm rgh", mean: "#e6dac5", rough: 1, bump: 0.6 },
     porcelain: { size: 2.4, maps: "col nrm rgh", mean: "#d3cfc7", rough: 1, bump: 0.6 },
     paving: { size: 2.4, maps: "col nrm rgh", mean: "#8f8f8c", rough: 1, bump: 1 },
-    linen: { size: 0.271, maps: "col nrm", tint: true, rough: 0.94, bump: 0.7 },
-    velvet: { size: 0.284, maps: "col nrm", tint: true, rough: 0.78, bump: 0.5 },
-    boucle: { size: 0.2, maps: "col nrm", tint: true, rough: 0.97, bump: 0.9 },
-    carpet: { size: 0.27, maps: "col nrm", tint: true, rough: 1, bump: 1 },
+    linen: { size: 0.271, maps: "col nrm", tint: true, rough: 0.94, bump: 1.15 },
+    velvet: { size: 0.284, maps: "col nrm", tint: true, rough: 0.78, bump: 0.8 },
+    boucle: { size: 0.2, maps: "col nrm", tint: true, rough: 0.97, bump: 1.4 },
+    carpet: { size: 0.27, maps: "col nrm", tint: true, rough: 1, bump: 1.5 },
     leather: { size: 0.4, maps: "col nrm", tint: true, rough: 0.52, bump: 0.7 },
     timber: { size: 0.5, maps: "col nrm", tint: true, rough: 0.5, bump: 0.35 },
     "timber-dark": { size: 0.9, maps: "col nrm", tint: true, rough: 0.42, bump: 0.3 },
-    plaster: { size: 1.6, maps: "nrm", tint: true, rough: 0.93, bump: 0.45 },
+    plaster: { size: 1.6, maps: "nrm", tint: true, rough: 0.93, bump: 0.65 },
   };
   const images = new Map();
   const picture = (name) => {

@@ -28,9 +28,30 @@
     const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
     const px = ctx.getImageData(0, 0, w, h).data, N = w * h;
     const dark = new Uint8Array(N), line = new Uint8Array(N), tint = new Uint8Array(N);
+    // The page isn't always white: brochure plans are printed on grey, cream or coloured paper, often with
+    // coloured walls. The paper is the commonest colour on the sheet; everything is read relative to it, so
+    // paper counts as white and ink is judged by how much darker than the paper it is in any one channel.
+    let pr = 255, pg = 255, pb = 255;
+    {
+      const bins = new Uint32Array(4096);
+      for (let i = 0; i < N; i++) bins[((px[i * 4] >> 4) << 8) | ((px[i * 4 + 1] >> 4) << 4) | (px[i * 4 + 2] >> 4)]++;
+      let top = 0; for (let k = 1; k < 4096; k++) if (bins[k] > bins[top]) top = k;
+      let n = 0, sr = 0, sg = 0, sb = 0;
+      for (let i = 0; i < N; i++) if ((((px[i * 4] >> 4) << 8) | ((px[i * 4 + 1] >> 4) << 4) | (px[i * 4 + 2] >> 4)) === top) { n++; sr += px[i * 4]; sg += px[i * 4 + 1]; sb += px[i * 4 + 2]; }
+      if (n) { pr = sr / n; pg = sg / n; pb = sb / n; }
+    }
+    // (white or near-white paper is left exactly as drawn; paper too dark to tell ink from is as well)
+    const paper = Math.min(pr, pg, pb) < 236 && pr + pg + pb > 380;
     for (let i = 0; i < N; i++) {
-      const r = px[i * 4], g2 = px[i * 4 + 1], b = px[i * 4 + 2], s = r + g2 + b;
-      dark[i] = s < 330 ? 1 : 0; line[i] = s < 600 ? 1 : 0;
+      let r = px[i * 4], g2 = px[i * 4 + 1], b = px[i * 4 + 2], s = r + g2 + b;
+      // (grey or black ink dark enough to be a wall on white paper is one on any paper; coloured shading is not)
+      const raw = Math.max(r, g2, b) - Math.min(r, g2, b) <= 24 ? s : 765;
+      if (paper) {
+        const fr = Math.min(1, r / pr), fg = Math.min(1, g2 / pg), fb = Math.min(1, b / pb);
+        r = fr * 255; g2 = fg * 255; b = fb * 255;
+        s = (r + g2 + b + 765 * Math.min(fr, fg, fb)) / 2;
+      }
+      dark[i] = Math.min(s, raw) < 330 ? 1 : 0; line[i] = s < 600 ? 1 : 0;
       // coloured room fills (many plans tint rooms) count as indoors
       tint[i] = s >= 600 && s < 742 && Math.max(r, g2, b) - Math.min(r, g2, b) > 10 ? 1 : 0;
     }
@@ -128,7 +149,7 @@
     const thickSum = new Float64Array(nComp);
     for (let i = 0; i < N; i++) if (wall[i]) thickSum[wc.lab[i]] += thick[i];
     // (short is fine on the building's outline: a pier between two windows is short and belongs there)
-    const stray = (k) => (Math.max(bx1[k] - bx0[k], by1[k] - by0[k]) + 1 < wallPx * 4 && !onOutline(k)) || thickSum[k] / wc.sizes[k] < wallPx * 0.7;
+    const stray = (k) => (Math.max(bx1[k] - bx0[k], by1[k] - by0[k]) + 1 < wallPx * 4 && !onOutline(k)) || (thickSum[k] / wc.sizes[k] < wallPx * 0.7 && Math.max(bx1[k] - bx0[k], by1[k] - by0[k]) + 1 < wallPx * 8);
     for (let i = 0; i < N; i++) if (wall[i] && (wc.sizes[wc.lab[i]] < 60 || solid(wc.lab[i]) || stray(wc.lab[i]))) wall[i] = 0;
     // Smooth the walls' outlines: anti-aliased edges trace as little steps, and every step would become a sliver
     // of wall in 3D (thin vertical streaks). Fill notches, then shave bumps, a couple of pixels deep.
@@ -203,9 +224,45 @@
         for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < N && back[j] < 0 && outside[j]) { back[j] = d; q2.push(j); }
       }
       // whatever the flood reached only through a doorway is indoors after all
-      let sealed = 0;
-      for (let i = 0; i < N; i++) if (outside[i] && back[i] < 0) { outside[i] = 0; sealed++; }
-      void sealed;
+      const shut = new Uint8Array(N);
+      for (let i = 0; i < N; i++) if (outside[i] && back[i] < 0) { outside[i] = 0; shut[i] = 1; }
+      // ...unless it's the strip of paper between two drawings. A sheet often shows each storey side by side, a
+      // doorway's width apart or less, and that strip must not become a corridor from one storey to the next.
+      // Each storey is its own piece of ink (walls, windows and door leaves all touch), so a strip that has one
+      // drawing on one side and a different drawing on another is between drawings, not inside one.
+      const ink = components(line, w, h, true), walls = new Uint32Array(ink.sizes.length);
+      for (let i = 0; i < N; i++) if (wall[i] && line[i]) walls[ink.lab[i]]++;
+      let most = 0; for (const n of walls) if (n > most) most = n;
+      const drawing = (i) => (line[i] && walls[ink.lab[i]] > most * 0.2 ? ink.lab[i] : -1);
+      if (walls.filter((n) => n > most * 0.2).length > 1) {
+        // the drawing each pixel sees first looking left, right, up and down
+        const see = [new Int32Array(N), new Int32Array(N), new Int32Array(N), new Int32Array(N)];
+        for (let y = 0; y < h; y++) {
+          let last = -1; for (let x = 0; x < w; x++) { const i = y * w + x, d = drawing(i); if (d >= 0) last = d; see[0][i] = last; }
+          last = -1; for (let x = w - 1; x >= 0; x--) { const i = y * w + x, d = drawing(i); if (d >= 0) last = d; see[1][i] = last; }
+        }
+        for (let x = 0; x < w; x++) {
+          let last = -1; for (let y = 0; y < h; y++) { const i = y * w + x, d = drawing(i); if (d >= 0) last = d; see[2][i] = last; }
+          last = -1; for (let y = h - 1; y >= 0; y--) { const i = y * w + x, d = drawing(i); if (d >= 0) last = d; see[3][i] = last; }
+        }
+        // (the strip is no wider than the doorways just closed, or the flood would have run down it, though it
+        // may turn corners between staggered storeys; a room whose own outline is in several pieces, broken by
+        // open archways, is wider than that both ways)
+        const sc = components(shut, w, h, false), between = new Uint32Array(sc.sizes.length);
+        const x0 = new Int32Array(sc.sizes.length).fill(w), x1 = new Int32Array(sc.sizes.length), y0 = new Int32Array(sc.sizes.length).fill(h), y1 = new Int32Array(sc.sizes.length);
+        for (let i = 0; i < N; i++) {
+          if (!shut[i]) continue;
+          const k = sc.lab[i], x = i % w, y = (i / w) | 0;
+          if (x < x0[k]) x0[k] = x; if (x > x1[k]) x1[k] = x; if (y < y0[k]) y0[k] = y; if (y > y1[k]) y1[k] = y;
+          let first = -1, mixed = 0;
+          for (const s of see) { const d = s[i]; if (d < 0) continue; if (first < 0) first = d; else if (d !== first) mixed = 1; }
+          between[sc.lab[i]] += mixed;
+        }
+        for (let i = 0; i < N; i++) {
+          const k = sc.lab[i];
+          if (shut[i] && between[k] > sc.sizes[k] * 0.5 && (Math.min(x1[k] - x0[k], y1[k] - y0[k]) <= R * 2 + 2 || sc.sizes[k] <= (R + 1) * (x1[k] - x0[k] + y1[k] - y0[k]))) outside[i] = 1;
+        }
+      }
     }
     // 2 px cells: 1 wall, 2 indoor floor, 0 outside
     const CELL = 2, GW = Math.floor(w / CELL), GH = Math.floor(h / CELL), g = new Uint8Array(GW * GH);
@@ -217,19 +274,21 @@
       }
       g[y * GW + x] = nw >= 2 ? 1 : nin >= 2 ? 2 : 0;
     }
-    // keep only the building: the largest connected block of walls and floor
+    // keep only the building: the largest connected block of walls and floor, and any other block of a similar
+    // size (another storey drawn beside it), but not keys, logos or outbuildings
     const bc = components(g.map((v) => (v >= 1 ? 1 : 0)), GW, GH, true);
     let big = 0; bc.sizes.forEach((s, k) => { if (s > bc.sizes[big]) big = k; });
-    for (let i = 0; i < g.length; i++) if (g[i] && bc.lab[i] !== big) g[i] = 0;
+    for (let i = 0; i < g.length; i++) if (g[i] && bc.sizes[bc.lab[i]] < bc.sizes[big] * 0.25) g[i] = 0;
     return { w, h, scale, GW, GH, CELL, g, canvas: c, wallPx };
   }
 
   // The spaces the walls enclose, with doorways closed off: walls are thickened by about half a doorway, so a
   // room's openings seal and each room becomes its own patch of floor. Bathrooms, en suites and WCs are small,
   // fully walled spaces, which is exactly what this finds well (and what a rough box round them gets wrong).
-  function enclosedSpaces(tr, mpp) {
+  // (reach: how far the walls are thickened, in metres; a little more when the scale is only an estimate)
+  function enclosedSpaces(tr, mpp, reach = 0.5) {
     const { GW, GH, CELL, g } = tr;
-    const k = Math.max(1, Math.min(40, Math.round(0.5 / (CELL * mpp))));
+    const k = Math.max(1, Math.min(40, Math.round(reach / (CELL * mpp))));
     const sealed = new Uint8Array(GW * GH);
     for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
       if (g[y * GW + x] !== 1) continue;

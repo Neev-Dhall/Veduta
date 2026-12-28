@@ -1,5 +1,7 @@
 // Node 22.18+: node qa/blueprint.mjs
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
 import { CASES } from "./cases.js";
 import { blueprint, detectRooms, traceId } from "../src/lib/blueprint.ts";
 import { tidyPlan } from "../src/lib/tidyPlan.ts";
@@ -36,7 +38,7 @@ const context = { fillRect() {}, drawImage() {}, getImageData: () => ({ data }) 
 globalThis.document = { createElement: () => ({ getContext: () => context }) };
 assert.deepEqual((await detectRooms(image)).rooms, []);
 for (let y = 30; y < 370; y++) for (let x = 30; x < 610; x++) {
-  if (x < 40 || x >= 600 || y < 40 || y >= 360 || (x >= 315 && x < 325 && Math.abs(y - 200) > 24)) {
+  if (x < 40 || x >= 600 || y < 40 || y >= 360 || (x >= 315 && x < 325 && Math.abs(y - 200) > 13)) {
     const p = (y * 640 + x) * 4;
     data.fill(0, p, p + 3);
   }
@@ -44,4 +46,148 @@ for (let y = 30; y < 370; y++) for (let x = 30; x < 610; x++) {
 const result = await detectRooms(image);
 assert.equal(result.rooms.length, 2);
 assert(blueprint(result.rooms, result.metres, 640 / 400));
-console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank and divided raster plans.`);
+
+// Rectangle-only (synthetic) plans must keep a toilet in every bathroom, WC and cloakroom.
+const tourWin = { Tour: { on() {}, emit() {}, register() {}, uploadsInternals: {}, roomAtPoint: () => null }, TOUR_CONFIG: {}, addEventListener() {} };
+const tourCtx = { window: tourWin, document: { createElement: () => ({ getContext: () => null }), querySelector: () => null, querySelectorAll: () => [] }, location: { search: "" }, URLSearchParams, console: { ...console, info() {}, warn() {} }, Math, Set, Map, Array, Object, Number, String, Boolean, RegExp, JSON, Float32Array, Uint8Array, Int32Array, Uint32Array, Uint16Array, isFinite, isNaN, parseFloat, parseInt, Promise, setTimeout, clearTimeout };
+for (const filePath of ["trace.js", "look.js", "interior.js", "uploads.js", "veduta.js"]) {
+  vm.runInNewContext(fs.readFileSync(new URL(`../public/tour/js/${filePath}`, import.meta.url), "utf8"), tourCtx, { filename: filePath });
+}
+for (const c of CASES) {
+  const prop = await tourWin.Tour.fromVeduta({ projectId: c.id, title: c.title, plan: c.plan, photos: {}, planImage: null, planIsImage: false });
+  for (const r of prop.rooms) {
+    if (r.type !== "bathroom") continue;
+    const types = prop.furnishing.filter((f) => f.room === r.id).map((f) => f.type);
+    assert(types.includes("wc"), `${c.id} ${r.id} (${r.name}) missing wc: ${JSON.stringify(types)}`);
+    if (c.id === "terrace-house" && r.id === "wc") {
+      assert(types.includes("vanity"), `terrace-house wc missing vanity: ${JSON.stringify(types)}`);
+      assert(!types.includes("shower"), `terrace-house wc should not have shower: ${JSON.stringify(types)}`);
+    }
+  }
+}
+// Storeys drawn side by side on one sheet: rooms on different floors are not joined, rooms on the same floor are.
+{
+  const room = (id, name, x, floor) => ({ id, name, x, y: 0, width: 4, depth: 4, floor });
+  const prop = await tourWin.Tour.fromVeduta({
+    projectId: "two-storeys", title: "Two storeys",
+    plan: { width: 16, depth: 4, rooms: [room("kitchen", "Kitchen", 0, 0), room("hall", "Hall", 4, 0), room("landing", "Landing", 8, 1), room("bed", "Bedroom 1", 12, 1)] },
+    photos: {}, planImage: null, planIsImage: false,
+  });
+  const links = Object.fromEntries(prop.rooms.map((r) => [r.id, r.links.map((l) => l.to).sort().join()]));
+  assert.deepEqual(links, { kitchen: "hall", hall: "kitchen", landing: "bed", bed: "landing" }, `storeys joined: ${JSON.stringify(links)}`);
+}
+
+// An unlabelled landing found by the trace takes the storey of the labelled room next to it.
+{
+  const GW = 20, GH = 10, CELL = 10, g = new Uint8Array(GW * GH).fill(2);
+  for (let y = 0; y < GH; y++) g[y * GW + 8] = g[y * GW + 9] = 0;
+  const room = (id, x0, x1, floor) => ({ id, name: id, type: "bedroom", px: [x0, 0, x1, 100], area: (x1 - x0) * 100, src: { id, name: id, x: 0, y: 0, width: 3, depth: 3, floor } });
+  const rooms = [room("lounge", 0, 80, 0), room("bed", 140, 200, 1)];
+  assert.equal(tourWin.Tour.vedutaInternals.addUnnamedSpaces({ GW, GH, CELL, g }, rooms, 0.03), 1);
+  assert.equal(rooms[2].src.floor, 1, "landing beside an upstairs bedroom should be upstairs");
+}
+
+// A store sharing less wall with the hall than a full doorway needs gets one slim doorway, not a second one elsewhere; nor does a full one on a coarse grid.
+{
+  const CELL = 2;
+  for (const [cm, share] of [[0.08, 0.77], [0.11, 0.83], [0.12, 0.88], [0.22, 1.35]]) {
+    const mpp = cm / CELL, GW = Math.ceil(10 / cm), GH = Math.ceil(8 / cm), g = new Uint8Array(GW * GH).fill(1);
+    const rooms = [["hall", 1, 3, 4, 4.5], ["store", 4 - share, 4.5, 6, 6.5], ["living", 4, 1, 9, 4.5]].map(([type, x0, y0, x1, y1]) => ({ id: type, name: type, type, src: {}, px: [x0, y0, x1, y1].map((v) => v / mpp), area: ((x1 - x0) * (y1 - y0)) / mpp / mpp }));
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      const px = (x + 0.5) * CELL, py = (y + 0.5) * CELL, wall = Math.max(0.06, cm / 2) / mpp;
+      if (rooms.some(({ px: [x0, y0, x1, y1] }) => px > x0 + wall && px < x1 - wall && py > y0 + wall && py < y1 - wall)) g[y * GW + x] = 0;
+    }
+    assert.equal(tourWin.Tour.vedutaInternals.ensureConnected({ GW, GH, CELL, g }, rooms, mpp), 2, `${share} m of shared wall at ${cm} m a cell: hall to store and hall to living should be the only doorways cut`);
+  }
+}
+
+// On rectangle-only plans the outside walls are one cell thick: a doorway at the end of a short shared wall must not open them.
+for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (const flip of [false, true]) {
+  const I = tourWin.Tour.vedutaInternals, at = (id, name, x, y, width, depth) => (flip ? { id, name, x: y, y: x, width: depth, depth: width, floor: 0 } : { id, name, x, y, width, depth, floor: 0 });
+  const plan = { width: flip ? 4 : 9, depth: flip ? 9 : 4, rooms: [at("hall", "Hall", 0, 0, 3 + off, 2), at("store", "Store", 3 + off - share, 2, 3, 2)] };
+  const rooms = plan.rooms.map((r) => ({ id: r.id, name: r.name, type: I.typeOf(r.name), src: r })), { tr, mpp } = I.syntheticModel(plan, rooms), before = tr.g.slice();
+  I.ensureConnected(tr, rooms, mpp);
+  const gap = tr.g.some((v, i) => v === 2 && before[i] === 1 && [i - 1, i + 1, i - tr.GW, i + tr.GW].some((j) => tr.g[j] === 0));
+  assert.ok(!gap, `${share} m of shared wall${flip ? ", turned" : ""}: the doorway should not leave a gap to the outside`);
+}
+
+// Compact bathrooms on rectangle-only plans must keep a toilet and basin (never a bare shower, or bath/shower without a toilet).
+{
+  const room = (id, name, x, y, width, depth) => ({ id, name, x, y, width, depth });
+  for (const [w, d, upright] of [[1.2, 2.2, true], [1.3, 2.4, true], [1.4, 1.9, true], [1.5, 2.2, true], [1.7, 1.9, true], [1.9, 1.4, false], [1.9, 2.4, false], [2.2, 2.5, false],
+    [1.2, 1.9, false], [1.2, 2.4, false], [1.3, 2.4, false], [2.4, 1.2, true], [2.0, 1.3, true], [1.1, 1.8, false], [1.1, 2.4, false], [2.4, 1.1, true]]) {   // from 1.2 x 1.9 on these have a door in each short wall
+    const rooms = upright ? [room("hall", "Hall", 0, 0, 1.2, 6), room("bath", "Bathroom", 1.2, 1, w, d), room("bed", "Bedroom", 1.2 + w, 0, 4, 6)]
+      : [room("hall", "Hall", 0, 0, 6, 1.2), room("bath", "Bathroom", 1, 1.2, w, d), room("bed", "Bedroom", 0, 1.2 + d, 6, 4)];
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "compact-bath", title: "Compact bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });
+    const types = prop.furnishing.filter((f) => f.room === "bath" && f.type !== "towels").map((f) => f.type);
+    assert(types.includes("wc") && types.includes("vanity"), `${w} x ${d} m pass-through bathroom should have a toilet and basin: ${JSON.stringify(types)}`);
+  }
+  // 1.0 m-wide pass-through bathrooms over 2 m long cannot fit a WC beside the 0.44 m walk path, so they keep a walkable slimline basin instead of ending up empty.
+  for (const [w, d, upright] of [[1.0, 2.1, false], [1.0, 2.4, false], [1.9, 1.0, true], [2.4, 1.0, true]]) {
+    const rooms = upright ? [room("hall", "Hall", 0, 0, 1.2, 6), room("bath", "Bathroom", 1.2, 1, w, d), room("bed", "Bedroom", 1.2 + w, 0, 4, 6)]
+      : [room("hall", "Hall", 0, 0, 6, 1.2), room("bath", "Bathroom", 1, 1.2, w, d), room("bed", "Bedroom", 0, 1.2 + d, 6, 4)];
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "narrow-bath", title: "Narrow pass-through bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });
+    const items = prop.furnishing.filter((f) => f.room === "bath");
+    const basin = items.find((f) => f.type === "vanity");
+    assert(basin && basin.d <= 0.4, `${w} x ${d} m pass-through bathroom should have a slimline basin: ${JSON.stringify(items.map((f) => ({ type: f.type, d: f.d })))}`);
+  }
+  for (const w of [1.2, 1.4, 1.6, 1.8, 2.0, 2.4]) for (const d of [1.2, 1.4, 1.8, 2.2, 2.4]) for (const upright of [true, false]) {
+    const rooms = upright ? [room("hall", "Hall", 0, 0, 1.5, 6), room("bath", "Bathroom", 1.5, 0, w, d), room("bed", "Bedroom", 1.5, d, 4, 6 - d)]
+      : [room("hall", "Hall", 0, 0, 6, 1.5), room("bath", "Bathroom", 0, 1.5, w, d), room("bed", "Bedroom", w, 1.5, 6 - w, 4)];
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "single-door-bath", title: "Single-door bathroom", plan: { width: 8, depth: 8, rooms }, photos: {}, planImage: null, planIsImage: false });
+    const types = prop.furnishing.filter((f) => f.room === "bath" && f.type !== "towels").map((f) => f.type);
+    assert(types.includes("wc") && types.includes("vanity"), `${w} x ${d} m single-door bathroom should have a toilet and basin: ${JSON.stringify(types)}`);
+  }
+}
+
+// A vanity with a mirror must not hang over a window (neither from stock bathroom layout nor from photo-settled placement).
+{
+  const I = tourWin.Tour.vedutaInternals;
+  const checkMirrorClear = (prop, label) => {
+    const grid = I.gridOf(prop.model), mpp = grid.mpp;
+    for (const f of prop.furnishing.filter((x) => x.type === "vanity" && x.mirror !== false)) {
+      const r = prop.rooms.find((x) => x.id === f.room);
+      const xs = r.outline.map((p) => p[0]), ys = r.outline.map((p) => p[1]);
+      const S = tourWin.Tour.Interior.survey(Object.assign({}, r, { px: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }), grid);
+      const s = [0, 270, 180, 90].indexOf(((Math.round((f.rot || 0) / 90) * 90) % 360 + 360) % 360);
+      if (s < 0) continue;
+      const t = s % 2 ? (f.y - Math.min(...ys)) * mpp : (f.x - Math.min(...xs)) * mpp, hw = (f.len || 1.4) / 2 - 0.06;
+      const hit = S.walls[s].windows.some(([wa, wb]) => Math.min(wb, t + hw) > Math.max(wa, t - hw));
+      assert(!hit, `${label} (${r.id}): vanity mirror overlaps window on wall ${s}`);
+    }
+  };
+  for (const c of CASES) {
+    const prop = await tourWin.Tour.fromVeduta({ projectId: c.id, title: c.title, plan: c.plan, photos: {}, planImage: null, planIsImage: false });
+    checkMirrorClear(prop, c.id);
+    if (c.id === "bungalow") {
+      const grid = I.gridOf(prop.model), bath = prop.rooms.find((r) => r.id === "bath");
+      const xs = bath.outline.map((p) => p[0]), ys = bath.outline.map((p) => p[1]);
+      const px = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      const placed = I.furnishRoom(Object.assign({}, bath, { px }), null, [
+        { room: "bath", type: "bath", x: px[0] + (px[2] - px[0]) * 0.5, y: px[1] + (px[3] - px[1]) * 0.15, rot: 0, len: 1.6 },
+        { room: "bath", type: "vanity", x: px[0] + (px[2] - px[0]) * 0.5, y: px[1] + (px[3] - px[1]) * 0.9, rot: 180, len: 1.0 },
+      ], grid);
+      assert(placed.some((x) => x.type === "vanity"), "bungalow photo-settled bathroom should keep its vanity");
+      checkMirrorClear(Object.assign({}, prop, { furnishing: placed }), "bungalow-photo");
+    }
+  }
+}
+
+// Keeping the basin's mirror off a window must not cost the room its bath: the basin goes by the window, without a mirror.
+{
+  const I = tourWin.Tour.vedutaInternals, C = 2, mpp = 0.025, W = 2.3, D = 2.05, off = 2;
+  const at = (x, y) => {
+    const X = (Math.floor(x / C) + 0.5) * C * mpp - off, Y = (Math.floor(y / C) + 0.5) * C * mpp - off;
+    if (X <= 0 && Y > 0.1 && Y < 0.9) return X > -0.12 ? 3 : 2;   // the door, on the left, and the hall beyond
+    if (X < -0.12 || Y < -0.12 || X > W + 0.12 || Y > D + 0.12) return 0;
+    if (X > 0 && X < W && Y > 0 && Y < D) return 2;
+    return X >= W && Y > 0.75 && Y < 1.85 ? 0 : 1;   // the window, on the right
+  };
+  const p = (v) => (v + off) / mpp, piece = (type, x, y, rot, more) => ({ room: "b", type, x: p(x), y: p(y), rot, ...more });
+  const placed = I.furnishRoom({ id: "b", name: "Bathroom", type: "bathroom", px: [p(0), p(0), p(W), p(D)] }, null, [
+    piece("wc", 0.7, 1.45, 270), piece("vanity", 2.1, 1.15, 180, { len: 0.9 }), piece("bath", 0.85, 0.75, 270, { len: 1.6 }),
+  ], { mpp, cell: C, at });
+  assert.equal(placed.map((it) => it.type).sort().join(), "bath,vanity,wc", "a basin moved to keep its mirror should not push the bath out");
+  assert.equal(placed.find((it) => it.type === "vanity").mirror, false, "the basin by the window should have no mirror");
+}
+console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

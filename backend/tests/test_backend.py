@@ -170,6 +170,20 @@ def test_build_failure_is_reported(tmp_path):
     assert s["state"] == "failed" and "failed" in s["error"]
 
 
+def test_a_sheet_that_is_not_a_floor_plan_is_refused():
+    raw = {"plan": {"is_floor_plan": False, "width_m": 10, "depth_m": 10,
+                    "rooms": [{"name": "Kitchen/Dining/Living", "box_2d": [0, 0, 1000, 1000], "width_m": 5, "depth_m": 8}]}, "photos": []}
+    with pytest.raises(ValueError, match="doesn't look like a floor plan"):
+        normalize(raw, [])
+
+
+def test_rooms_keep_their_storey():
+    room = lambda name, x, floor: {"name": name, "box_2d": [0, x, 500, x + 400], "width_m": 4, "depth_m": 4, "floor": floor}  # noqa: E731
+    raw = {"plan": {"width_m": 9, "depth_m": 4, "rooms": [room("Kitchen", 0, 0), room("Bedroom 1", 500, 1), room("Store", 500, "up")]}, "photos": []}
+    floors = {r["name"]: r.get("floor") for r in normalize(raw, [])["plan"]["rooms"]}
+    assert floors == {"Kitchen": 0, "Bedroom 1": 1, "Store": None}
+
+
 def test_matching_request_shape():
     """match_photos_claude builds one request with the plan, every photo and a forced tool call."""
     from core import matching
@@ -803,3 +817,200 @@ def test_fal_reimagine_through_fake_fal(monkeypatch):
     assert out == {"image": redone, "unchanged": False, "model": reimagine.DEFAULT_MODEL}
     model, args, timeout = seen[0]
     assert len(args["image_urls"]) == 2 and "a white island" in args["prompt"] and 0 < timeout <= 100
+
+
+def test_transparent_floor_plan_is_put_on_white_paper():
+    """Agents' PNG plans often have a see-through background; it must reach the model as paper, not black."""
+    from core.images import prepare_floor_plan
+
+    for mode, ink in (("LA", (0, 255)), ("RGBA", (0, 0, 0, 255))):
+        img = Image.new(mode, (200, 100), (0,) * len(ink))  # fully transparent sheet
+        for x in range(20, 180):
+            img.putpixel((x, 50), ink)  # one black wall
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        jpeg, media = prepare_floor_plan(buf.getvalue(), "plan.png", "image/png")
+        out = np.asarray(Image.open(io.BytesIO(jpeg)).convert("L"))
+        assert media == "image/jpeg"
+        assert out[10, 100] > 240, mode  # paper is white
+        assert out[50, 100] < 60, mode  # the wall is still dark
+
+
+def test_rooms_boxed_by_their_captions_are_brought_together():
+    # a 2 x 2 grid of 4 m rooms on an 8 m sheet, but the boxes are only round the names in the middle of each room
+    def room(name, cx, cy):
+        return {"name": name, "box_2d": [cy - 40, cx - 60, cy + 40, cx + 60], "width_m": 4, "depth_m": 4}
+    raw = {"plan": {"rooms": [room("Kitchen", 250, 250), room("Living room", 750, 250), room("Bedroom 1", 250, 750), room("Bedroom 2", 750, 750)]}, "photos": []}
+    plan = normalize(raw, [])["plan"]
+    assert plan["width"] < 9 and plan["depth"] < 9, plan
+    assert all(abs(r["width"] - 4) < 0.3 and abs(r["depth"] - 4) < 0.3 for r in plan["rooms"]), plan["rooms"]
+
+
+def test_rooms_boxed_properly_are_left_where_they_are():
+    def room(name, x, y):
+        return {"name": name, "box_2d": [y, x, y + 480, x + 480], "width_m": 4, "depth_m": 4}
+    raw = {"plan": {"rooms": [room("Kitchen", 10, 10), room("Living room", 510, 10), room("Bedroom 1", 10, 510), room("Bedroom 2", 510, 510)]}, "photos": []}
+    rooms = {r["id"]: r for r in normalize(raw, [])["plan"]["rooms"]}
+    assert abs(rooms["living-room"]["x"] - 4.1) < 0.3 and abs(rooms["bedroom-2"]["y"] - 4.1) < 0.3, rooms
+
+
+def test_a_row_of_captioned_rooms_keeps_its_depth():
+    # names boxed in the middle of three 4 m rooms side by side: closing the gaps across must not flatten the row
+    def room(name, cx):
+        return {"name": name, "box_2d": [440, cx - 30, 560, cx + 30], "width_m": 4, "depth_m": 4}
+    rooms = normalize({"plan": {"rooms": [room("Kitchen", 150), room("Living room", 500), room("Bedroom", 850)]}, "photos": []}, [])["plan"]["rooms"]
+    assert len(rooms) == 3 and all(abs(r["depth"] - 4) < 0.3 for r in rooms), rooms
+
+
+def test_storeys_drawn_far_apart_keep_their_boxes():
+    def room(name, x, y, floor):
+        return {"name": name, "box_2d": [y, x, y + 150, x + 150], "width_m": 4, "depth_m": 4, "floor": floor}
+    raw = {"plan": {"rooms": [room("Kitchen", 10, 10, 0), room("Living room", 160, 10, 0), room("Bedroom 1", 690, 840, 1), room("Bedroom 2", 840, 840, 1)]}, "photos": []}
+    rooms = {r["id"]: r for r in normalize(raw, [])["plan"]["rooms"]}
+    assert rooms["kitchen"]["box"] == [0.01, 0.01, 0.16, 0.16] and rooms["bedroom-2"]["box"] == [0.84, 0.84, 0.99, 0.99], rooms
+
+
+def test_rooms_without_a_floor_count_as_ground_floor():
+    # two dense pairs far apart on one storey: the same plan whether or not the model wrote floor 0 on all of them
+    def room(name, x, y, **floor):
+        return {"name": name, "box_2d": [y - 15, x - 30, y + 15, x + 30], "width_m": 4, "depth_m": 4, **floor}
+    def plan(**floor):
+        rooms = [room("Kitchen", 120, 120, floor=0), room("Hall", 240, 120, floor=0), room("Bedroom 1", 760, 880, **floor), room("Bedroom 2", 880, 880, **floor)]
+        return [{k: v for k, v in r.items() if k != "floor"} for r in normalize({"plan": {"rooms": rooms}, "photos": []}, [])["plan"]["rooms"]]
+    assert plan() == plan(floor=0)
+
+
+def test_captioned_rooms_near_the_edge_of_the_sheet_keep_their_size():
+    def room(name, cx, cy):
+        return {"name": name, "box_2d": [cy - 60, cx - 30, cy + 60, cx + 30], "width_m": 4, "depth_m": 4}
+    for spots in ([(150, 150), (500, 150), (850, 150)], [(150, 150), (850, 150), (150, 850), (850, 850)]):
+        raw = {"plan": {"rooms": [room(f"Room {i}", *at) for i, at in enumerate(spots)]}, "photos": []}
+        rooms = normalize(raw, [])["plan"]["rooms"]
+        assert all(abs(r["width"] - 4) < 0.5 and abs(r["depth"] - 4) < 0.5 for r in rooms), rooms
+        assert all(0 <= v <= 1 for r in rooms for v in r["box"]), rooms
+
+
+def test_well_boxed_storey_does_not_hide_a_scattered_storey():
+    # Ground floor: 4 well-boxed 5 x 5 m rooms in a tight 2 x 2 grid (100 m^2 filling 100 m^2).
+    # First floor: 3 caption-boxed 3 x 3 m rooms scattered 8.5 m apart (27 m^2 across 132 m^2).
+    # Combined coverage is 127 / 232 = 55% (>= 50%), so a sheet-wide check alone misses the first floor.
+    ground = [
+        {"name": "Kitchen", "box_2d": [50, 50, 250, 250], "width_m": 5, "depth_m": 5, "floor": 0},
+        {"name": "Living room", "box_2d": [50, 250, 250, 450], "width_m": 5, "depth_m": 5, "floor": 0},
+        {"name": "Dining room", "box_2d": [250, 50, 450, 250], "width_m": 5, "depth_m": 5, "floor": 0},
+        {"name": "Study", "box_2d": [250, 250, 450, 450], "width_m": 5, "depth_m": 5, "floor": 0},
+    ]
+    first = [
+        {"name": "Bedroom 1", "box_2d": [105, 560, 135, 600], "width_m": 3, "depth_m": 3, "floor": 1},
+        {"name": "Bedroom 2", "box_2d": [105, 900, 135, 940], "width_m": 3, "depth_m": 3, "floor": 1},
+        {"name": "Bedroom 3", "box_2d": [445, 560, 475, 600], "width_m": 3, "depth_m": 3, "floor": 1},
+    ]
+    rooms = {r["id"]: r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    # Ground floor keeps its boxes and 5 x 5 m dimensions untouched
+    assert rooms["kitchen"]["box"] == [0.05, 0.05, 0.25, 0.25], rooms["kitchen"]
+    assert all(abs(rooms[k]["width"] - 5) < 0.3 and abs(rooms[k]["depth"] - 5) < 0.3 for k in ("kitchen", "living-room", "dining-room", "study"))
+    # First floor rooms are brought together at their written 3 x 3 m size
+    f1 = [rooms[k] for k in ("bedroom-1", "bedroom-2", "bedroom-3")]
+    assert all(abs(r["width"] - 3) < 0.3 and abs(r["depth"] - 3) < 0.3 for r in f1), f1
+    span_x = max(r["x"] + r["width"] for r in f1) - min(r["x"] for r in f1)
+    span_y = max(r["y"] + r["depth"] for r in f1) - min(r["y"] for r in f1)
+    assert span_x < 7.0 and span_y < 7.0, (span_x, span_y, f1)
+
+
+def test_caption_boxed_storey_expands_when_other_storey_sets_sheet_scale():
+    # Ground floor: 4 well-boxed 4 x 4 m rooms (sets true sheet scale 20 m x 20 m).
+    # First floor: 3 caption-boxed 4 x 4 m rooms already centered at true room spacing (200 units = 4 m).
+    ground = [
+        {"name": "Kitchen", "box_2d": [50, 50, 250, 250], "width_m": 4, "depth_m": 4, "floor": 0},
+        {"name": "Living room", "box_2d": [50, 250, 250, 450], "width_m": 4, "depth_m": 4, "floor": 0},
+        {"name": "Dining room", "box_2d": [250, 50, 450, 250], "width_m": 4, "depth_m": 4, "floor": 0},
+        {"name": "Study", "box_2d": [250, 250, 450, 450], "width_m": 4, "depth_m": 4, "floor": 0},
+    ]
+    first = [
+        {"name": "Bedroom 1", "box_2d": [130, 620, 170, 680], "width_m": 4, "depth_m": 4, "floor": 1},
+        {"name": "Bedroom 2", "box_2d": [130, 820, 170, 880], "width_m": 4, "depth_m": 4, "floor": 1},
+        {"name": "Bedroom 3", "box_2d": [330, 620, 370, 680], "width_m": 4, "depth_m": 4, "floor": 1},
+    ]
+    rooms = {r["id"]: r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    assert rooms["kitchen"]["box"] == [0.05, 0.05, 0.25, 0.25]
+    f1 = [rooms[k] for k in ("bedroom-1", "bedroom-2", "bedroom-3")]
+    assert all(abs(r["width"] - 4) < 0.3 and abs(r["depth"] - 4) < 0.3 for r in f1), f1
+
+
+def test_two_scattered_storeys_with_different_spacing_both_close_up():
+    # Ground floor captions are 150 units apart; first floor captions are 300 units apart (wider scatter).
+    # Whole-sheet shrink stops when the ground floor meets, then per-storey repair closes the first floor too.
+    def cap(name, cx, cy, floor):
+        return {"name": name, "box_2d": [cy - 20, cx - 25, cy + 20, cx + 25], "width_m": 4, "depth_m": 4, "floor": floor}
+    rooms_in = [
+        cap("Kitchen", 120, 150, 0), cap("Living room", 270, 150, 0), cap("Dining room", 120, 300, 0),
+        cap("Bedroom 1", 600, 150, 1), cap("Bedroom 2", 900, 150, 1), cap("Bedroom 3", 600, 450, 1),
+    ]
+    rooms = {r["id"]: r for r in normalize({"plan": {"rooms": rooms_in}, "photos": []}, [])["plan"]["rooms"]}
+    for ids in (("kitchen", "living-room", "dining-room"), ("bedroom-1", "bedroom-2", "bedroom-3")):
+        grp = [rooms[k] for k in ids]
+        assert all(abs(r["width"] - 4) < 0.4 and abs(r["depth"] - 4) < 0.4 for r in grp), grp
+        span_x = max(r["x"] + r["width"] for r in grp) - min(r["x"] for r in grp)
+        span_y = max(r["y"] + r["depth"] for r in grp) - min(r["y"] for r in grp)
+        assert span_x < 9.0 and span_y < 9.0, (ids, span_x, span_y, grp)
+
+
+def test_well_boxed_sparse_storey_stays_where_it_is_drawn():
+    def room(name, x, y, size, floor):
+        return {"name": name, "box_2d": [y, x, y + size * 40, x + size * 40], "width_m": size, "depth_m": size, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 5, 0), room("Living room", 250, 50, 5, 0), room("Dining room", 50, 250, 5, 0), room("Study", 250, 250, 5, 0)]
+    first = [room("Bedroom 1", 560, 50, 3, 1), room("Bedroom 2", 860, 50, 3, 1), room("Bedroom 3", 560, 350, 3, 1)]
+    rooms = {r["id"]: r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    assert rooms["bedroom-1"]["box"] == [0.56, 0.05, 0.68, 0.17] and rooms["bedroom-2"]["box"] == [0.86, 0.05, 0.98, 0.17], rooms
+
+
+def test_fixtures_move_with_the_rooms_of_a_scattered_storey():
+    def room(name, x, y, w, d, size, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": size, "depth_m": size, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 200, 200, 5, 0), room("Living room", 250, 50, 200, 200, 5, 0),
+              room("Dining room", 50, 250, 200, 200, 5, 0), room("Study", 250, 250, 200, 200, 5, 0)]
+    first = [room("Bedroom 1", 560, 105, 40, 30, 3, 1), room("Bathroom", 900, 105, 40, 30, 3, 1), room("Bedroom 2", 560, 445, 40, 30, 3, 1)]
+    fixtures = [{"type": "bath", "room": "Bathroom", "box_2d": [90, 930, 120, 970]}, {"type": "bed", "room": "Bedroom 2", "box_2d": [440, 550, 500, 600]},
+                {"type": "island", "room": "Kitchen", "box_2d": [120, 120, 160, 200]}]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    rooms = {r["id"]: r for r in plan["rooms"]}
+    for f in plan["fixtures"]:
+        r, cx, cy = rooms[f["room"]], f["x"] + f["width"] / 2, f["y"] + f["depth"] / 2
+        assert r["x"] < cx < r["x"] + r["width"] and r["y"] < cy < r["y"] + r["depth"], (f, r)
+
+
+def test_an_expanded_storey_stays_off_the_other_storeys():
+    # upstairs names written near the gap between the drawings: at full size the rooms would reach over the ground floor
+    def room(name, x, y, w, d, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": 4, "depth_m": 4, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 200, 200, 0), room("Living room", 250, 50, 200, 200, 0), room("Dining room", 50, 250, 200, 200, 0), room("Study", 250, 250, 200, 200, 0)]
+    first = [room("Bedroom 1", 470, 130, 60, 40, 1), room("Bathroom", 670, 130, 60, 40, 1), room("Bedroom 2", 470, 330, 60, 40, 1)]
+    bath = {"type": "bath", "room": "Bathroom", "box_2d": [130, 680, 160, 720]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bath]}, "photos": []}, [])["plan"]
+    up, down = ([r for r in plan["rooms"] if r["floor"] == n] for n in (1, 0))
+    assert all(abs(r["width"] - 4) < 0.3 and abs(r["depth"] - 4) < 0.3 for r in plan["rooms"]), plan["rooms"]
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+    f, r = plan["fixtures"][0], next(r for r in up if r["id"] == "bathroom")
+    assert r["x"] < f["x"] + f["width"] / 2 < r["x"] + r["width"], (f, r)
+
+
+def test_storeys_stay_apart_when_the_whole_sheet_is_brought_together():
+    def room(name, y0, x0, y1, x1, floor):
+        return {"name": name, "box_2d": [y0, x0, y1, x1], "width_m": 4, "depth_m": 4, "floor": floor}
+    rooms_in = [room("Kitchen", 50, 50, 230, 230, 0), room("Living room", 230, 50, 410, 230, 0), room("Dining room", 50, 230, 230, 410, 0), room("Study", 230, 230, 410, 410, 0),
+                room("Bedroom 1", 117, 454, 147, 510, 1), room("Bedroom 2", 350, 457, 380, 513, 1), room("Bedroom 3", 166, 736, 196, 792, 1), room("Bathroom", 269, 628, 299, 684, 1)]
+    rooms = normalize({"plan": {"rooms": rooms_in}, "photos": []}, [])["plan"]["rooms"]
+    up, down = ([r for r in rooms if r["floor"] == n] for n in (1, 0))
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), rooms
+
+
+def test_a_scattered_storey_with_wide_shallow_captions_is_brought_together():
+    # upstairs names run the full width of each 3 m room but only about half its depth
+    def room(name, x, y, w, d, size, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": size, "depth_m": size, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 200, 200, 5, 0), room("Living room", 250, 50, 200, 200, 5, 0),
+              room("Dining room", 50, 250, 200, 200, 5, 0), room("Study", 250, 250, 200, 200, 5, 0)]
+    first = [room("Bedroom 1", 520, 90, 120, 65, 3, 1), room("Bedroom 2", 860, 90, 120, 65, 3, 1), room("Bedroom 3", 520, 430, 120, 65, 3, 1)]
+    rooms = [r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"] if r["floor"] == 1]
+    assert all(abs(r["width"] - 3) < 0.3 and abs(r["depth"] - 3) < 0.3 for r in rooms), rooms
+    assert max(r["x"] + r["width"] for r in rooms) - min(r["x"] for r in rooms) < 7 and max(r["y"] + r["depth"] for r in rooms) - min(r["y"] for r in rooms) < 7, rooms

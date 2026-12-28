@@ -66,6 +66,25 @@
     const c = (m, off) => Math.round((m / mpp + off) / CELL);
     const boxes = rooms.map((r) => ({ r, x0: c(r.src.x, margin), y0: c(r.src.y, margin), x1: c(r.src.x + r.src.width, margin), y1: c(r.src.y + r.src.depth, margin) }));
     const set = (x, y, v) => { if (x >= 0 && y >= 0 && x < GW && y < GH) g[y * GW + x] = v; };
+    // Rooms read off a drawing are estimates and often run a little into each other. Left like that, each room's
+    // walls cut across its neighbour and leave slivers nobody can reach, so the room that loses the smaller share
+    // of its floor is cut back to the other's edge. A room drawn inside another (a cupboard in a hall) is left alone.
+    const least = Math.round(0.9 / cm), size = (b) => (b.x1 - b.x0) * (b.y1 - b.y0);
+    for (let pass = 0, moved = true; moved && pass < 4; pass++) {
+      moved = false;
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j], ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        if (ox <= 1 || oy <= 1 || ox * oy > 0.6 * Math.min(size(a), size(b))) continue;
+        const cuts = [];
+        for (const [u, v] of [[a, b], [b, a]]) for (const [lo, hi, o] of ox <= oy ? [["x0", "x1", ox]] : [["y0", "y1", oy]]) {   // across the shallower way in
+          const side = u[lo] + u[hi] < v[lo] + v[hi] ? hi : lo, to = side === hi ? v[lo] : v[hi];   // the side of u that faces v
+          const gone = Math.max(o, side === hi ? u[hi] - to : to - u[lo]), left = u[hi] - u[lo] - gone;   // everything past the neighbour's edge goes, not just the overlap
+          if (left >= least && (side === hi ? v[lo] > u[lo] : v[hi] < u[hi])) cuts.push({ u, side, to, loss: gone / (u[hi] - u[lo]) });
+        }
+        const cut = cuts.sort((p, q) => p.loss - q.loss)[0];
+        if (cut) { cut.u[cut.side] = cut.to; moved = true; }
+      }
+    }
     // floors, biggest first so rooms drawn inside others stay visible
     [...boxes].sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0)).forEach((b) => {
       for (let y = b.y0; y < b.y1; y++) for (let x = b.x0; x < b.x1; x++) set(x, y, FLOOR[b.r.type] || 2);
@@ -76,25 +95,64 @@
       for (let x = b.x0; x < b.x1; x++) { set(x, b.y0, 1); set(x, b.y1 - 1, 1); }
       for (let y = b.y0; y < b.y1; y++) { set(b.x0, y, 1); set(b.x1 - 1, y, 1); }
     });
-    const doorCells = Math.round(0.9 / cm), winCells = Math.round(1.3 / cm), gap = Math.round(3 / cm);
+    const doorCells = Math.round(0.9 / cm), winCells = Math.round(1.3 / cm);
     const floorOf = (b) => FLOOR[b.r.type] || 2;
-    // doorways where two rooms share at least a metre of wall
+    // doorways: avoid turning bathrooms, WCs, cupboards and bedrooms into multi-door pass-throughs
+    const isHall = (r) => r.type === "hall" || /\b(hall|hallway|landing|corridor|entry|foyer|vestibule)\b/i.test(r.name || "");
+    const isEnsuite = (r) => /en.?suite/i.test(r.name || "");
+    const isSingleDoor = (r) => r.type === "bathroom" || r.type === "wardrobe" || r.type === "utility" || /\b(wc|toilet|cloak|store|pantry|larder|dressing)\b/i.test(r.name || "");
+    const isPublic = (r) => isHall(r) || r.type === "living" || r.type === "kitchen" || r.type === "dining" || r.type === "terrace";
+    const edges = [];
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i], b = boxes[j];
+      if (storey(a.r) !== storey(b.r)) continue;   // upstairs drawn beside downstairs: no door between them
       const vert = Math.abs(a.x1 - b.x0) <= 1 || Math.abs(b.x1 - a.x0) <= 1;
       const horiz = Math.abs(a.y1 - b.y0) <= 1 || Math.abs(b.y1 - a.y0) <= 1;
       if (vert) {
         const lo = Math.max(a.y0, b.y0) + 2, hi = Math.min(a.y1, b.y1) - 2;
         if (hi - lo < doorCells + 2) continue;
         const mid = Math.round((lo + hi) / 2), xa = a.x1 <= b.x0 + 1 ? a.x1 - 1 : a.x0, xb = a.x1 <= b.x0 + 1 ? b.x0 : b.x1 - 1;
-        for (let y = mid - (doorCells >> 1); y < mid + (doorCells >> 1); y++) { set(xa, y, floorOf(a)); set(xb, y, floorOf(b)); }
+        edges.push({ i, j, a, b, span: hi - lo, cut: () => { for (let y = mid - (doorCells >> 1); y < mid + (doorCells >> 1); y++) { set(xa, y, floorOf(a)); set(xb, y, floorOf(b)); } } });
       } else if (horiz) {
         const lo = Math.max(a.x0, b.x0) + 2, hi = Math.min(a.x1, b.x1) - 2;
         if (hi - lo < doorCells + 2) continue;
         const mid = Math.round((lo + hi) / 2), ya = a.y1 <= b.y0 + 1 ? a.y1 - 1 : a.y0, yb = a.y1 <= b.y0 + 1 ? b.y0 : b.y1 - 1;
-        for (let x = mid - (doorCells >> 1); x < mid + (doorCells >> 1); x++) { set(x, ya, floorOf(a)); set(x, yb, floorOf(b)); }
+        edges.push({ i, j, a, b, span: hi - lo, cut: () => { for (let x = mid - (doorCells >> 1); x < mid + (doorCells >> 1); x++) { set(x, ya, floorOf(a)); set(x, yb, floorOf(b)); } } });
       }
     }
+    const chosen = new Set();
+    // 1. Public-to-public and hall-to-bedroom links (never bedroom-to-bedroom directly)
+    edges.forEach((e, idx) => {
+      const ra = e.a.r, rb = e.b.r;
+      if (isSingleDoor(ra) || isSingleDoor(rb)) return;
+      if (ra.type === "bedroom" && rb.type === "bedroom") return;
+      if (isPublic(ra) && isPublic(rb)) { chosen.add(idx); return; }
+      if (isHall(ra) || isHall(rb)) { chosen.add(idx); return; }
+    });
+    // 2. Bedrooms without a hall link connect to one adjacent public room (living/kitchen/dining)
+    boxes.forEach((b, idx) => {
+      if (b.r.type !== "bedroom") return;
+      const hasLink = [...chosen].some((k) => edges[k].i === idx || edges[k].j === idx);
+      if (hasLink) return;
+      const cands = edges.map((e, k) => ({ e, k, other: e.i === idx ? e.b.r : e.j === idx ? e.a.r : null })).filter((x) => x.other && isPublic(x.other) && x.other.type !== "terrace");
+      cands.sort((x, y) => y.e.span - x.e.span);
+      if (cands[0]) chosen.add(cands[0].k);
+    });
+    // 3. Single-door rooms (bathrooms, WCs, wardrobes, utilities) get ONE best doorway
+    boxes.forEach((b, idx) => {
+      if (!isSingleDoor(b.r)) return;
+      const already = [...chosen].some((k) => edges[k].i === idx || edges[k].j === idx);
+      if (already) return;
+      const cands = edges.map((e, k) => ({ e, k, other: e.i === idx ? e.b.r : e.j === idx ? e.a.r : null })).filter((x) => x.other && x.other.type !== "terrace");
+      const score = (other) => {
+        if (isEnsuite(b.r) || b.r.type === "wardrobe" || /dressing/i.test(b.r.name || "")) return other.type === "bedroom" ? 30 : isHall(other) ? 20 : 5;
+        if (b.r.type === "bathroom") return isHall(other) ? 40 : isPublic(other) ? 25 : other.type === "bedroom" ? 15 : 5;
+        return isHall(other) ? 35 : other.type === "kitchen" ? 30 : isPublic(other) ? 20 : 5;
+      };
+      cands.sort((x, y) => score(y.other) - score(x.other) || y.e.span - x.e.span);
+      if (cands[0]) chosen.add(cands[0].k);
+    });
+    chosen.forEach((k) => edges[k].cut());
     // windows on outside walls: wall cells with outside directly beyond them
     const outsideBeyond = (x, y, dx, dy) => { const nx = x + dx, ny = y + dy; return nx < 0 || ny < 0 || nx >= GW || ny >= GH || g[ny * GW + nx] === 0; };
     boxes.forEach((b) => {
@@ -388,6 +446,9 @@
   // often don't (the door is drawn shut, a label sits in the opening, the tracing closes a narrow gap). So:
   // walk outwards from the hall, and for each room that can't be reached, cut a doorway (0.85 m) through the
   // wall it shares with a room that can, preferring the hall, at a spot with clear floor on both sides.
+  // Which storey a room is on. A sheet with several floors is still built as one level, side by side, but
+  // nothing joins a room to one on another floor.
+  const storey = (r) => (r.src && Number.isInteger(r.src.floor) ? r.src.floor : 0);
   function ensureConnected(tr, rooms, mpp) {
     const { GW, GH, CELL, g } = tr, cm = CELL * mpp, rad = Math.max(1, Math.ceil(0.25 / cm));
     if (rooms.length < 2) return 0;
@@ -398,6 +459,7 @@
         for (let x = Math.max(0, Math.floor(x0 / CELL)); x < Math.min(GW, Math.ceil(x1 / CELL)); x++) owner[y * GW + x] = i;
     });
     const floor = (i) => g[i] !== 1 && (g[i] >= 2 || owner[i] >= 0);
+    const doorWay = new Set();   // cells up the middle of the doorways cut: a person fits, but the square check below can be too coarse to see it
     const walkable = () => {   // floor with room for a person
       const ok = new Uint8Array(GW * GH);
       for (let y = rad; y < GH - rad; y++) for (let x = rad; x < GW - rad; x++) {
@@ -405,9 +467,14 @@
         for (let dy = -rad; dy <= rad && f; dy++) for (let dx = -rad; dx <= rad; dx++) if (!floor((y + dy) * GW + x + dx)) { f = 0; break; }
         ok[y * GW + x] = f;
       }
+      doorWay.forEach((k) => { ok[k] = 1; });
       return ok;
     };
-    const startIdx = (() => { const hall = rooms.findIndex((r) => r.type === "hall"); return hall >= 0 ? hall : rooms.reduce((b, r, i) => (r.area > rooms[b].area ? i : b), 0); })();
+    // each storey is walked from its own hall or landing (or its biggest room). A hall with next to no floor a person
+    // can stand on (a lobby a metre square, nearly all walls) doesn't count: nothing on its floor could be joined to it.
+    const startOf = new Map(), stand = rooms.map(() => 0);
+    walkable().forEach((v, k) => { if (v && owner[k] >= 0) stand[owner[k]] += cm * cm; });
+    rooms.forEach((r, i) => { const k = storey(r), b = startOf.get(k), hall = (q) => rooms[q].type === "hall" && stand[q] >= 0.2; if (b === undefined || (hall(b) ? false : hall(i) || r.area > rooms[b].area)) startOf.set(k, i); });
     // Pieces of floor you can walk about on, and the main one in each room: badly measured rooms can have a stray wall
     // across them, and reaching the sliver on this side of it isn't reaching the room.
     const pieces = (ok) => {
@@ -418,10 +485,11 @@
         while (st.length) { const i = st.pop(), o = owner[i]; if (o >= 0) { share[o].set(n, (share[o].get(n) || 0) + 1); all[o]++; } for (const j of [i - 1, i + 1, i - GW, i + GW]) if (ok[j] && !id[j]) { id[j] = n; st.push(j); } }
       }
       share.forEach((m, i) => { let most = 0; for (const [k, v] of m) if (v > most) { most = v; main[i] = k; } });
-      const home = main[startIdx];
-      return { id, main, got: rooms.map((r, i) => i === startIdx || (all[i] > 0 && (share[i].get(home) || 0) >= all[i] * 0.35)) };
+      return { id, main, got: rooms.map((r, i) => { const start = startOf.get(storey(r)); return settled.has(i) || i === start || (all[i] > 0 && (share[i].get(main[start]) || 0) >= all[i] * 0.35); }) };
     };
-    const gapMax = 0.7 / mpp, farMax = 1.5 / mpp, doorPx = 0.85 / mpp, inPx = 0.45 / mpp;
+    const gapMax = 0.7 / mpp, nearMax = 1.5 / mpp, farMax = 3 / mpp, doorPx = 0.85 / mpp, slimPx = 0.6 / mpp, inPx = 0.45 / mpp;
+    const settled = new Set();   // rooms already joined up around an earlier start on their storey
+    const tried = new Set();   // a doorway that didn't get there (something else is in the way) isn't cut twice in the same spot
     let cut = 0;
     for (let round = 0; round < rooms.length * 2; round++) {
       const { id, main, got } = pieces(walkable());
@@ -432,7 +500,7 @@
       rooms.forEach((u, ui) => {
         if (got[ui]) return;
         rooms.forEach((v, vi) => {
-          if (!got[vi]) return;
+          if (!got[vi] || storey(u) !== storey(v)) return;
           const [ux0, uy0, ux1, uy1] = u.px, [vx0, vy0, vx1, vy1] = v.px;
           // side by side (a wall running up the plan between them), or one above the other
           const tries = [
@@ -440,27 +508,50 @@
             { horiz: true, gap: Math.max(vy0 - uy1, uy0 - vy1), lo: Math.max(ux0, vx0), hi: Math.min(ux1, vx1), a: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.min(uy1, vy0) : Math.min(vy1, uy0), b: uy1 <= vy0 + gapMax && uy1 < vy1 ? Math.max(uy1, vy0) : Math.max(vy1, uy0) },
           ];
           for (const t of tries) {
-            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < doorPx + 2 * CELL) continue;
+            if (t.gap > farMax || t.gap < -gapMax || t.hi - t.lo < slimPx + 2 * CELL) continue;
+            // (a porch or a cupboard can share less wall than a full doorway: it gets a slimmer one, when nothing wider is on offer)
+            const dw = Math.min(doorPx, t.hi - t.lo - 2 * CELL);
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
-            const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - doorPx) / 2;
+            const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - dw) / 2;
             const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
             let at = null, deep = [inPx, inPx];
             for (let d = 0; d <= half; d += CELL) for (const s of d ? [d, -d] : [0]) {
               const p = mid + s, da = reach(t.horiz, p, t.a, -1, first[0]), db = reach(t.horiz, p, t.b, 1, first[1]);
               if (da !== null && db !== null && (at === null || da + db < deep[0] + deep[1] - CELL)) { at = p; deep = [da, db]; }
             }
-            // a short passage where the rooms were measured too far apart, but only if there's nothing nearer; and people
+            // a passage (up to 3 m: an unlabelled hall or stairs between them) where the rooms were measured too far apart, but only if there's nothing nearer, and one over 1.5 m only as a last resort; and people
             // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
-            const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0);
-            if (!best || score > best.score) best = { score, t, deep, at: at !== null ? at : mid };
+            const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0) - (t.gap > nearMax ? 2000 : 0) - (dw < doorPx ? 100 : 0);
+            const spot = at !== null ? at : mid, key = `${ui} ${vi} ${t.horiz} ${Math.round(spot / CELL)}`;
+            // a passage across open space mustn't run through a room on another storey (storeys are drawn side by side)
+            let through = false;
+            if (t.gap > 0) for (let q = t.a; q <= t.b && !through; q += CELL) for (let w = spot - dw / 2; w <= spot + dw / 2; w += CELL) {
+              const cx = Math.floor((t.horiz ? w : q) / CELL), cy = Math.floor((t.horiz ? q : w) / CELL), o = cx < 0 || cy < 0 || cx >= GW || cy >= GH ? -1 : owner[cy * GW + cx];
+              if (o >= 0 && storey(rooms[o]) !== storey(u)) { through = true; break; }
+            }
+            if (through) continue;
+            if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key, dw, clear: at !== null };
           }
         });
       });
-      if (!best) break;   // an unreached room touches no reached one: leave it (the plan button still jumps there)
-      const { t, at, deep } = best, a = t.a - deep[0], b = t.b + deep[1];
-      const [x0, x1, y0, y1] = t.horiz ? [at - doorPx / 2, at + doorPx / 2, a, b] : [a, b, at - doorPx / 2, at + doorPx / 2];
+      if (!best) {
+        // Nothing left touches what's been reached. The rooms still out may be a group of their own (an annexe, or the
+        // house itself when the start was a garden drawn apart from it): join them to each other from their own start.
+        const out = rooms.map((r, i) => i).filter((i) => !got[i]), on = (k) => out.filter((i) => storey(rooms[i]) === k);
+        const first = out.find((i) => on(storey(rooms[i])).length > 1);   // a single room on its own stays as it is (the plan button still jumps there)
+        if (first === undefined) break;
+        const k = storey(rooms[first]), next = on(k).sort((p, q) => (rooms[q].type === "hall" && stand[q] >= 0.2) - (rooms[p].type === "hall" && stand[p] >= 0.2) || rooms[q].area - rooms[p].area)[0];
+        got.forEach((v, i) => { if (v && storey(rooms[i]) === k) settled.add(i); });
+        startOf.set(k, next);
+        continue;
+      }
+      tried.add(best.key);
+      const { t, at, deep, dw } = best, a = t.a - deep[0], b = t.b + deep[1];
+      const s0 = at - dw / 2, s1 = at + dw / 2 - 0.01;   // ending on a cell's edge mustn't open the next cell: that can be the outside wall
+      const [x0, x1, y0, y1] = t.horiz ? [s0, s1, a, b] : [a, b, s0, s1];
       for (let y = Math.max(0, Math.floor(y0 / CELL)); y <= Math.min(GH - 1, Math.floor(y1 / CELL)); y++)
         for (let x = Math.max(0, Math.floor(x0 / CELL)); x <= Math.min(GW - 1, Math.floor(x1 / CELL)); x++) g[y * GW + x] = 2;
+      if (best.clear) for (let q = Math.floor(a / CELL); q <= Math.floor(b / CELL); q++) doorWay.add(t.horiz ? q * GW + Math.floor(at / CELL) : Math.floor(at / CELL) * GW + q);
       if (t.gap > 0) {   // walls down both sides of it where it crosses open space
         const k = Math.max(2, Math.round(0.1 / cm)), at2 = (x, y) => { const i = y * GW + x; if (x >= 0 && y >= 0 && x < GW && y < GH && g[i] === 0 && owner[i] < 0) g[i] = 1; };
         const [cx0, cx1, cy0, cy1] = [x0, x1, y0, y1].map((v) => Math.floor(v / CELL));
@@ -536,8 +627,11 @@
       if (area < 1.2 || Math.min(w, d) < 0.9 || area / (w * d) < 0.55) continue;
       const k = rooms.filter((r) => r.auto).length + 1, id = `hall-${k}`;
       const px = [x0 * CELL, y0 * CELL, (x1 + 1) * CELL, (y1 + 1) * CELL];
+      // on a sheet with several floors it belongs to the storey of the labelled room nearest to it
+      const gap = (r) => Math.max(0, r.px[0] - px[2], px[0] - r.px[2]) + Math.max(0, r.px[1] - px[3], px[1] - r.px[3]);
+      const by = rooms.filter((r) => !r.auto && r.src && Number.isInteger(r.src.floor)).sort((p, q) => gap(p) - gap(q))[0];
       rooms.push({ id, name: k === 1 ? "Hall" : `Hall ${k}`, type: "hall", auto: true, px, area: (px[2] - px[0]) * (px[3] - px[1]),
-        src: { id, name: "Hall", x: 0, y: 0, width: w, depth: d } });
+        src: { id, name: "Hall", x: 0, y: 0, width: w, depth: d, ...(by ? { floor: by.src.floor } : {}) } });
       added++;
     }
     return added;
@@ -612,8 +706,8 @@
       case "desk": return [n(o.w, 1.6), 1.25];
       case "console": return [n(o.len, 1.6), 0.4];
       case "bath": return [n(o.len, 1.7), n(o.w, 0.8)];
-      case "vanity": return [n(o.len, 1.4), 0.55];
-      case "wc": return [0.42, 0.72];
+      case "vanity": return [n(o.len, 1.4), n(o.d, 0.55)];
+      case "wc": return [0.42, n(o.d, 0.72)];
       case "shower": return [n(o.w, 0.9), n(o.d, 0.9)];
       case "floorLamp": case "plant": return [0.45, 0.45];
       case "lounger": return [0.7, 2];
@@ -695,7 +789,7 @@
   // Put a room's pieces where they fit: on floor, inside the room, clear of each other and of its doorways.
   // The plan's own fixtures are fixed; anything else that doesn't fit where it was put is moved to the nearest
   // spot that does (turning it if need be), or left out if nowhere does.
-  function settle(items, room, grid) {
+  function settle(items, room, grid, basinByWindow) {
     const mpp = grid.mpp, m = (v) => v / mpp, [rx0, ry0, rx1, ry1] = room.px;
     // doorways: points on the room's edge with floor carrying on beyond the wall
     const doors = [];
@@ -710,13 +804,74 @@
       const [a, b] = dimsOf(it), turned = (((rot || 0) % 180) + 180) % 180 === 90, hw = m(turned ? b : a) / 2, hd = m(turned ? a : b) / 2;
       return [x - hw, y - hd, x + hw, y + hd];
     };
-    const placed = [], tight = (rx1 - rx0) * (ry1 - ry0) * mpp * mpp < 5.5 ? 0.24 : 0.5;   // a box room has to make do with less space inside its door
+    const placed = [], solidPlaced = [], NON_SOLID = new Set(["shower"]), tight = (rx1 - rx0) * (ry1 - ry0) * mpp * mpp < 5.5 ? 0.24 : 0.5;   // a box room has to make do with less space inside its door
+    // cluster doorway probes into distinct doorways, keeping each doorway's span for walkability BFS
+    const doorSeeds = [];
+    for (const [dx, dy, nx, ny] of doors) {
+      const prev = doorSeeds.find((s) => s.nx === nx && s.ny === ny && Math.hypot(s.x - dx, s.y - dy) < m(0.55));
+      if (prev) { prev.sx += dx; prev.sy += dy; prev.n++; prev.x = prev.sx / prev.n; prev.y = prev.sy / prev.n; prev.pts.push([dx, dy]); }
+      else doorSeeds.push({ x: dx, y: dy, sx: dx, sy: dy, n: 1, nx, ny, pts: [[dx, dy]] });
+    }
+    // coarse walkability grid (0.14 m step, finer where the way past a fixture is only just wide enough; player radius R = 0.22 m matching walk3d.js)
+    const wstep = Math.min(rx1 - rx0, ry1 - ry0) * mpp < 1.3 ? 0.07 : 0.14, WSTEP = m(wstep), WR = m(0.22), wCols = Math.max(2, Math.ceil((rx1 - rx0) / WSTEP)), wRows = Math.max(2, Math.ceil((ry1 - ry0) / WSTEP));
+    const baseWalk = new Uint8Array(wCols * wRows);
+    const cellFree = (cx, cy) => {
+      const x = rx0 + (cx + 0.5) * WSTEP, y = ry0 + (cy + 0.5) * WSTEP;
+      if (grid.at(x, y) < 2) return false;
+      return grid.at(x + WR, y) >= 2 && grid.at(x - WR, y) >= 2 && grid.at(x, y + WR) >= 2 && grid.at(x, y - WR) >= 2;
+    };
+    let baseCount = 0;
+    for (let j = 0; j < wRows; j++) for (let i = 0; i < wCols; i++) if (cellFree(i, j)) { baseWalk[j * wCols + i] = 1; baseCount++; }
+    const doorCells = doorSeeds.map((s) => {
+      // walkable cells just inside any part of the doorway's width
+      const cells = new Set();
+      for (const [px, py] of s.pts) {
+        let best = -1, bd = Infinity;
+        const tx = px - s.nx * m(0.3), ty = py - s.ny * m(0.3);
+        for (let j = 0; j < wRows; j++) for (let i = 0; i < wCols; i++) if (baseWalk[j * wCols + i]) {
+          const d = Math.hypot(rx0 + (i + 0.5) * WSTEP - tx, ry0 + (j + 0.5) * WSTEP - ty);
+          if (d < bd) { bd = d; best = j * wCols + i; }
+        }
+        if (best >= 0) cells.add(best);
+      }
+      return [...cells];
+    }).filter((c) => c.length);
+    const minReach = Math.min(Math.round(0.55 / (wstep * wstep)), Math.max(4, Math.floor(baseCount * 0.15)));
+    const bfsVisited = new Uint8Array(wCols * wRows), bfsQueue = new Int32Array(wCols * wRows);
+    const keepsWalkable = (cand, type) => {
+      if ((cand && NON_SOLID.has(type)) || !doorCells.length || baseCount < 8) return true;
+      const under = (idx, rects) => {
+        if (!baseWalk[idx]) return true;
+        const x = rx0 + ((idx % wCols) + 0.5) * WSTEP, y = ry0 + (Math.floor(idx / wCols) + 0.5) * WSTEP;
+        for (const p of rects) if (x >= p[0] - WR && x <= p[2] + WR && y >= p[1] - WR && y <= p[3] + WR) return true;
+        return false;
+      };
+      // a doorway already completely under fixed fixtures can't be kept clear by refusing the next piece
+      const active = cand ? doorCells.map((cs) => cs.filter((sc) => !under(sc, solidPlaced))).filter((cs) => cs.length) : doorCells;
+      if (!active.length) return true;
+      const rects = cand ? solidPlaced.concat([cand]) : solidPlaced;
+      const blocked = (idx) => under(idx, rects);
+      const open = active.map((cs) => cs.filter((sc) => !blocked(sc)));
+      if (open.some((cs) => !cs.length)) return false;
+      bfsVisited.fill(0);
+      let head = 0, tail = 0;
+      for (const sc of open[0]) { bfsVisited[sc] = 1; bfsQueue[tail++] = sc; }
+      while (head < tail) {
+        const u = bfsQueue[head++], ux = u % wCols, uy = (u - ux) / wCols;
+        if (ux > 0 && !bfsVisited[u - 1] && !blocked(u - 1)) { bfsVisited[u - 1] = 1; bfsQueue[tail++] = u - 1; }
+        if (ux + 1 < wCols && !bfsVisited[u + 1] && !blocked(u + 1)) { bfsVisited[u + 1] = 1; bfsQueue[tail++] = u + 1; }
+        if (uy > 0 && !bfsVisited[u - wCols] && !blocked(u - wCols)) { bfsVisited[u - wCols] = 1; bfsQueue[tail++] = u - wCols; }
+        if (uy + 1 < wRows && !bfsVisited[u + wCols] && !blocked(u + wCols)) { bfsVisited[u + wCols] = 1; bfsQueue[tail++] = u + wCols; }
+      }
+      for (const cs of open) if (!cs.some((sc) => bfsVisited[sc])) return false;
+      return tail >= minReach;
+    };
     const fits = (r, own, sure) => {
       const inset = m(sure ? 0.08 : 0.04);
       if (r[0] < rx0 - m(0.1) || r[1] < ry0 - m(0.1) || r[2] > rx1 + m(0.1) || r[3] > ry1 + m(0.1)) return false;
       for (let y = r[1] + inset; y <= r[3] - inset; y += m(0.08)) for (let x = r[0] + inset; x <= r[2] - inset; x += m(0.08)) if (grid.at(x, y) < 2) return false;
       for (const p of placed) if (p !== own && r[0] < p[2] - m(0.05) && p[0] < r[2] - m(0.05) && r[1] < p[3] - m(0.05) && p[1] < r[3] - m(0.05)) return false;
-      // the way in stays clear: nothing across a doorway or in the 0.5 m inside it, though a unit can stand
+      // the way in stays clear: nothing across a doorway or in the clearance inside it, though a unit can stand
       // beside the frame (small rooms with doors on several walls would have no wall left otherwise)
       if (!sure) for (const [dx, dy, nx] of doors) {   // (sure: worked out against the doors already)
         const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
@@ -736,31 +891,37 @@
     const fixed = items.filter((it) => it.fromPlan), loose = items.filter((it) => !it.fromPlan);
     for (const it of fixed) {
       const r = dimsOf(it) && rectOf(it, it.x, it.y, it.rot);
-      if (r) placed.push(r);
+      if (r) { placed.push(r); if (!NON_SOLID.has(it.type)) solidPlaced.push(r); }
       if (r && FITTED.has(it.type)) keepClear.push(it.type === "island" ? [r[0] - m(0.5), r[1] - m(0.5), r[2] + m(0.5), r[3] + m(0.5)] : frontZone(it));
       out.push(it);
     }
-    // biggest first: they're the hardest to fit
+    // biggest first: they're the hardest to fit; keep essential bathroom fittings (WC, then basin) ahead of optional ones
     const size = (it) => { const d = dimsOf(it); return d ? d[0] * d[1] : 0; };
-    loose.sort((a, b) => size(b) - size(a));
+    const prio = (it) => (it.type === "wc" ? 2 : it.type === "vanity" ? 1 : 0);
+    loose.sort((a, b) => prio(b) - prio(a) || size(b) - size(a));
     // is there wall right behind this piece (its back is the side away from its front)?
-    let behindWindow = 0;
+    let behindWindow = 0, keptMirror = false;
+    const probeBack = (r, rot, t) => {
+      const [x0, y0, x1, y1] = r;
+      // walk out from the piece's back: the first thing that isn't floor is the wall, or the glass of a window
+      // (walls can be thinner than the 12 cm probed, so outside beyond a solid wall isn't a window)
+      let v = 2;
+      for (let d = 0.02; d <= 0.14 && v >= 2; d += 0.03) {
+        const b = m(d), [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
+        v = grid.at(x, y);
+      }
+      return v;
+    };
     const backed = (r, rot, underSill) => {
-      const [x0, y0, x1, y1] = r, n = 6;
+      const n = 6;
       let hits = 0;
       behindWindow = 0;
       for (let k = 1; k < n; k++) {
-        const t = k / n;
-        // walk out from the piece's back: the first thing that isn't floor is the wall, or the glass of a window
-        // (walls can be thinner than the 12 cm probed, so outside beyond a solid wall isn't a window)
-        let v = 2;
-        for (let d = 0.02; d <= 0.14 && v >= 2; d += 0.03) {
-          const b = m(d), [x, y] = rot === 0 ? [x0 + (x1 - x0) * t, y0 - b] : rot === 180 ? [x0 + (x1 - x0) * t, y1 + b] : rot === 90 ? [x0 - b, y0 + (y1 - y0) * t] : [x1 + b, y0 + (y1 - y0) * t];
-          v = grid.at(x, y);
-        }
+        const v = probeBack(r, rot, k / n);
         if (v === 1 || (underSill && v === 0)) hits++;   // solid wall (or, for worktops, a window above): not a doorway
-        if (underSill && v === 0) behindWindow++;
+        if (v === 0) behindWindow++;
       }
+      if (!behindWindow && (probeBack(r, rot, 0) === 0 || probeBack(r, rot, 1) === 0)) behindWindow = 1;
       return hits >= (n - 1) * 0.6;
     };
     const WALL_ONLY = new Set(["bookcase", "shelving", "sideboard", "tv", "dresser", "console", "wardrobe", "vanity", "wc", "counter", "nightstand"]);
@@ -776,8 +937,8 @@
         for (let l = start - 0.3; l >= minL; l -= 0.3) lens.push(Math.round(l * 100) / 100);
         if ((lens[lens.length - 1] || start) > minL + 0.01) lens.push(minL);
       }
-      let spot = null, it = it0;
-      if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
+      let spot = null, winSpot = null, winIt = null, it = it0;
+      if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true) && keepsWalkable(r, it.type)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
       if (!spot) for (const len of lens) {
       it = len === baseLen ? it0 : Object.assign({}, it0, { [prop]: len });
       const rots = [it.rot || 0, (it.rot || 0) + 180, (it.rot || 0) + 90, (it.rot || 0) + 270].map((v) => ((v % 360) + 360) % 360);
@@ -787,16 +948,30 @@
           const n = rad ? Math.max(8, Math.round(rad * 24)) : 1;
           for (const rot of rad ? rots : [rots[0]]) for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2, x = it.x + Math.cos(a) * m(rad), y = it.y + Math.sin(a) * m(rad), r = rectOf(it, x, y, rot);
-            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter" || it.type === "desk"))) { spot = { x, y, rot, r, win: wantWall && behindWindow > 0 }; break search; }
+            if (fits(r) && (!wantWall || backed(r, rot, it.type === "counter" || it.type === "desk")) && keepsWalkable(r, it.type)) {
+              const win = wantWall && behindWindow > 0;
+              if (it.type === "vanity" && win && !basinByWindow) { if (!winSpot) { winSpot = { x, y, rot, r, win: true }; winIt = it; } continue; }
+              spot = { x, y, rot, r, win };
+              break search;
+            }
           }
         }
         if (spot) break;
       }
       if (spot) break;
       }
+      if (!spot && winSpot) { spot = winSpot; it = winIt; }
+      else if (winSpot) keptMirror = true;
       if (!spot) continue;   // nowhere it fits: better left out than standing in a wall or a doorway
       placed.push(spot.r);
-      out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }, spot.win ? { upper: false } : {}));   // no wall cupboards over a window
+      if (!NON_SOLID.has(it.type)) solidPlaced.push(spot.r);
+      out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }, spot.win ? (it.type === "vanity" ? { mirror: false } : { upper: false }) : {}));   // no wall cupboards or mirrors over a window
+    }
+    // a bath or shower matters more than the basin's mirror: if moving the basin off a window cost one, put it by the window
+    const washes = (list) => list.filter((it) => it.type === "bath" || it.type === "shower").length;
+    if (keptMirror && washes(out) < washes(items)) {
+      const alt = settle(items, room, grid, true);
+      if (washes(alt) > washes(out) && alt.some((it) => it.type === "vanity")) return alt;
     }
     return out;
   }
@@ -939,7 +1114,7 @@
       return {
         id: r.id, name: r.name, floor: "plan", type: r.type, uses: r.uses,
         outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], media,
-        links: rooms.filter((o) => o !== r && near(r, o)).map((o) => ({ to: o.id })),
+        links: rooms.filter((o) => o !== r && near(r, o) && storey(o) === storey(r)).map((o) => ({ to: o.id })),
         big,
         scanned: scanned(r.id) || undefined,
       };
@@ -1310,19 +1485,37 @@
   }
 
   // the message after furnishing outlives the rebuild that applies the furniture
-  let lastNote = "";
+  let lastNote = "", noteTimer = 0;
   function showNote() {
-    const n = document.querySelector(".view-walk .w3-furnish-note");
-    if (n && lastNote) { n.hidden = false; n.textContent = lastNote; }
+    const walk = document.querySelector(".view-walk");
+    if (!walk || T.embedConfig.localOnly) return;
+    let n = walk.querySelector(".w3-furnish-note");
+    if (!n) {
+      n = document.createElement("p"); n.className = "w3-furnish-note"; n.setAttribute("role", "status"); n.setAttribute("aria-live", "polite");
+      walk.appendChild(n);
+    }
+    if (n.textContent !== lastNote) n.textContent = lastNote;
+  }
+  // progress stays up until the next message; a result (done) clears itself once there has been time to read it
+  // (counted from when it is painted: the rebuild before it can hold up drawing for seconds)
+  const NOTE_MS = 12000;
+  function say(text, done = false) {
+    clearTimeout(noteTimer);
+    lastNote = text; showNote();
+    if (!done) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (lastNote !== text) return;
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => say(""), NOTE_MS);
+    }));
   }
   function addFurnishButton() {
     if (T.embedConfig.localOnly) return;
-    const P = T.P, style = document.querySelector(".view-walk .w3-style");
+    const P = T.P, walk = document.querySelector(".view-walk"), style = walk && walk.querySelector(".w3-style");
     if (!P || !style || style.querySelector(".w3-furnish")) return;
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "w3-deco w3-furnish"; btn.textContent = "Furnish from photos";
-    const note = document.createElement("p"); note.className = "w3-furnish-note"; note.hidden = true;
-    style.insertBefore(btn, style.querySelector("p")); style.appendChild(note);
+    style.insertBefore(btn, style.querySelector("p"));
     let roomId = null;
     const update = (id) => {
       roomId = id;
@@ -1334,7 +1527,7 @@
     btn.addEventListener("click", async () => {
       const room = T.roomById(T.P, roomId);
       if (!room) return;
-      btn.disabled = true; btn.textContent = "Looking at the photos…"; note.hidden = true;
+      btn.disabled = true; btn.textContent = "Looking at the photos…"; say("");
       try {
         const res = await T.embedRequest("veduta:furnish", { roomId: room.id });
         const out = T.uploadsInternals.toFurnishing(T.P, room, res);
@@ -1344,11 +1537,10 @@
         next.rooms = next.rooms || {};
         next.rooms[room.id] = Object.assign({}, next.rooms[room.id], { furnishing: out.furnishing.length ? out.furnishing : undefined, floorClass: out.floorClass, wallColor: out.wallColor || undefined });
         await T.applyState(next, room.id);
-        lastNote = out.count ? `Furnished from the photos: ${out.count} pieces${art.length ? ` and ${art.length} picture${art.length > 1 ? "s" : ""}` : ""}, placed approximately.` : "No furniture recognised in the photos.";
-        showNote();
+        say(out.count ? `Furnished from the photos: ${out.count} pieces${art.length ? ` and ${art.length} picture${art.length > 1 ? "s" : ""}` : ""}, placed approximately.` : "No furniture recognised in the photos.", true);
       } catch (e) {
         btn.disabled = false; btn.textContent = "Furnish from photos";
-        note.hidden = false; note.textContent = (e && e.message) || "Couldn’t analyse the photos just now. Try again.";
+        say((e && e.message) || "Couldn’t analyse the photos just now. Try again.", true);
       }
     });
     if (T.P) update(location.hash.replace(/^#(room|photos)-/, "") || T.P.startRoom);
@@ -1361,7 +1553,6 @@
   T.on("tour:room", ({ roomId }) => (here.room = roomId), { persistent: true });
   const arranging = () => !!document.querySelector(".view-walk .is-arranging, .view-walk.is-arranging, .object-dialog[open]");
   const arrangedByHand = () => Array.isArray(T.state && T.state.layout);
-  const say = (text) => { lastNote = text; showNote(); };
   const SOFT = new Set(["rug", "floorLamp", "sideTable", "plant", "towels"]);
   // what the vision model said about a room's finishes, with the floor and paint alongside
   const styleOf = (res) => Object.assign({}, res.style || {}, { floor: res.floor, walls: res.walls, accents: (res.items || []).filter((it) => ["sofa", "armchair", "sideboard", "ottoman", "bed", "rug"].includes(it.type)).map((it) => it.color).filter(T.Look.hex).slice(0, 5) });
@@ -1414,7 +1605,7 @@
       state.rooms[r.id] = Object.assign({}, state.rooms[r.id], patch);
       rooms++; pieces += out.count;
     }
-    if (!rooms) { say("Couldn’t read the furniture in your photos, so the rooms show typical furniture."); return; }
+    if (!rooms) { say("Couldn’t read the furniture in your photos, so the rooms show typical furniture.", true); return; }
     // rooms without photos are laid out again in the home's look, and every room's empty walls get their pictures
     state.look = look;
     const keep = Object.fromEntries(Object.entries(state.rooms).filter(([, p]) => p.furnishing).map(([id, p]) => [id, p.furnishing]));
@@ -1425,7 +1616,7 @@
     const pos = here.pos;
     await T.applyState(state, here.room || P.startRoom);
     if (pos && T.walkTo) T.walkTo(pos.x, pos.y, (pos.heading * 180) / Math.PI);   // stay where you were standing
-    say(`Furnished ${rooms} room${rooms > 1 ? "s" : ""} from your photos: ${pieces} pieces${pictures ? ` and ${pictures} picture${pictures > 1 ? "s" : ""}` : ""}, placed approximately. Use Arrange furniture to move them.`);
+    say(`Placed ${pieces} pieces${pictures ? ` and ${pictures} picture${pictures > 1 ? "s" : ""}` : ""} from your photos, approximately. Move them with Arrange furniture.`, true);
   }
-  T.on("tour:built", () => { if (!T.embedConfig) return; setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
+  T.on("tour:built", () => { if (!T.embedConfig) return; showNote(); setTimeout(() => { addFurnishButton(); addScanButton(); showNote(); placeScans(); autoFurnish(); }, 0); }, { persistent: true });
 })();

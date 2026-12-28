@@ -1,12 +1,13 @@
 // Going from room to room: every pair of rooms in a plan should have a walk through the doorways that never crosses a
 // wall, takes a few seconds, turns gently and ends in the right place. Usage: node qa/route.mjs [case ...]
+// "messy-ai+rects" walks a case built from its room rectangles alone, without its plan image.
 import { chromium } from "playwright";
 const base = process.env.QA_BASE || "http://127.0.0.1:5173", cases = process.argv.slice(2);
 const b = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"], executablePath: process.env.CHROME });
 let ok = true;
 for (const id of cases.length ? cases : ["sample"]) {
   const p = await b.newPage({ viewport: { width: 640, height: 400 } }); p.on("pageerror", (e) => { console.log("ERROR", e.message); ok = false; });
-  await p.goto(id === "sample" ? `${base}/tour/index.html` : `${base}/qa/harness.html?case=${id}&quality=low`, { waitUntil: "domcontentloaded" });
+  await p.goto(id === "sample" ? `${base}/tour/index.html` : `${base}/qa/harness.html?case=${id.replace("+rects", "&rects")}&quality=low`, { waitUntil: "domcontentloaded" });
   let F = p; if (id !== "sample") { F = null; for (let i = 0; i < 200 && !F; i++) { await p.waitForTimeout(100); F = p.frames().find((f) => f.url().includes("/tour/index.html")); } }
   await F.waitForFunction(() => window.Tour && Tour.__w3 && Tour.P, null, { timeout: 180000, polling: 300 });
   if (id !== "sample") {
@@ -92,13 +93,50 @@ for (const id of cases.length ? cases : ["sample"]) {
   }
   const r = await F.evaluate(async () => {
     const w = Tour.__w3, P = Tour.P, s = P.model.metresPerPx, spots = {}, bad = [], none = [], jumps = [], times = []; let was = null; let walls = 0, longest = 0, spin = 0, slowest = 0, n = 0, furn = 0;
-    for (const r of P.rooms) { const same = !was || was.floor === r.floor; was = r; Tour.emit("tour:room", { roomId: r.id }); const t = w.trip; spots[r.id] = t ? { ...t.to } : { ...w.at, pitch: -0.05 }; if (t) Tour.walkTo(t.to.x / s, t.to.z / s, 0, -4, false); else if (same && Tour.roomAtPoint(P, w.at.x / s, w.at.z / s) !== r) jumps.push(r.id); }
+    const db = w.shell && w.shell.doorBlocked, cs = P.model.cell * s, gw = P.model.grid.w;
+    let leavesMesh = null;
+    w.scene.traverse((o) => { if (o.name === "door-leaves") leavesMesh = o; });
+    if (db) for (let idx = 0; idx < db.length; idx++) if (db[idx] && w.free(((idx % gw) + 0.5) * cs, (Math.floor(idx / gw) + 0.5) * cs)) { bad.push("door leaf walk collision missing"); break; }
+    if (db && db.some(Boolean)) {   // no door leaf may cut off floor you could walk to without it
+      // a body can fit between cell centres, so try every spot in a cell where the points walk3d.js tests land differently
+      const gh = db.length / gw, turns = [...new Set([0, 0.22, -0.22, 0.22 * Math.SQRT1_2, -0.22 * Math.SQRT1_2].map((v) => +(((-v / cs) % 1 + 1) % 1).toFixed(6)))].sort((a, b) => a - b), K = turns.length, W = gw * K;
+      const at = turns.map((v, i) => (i + 1 < K ? (v + turns[i + 1]) / 2 : ((v + 1 + turns[0]) / 2) % 1)).sort((a, b) => a - b), pos = (i) => [Math.floor((i % W) / K) + at[(i % W) % K], Math.floor(Math.floor(i / W) / K) + at[Math.floor(i / W) % K]];
+      const leaves = db.slice(), flood = () => {
+        const area = new Int32Array(W * gh * K), sizes = [0]; for (let i = 0; i < area.length; i++) { const [x, z] = pos(i); if (!w.free(x * cs, z * cs)) area[i] = -1; }
+        for (let i = 0; i < area.length; i++) if (!area[i]) { const todo = [i], n = sizes.length; area[i] = n; sizes.push(0); while (todo.length) { const k = todo.pop(); sizes[n]++; for (const q of [k - 1, k + 1, k - W, k + W]) if (area[q] === 0) { area[q] = n; todo.push(q); } } }
+        return { area, sizes };
+      };
+      const shut = flood(); db.fill(0); const clear = flood(); db.set(leaves);
+      const parts = new Map(); shut.area.forEach((n, i) => { if (n > 0 && (shut.sizes[n] * cs * cs) / (K * K) >= 0.1) parts.set(n, [clear.area[i], i]); });
+      const seen = new Set(); for (const [was, i] of parts.values()) { if (seen.has(was)) { const [x, z] = pos(i), r = Tour.roomAtPoint(P, x * P.model.cell, z * P.model.cell); bad.push("a door leaf cuts off part of " + (r ? r.id : "the floor")); } seen.add(was); }
+    }
+    for (const r of P.rooms) {
+      const same = !was || was.floor === r.floor; was = r; Tour.emit("tour:room", { roomId: r.id }); const t = w.trip; spots[r.id] = t ? { ...t.to } : { ...w.at, pitch: -0.05 }; if (t) Tour.walkTo(t.to.x / s, t.to.z / s, 0, -4, false); else if (same && Tour.roomAtPoint(P, w.at.x / s, w.at.z / s) !== r) jumps.push(r.id);
+      if (leavesMesh) {
+        const q = spots[r.id], ray = new w.THREE.Raycaster();
+        for (const dy of [-0.4, -0.2, 0, 0.2, 0.4]) {
+          ray.set(new w.THREE.Vector3(q.x, 1.55, q.z), new w.THREE.Vector3(-Math.sin(q.yaw + dy), 0, -Math.cos(q.yaw + dy)).normalize());
+          const hits = ray.intersectObject(leavesMesh, false);
+          if (hits.length && hits[0].distance < 1.2) { bad.push(r.id + " door leaf blocks view at " + hits[0].distance.toFixed(2) + "m"); break; }
+        }
+      }
+    }
+    if (db) {   // with a leaf shut across every doorway, no route may go through one
+      const open = db.slice(), rs = P.rooms.filter((r) => spots[r.id]);
+      for (const d of w.shell.doors) for (let z = d.z0; z < d.z1; z++) for (let x = d.x0; x < d.x1; x++) db[z * gw + x] = 1;
+      through: for (const a of rs) for (const c of rs) {
+        if (a === c) continue;
+        const way = w.findWay(spots[a.id], spots[c.id]); if (!way) continue;
+        for (let trip = Tour.Route.trip(way, { yaw: spots[a.id].yaw, pitch: 0 }, spots[c.id]), g, t = 0; !(g && g.done) && t < 60; t += 1 / 60) { g = trip.step(1 / 60); if (db[Math.floor(g.z / cs) * gw + Math.floor(g.x / cs)]) { bad.push("a route goes through a shut door"); break through; } }
+      }
+      db.set(open);
+    }
     for (const a of P.rooms) for (const c of P.rooms) {
       if (a === c || a.floor !== c.floor) continue; n++;
       const t0 = performance.now(), way = w.findWay(spots[a.id], spots[c.id]); slowest = Math.max(slowest, performance.now() - t0);
       if (!way) { none.push(a.id + ">" + c.id); continue; }
       const trip = Tour.Route.trip(way, { yaw: spots[a.id].yaw, pitch: 0 }, spots[c.id]); let g, last = spots[a.id].yaw, prev = spots[a.id], t = 0, hit = 0, at;
-      do { g = trip.step(1 / 60); t += 1 / 60; if (w.cellAt(g.x, g.z) < 2) { hit++; at = [g.x.toFixed(2), g.z.toFixed(2)]; } if (!g.done) spin = Math.max(spin, Math.abs(g.yaw - last) * 60); last = g.yaw; if (Math.hypot(g.x - prev.x, g.z - prev.z) > 0.12) bad.push(a.id + ">" + c.id + " jumps"); prev = g; } while (!g.done && t < 20);
+      do { g = trip.step(1 / 60); t += 1 / 60; if (w.cellAt(g.x, g.z) < 2 || (db && db[Math.floor(g.z / cs) * gw + Math.floor(g.x / cs)])) { hit++; at = [g.x.toFixed(2), g.z.toFixed(2)]; } if (!g.done) spin = Math.max(spin, Math.abs(g.yaw - last) * 60); last = g.yaw; if (Math.hypot(g.x - prev.x, g.z - prev.z) > 0.12) bad.push(a.id + ">" + c.id + " jumps"); prev = g; } while (!g.done && t < 20);
       if (hit) { walls++; bad.push(a.id + ">" + c.id + " wall x" + hit + " at " + at); } times.push(t); longest = Math.max(longest, trip.length);
       if (t > 13) bad.push(a.id + ">" + c.id + " slow " + t.toFixed(1));
     }

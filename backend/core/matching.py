@@ -232,9 +232,11 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
             skx, sky = _caption_scale(group, mx, my)
             sized = [e for e in group if e["w"] and e["d"]]
             area = sum(e["w"] * e["d"] for e in sized)
-            # (across or down: a name can be as wide as its room and still much shallower)
-            undersized = bool(sized) and min(_median([(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]),
-                                             _median([(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized])) < 0.7
+            # (across, down or in area: a name can be as wide as its room and still much shallower, or run down it instead)
+            across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
+            down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
+            undersized = bool(sized) and (min(_median(across), _median(down)) < 0.7
+                                          or _median([a * b for a, b in zip(across, down)]) < 0.5)
             scattered = min(skx, sky) < 0.95 and (captioned or undersized)   # (rooms boxed at full size really are that far apart)
             caption_only = (
                 min(skx, sky) >= 0.95

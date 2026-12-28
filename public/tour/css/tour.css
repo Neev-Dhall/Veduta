@@ -634,6 +634,13 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
   .w3-thumbs img, .w3-thumbs button img { width: 48px; height: 32px; }
   .w3-photos { padding: 4px; }
 }
+/* the furnishing message starts where the help card does here: the card goes below it, or gives way where an open plan leaves no room */
+@media (max-width: 760px) and (min-height: 481px) and (max-height: 580px), (min-width: 761px) and (min-height: 481px) and (max-height: 540px) and (pointer: fine) {
+  .view-walk:has(.w3-furnish-note:not(:empty)) .w3-help { top: calc(var(--head-bottom, 64px) + 108px); }
+}
+@media (max-width: 760px) and (min-height: 481px) and (max-height: 580px) {
+  body:has(.app-plan:not([hidden])) .view-walk:has(.w3-furnish-note:not(:empty)) .w3-help { visibility: hidden; }
+}
 /* where the 3D photos tab shows the same photos, the strip would only push the viewpoints up under the header */
 @media (max-height: 380px) { body:has(.mode-inside:not([hidden])) .w3-photos { display: none; } }
 /* a small phone on its side: viewpoints and a slim photo strip beside the walking circle, not stacked above it */

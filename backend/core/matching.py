@@ -206,6 +206,13 @@ def _own_scale(sized: list[dict[str, Any]], mx: float, my: float) -> bool:
     return varied and max(across + down) <= 1.25 * min(across + down)
 
 
+def _fill(group: list[dict[str, Any]]) -> float:
+    """How much of the rectangle round a storey its room boxes fill."""
+    boxes = [e["box"] for e in group]
+    span = (max(b[2] for b in boxes) - min(b[0] for b in boxes)) * (max(b[3] for b in boxes) - min(b[1] for b in boxes))
+    return sum((b[2] - b[0]) * (b[3] - b[1]) for b in boxes) / span
+
+
 def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | None:
     """Put rooms in metres using where they are on the drawing (the boxes) and the scale their written sizes give.
 
@@ -226,29 +233,32 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     for e in boxed:
         storeys.setdefault(e["r"].get("floor") or 0, []).append(e)
     rescaled_storeys: set[Any] = set()
+
+    def rescale(floor: Any) -> None:
+        """Bring a storey drawn at its own scale to the sheet's, about its middle."""
+        group = storeys[floor]
+        sized = [e for e in group if e["w"] and e["d"]]
+        fx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in sized]) / mx
+        fy = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in sized]) / my
+        if abs(fx - 1.0) <= 0.05 and abs(fy - 1.0) <= 0.05:
+            return
+        rescaled_storeys.add(floor)
+        gx = (min(e["box"][0] for e in group) + max(e["box"][2] for e in group)) / 2
+        gy = (min(e["box"][1] for e in group) + max(e["box"][3] for e in group)) / 2
+        for e in group:
+            x0, y0, x1, y1 = e["box"]
+            e["box"] = [gx + (x0 - gx) * fx, gy + (y0 - gy) * fy, gx + (x1 - gx) * fx, gy + (y1 - gy) * fy]
+            e["move"] = (fx, fy, gx * (1 - fx), gy * (1 - fy))
+
     # Rescale any storey outlined at its own scale before checking the whole sheet for scattered captions,
     # otherwise a larger-scale storey inflates its spanned area and makes the whole sheet look scattered.
-    if len(storeys) > 1:
-        for floor, group in storeys.items():
-            sized = [e for e in group if e["w"] and e["d"]]
-            if not _own_scale(sized, mx, my):
-                continue
-            smx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in sized])
-            smy = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in sized])
-            fx, fy = smx / mx, smy / my
-            box_area = sum((e["box"][2] - e["box"][0]) * (e["box"][3] - e["box"][1]) for e in group)
-            box_span = (max(e["box"][2] for e in group) - min(e["box"][0] for e in group)) * (max(e["box"][3] for e in group) - min(e["box"][1] for e in group))
-            if (abs(fx - 1.0) > 0.05 or abs(fy - 1.0) > 0.05) and box_area >= 0.3 * box_span:
-                rescaled_storeys.add(floor)
-                gx = (min(e["box"][0] for e in group) + max(e["box"][2] for e in group)) / 2
-                gy = (min(e["box"][1] for e in group) + max(e["box"][3] for e in group)) / 2
-                for e in group:
-                    x0, y0, x1, y1 = e["box"]
-                    e["box"] = [gx + (x0 - gx) * fx, gy + (y0 - gy) * fy, gx + (x1 - gx) * fx, gy + (y1 - gy) * fy]
-                    e["move"] = (fx, fy, gx * (1 - fx), gy * (1 - fy))
+    own = [f for f, group in storeys.items() if len(storeys) > 1 and _own_scale([e for e in group if e["w"] and e["d"]], mx, my)]
+    outlined = [f for f in own if _fill(storeys[f]) >= 0.3]   # (sparser ones could still be captions, if the sheet has them)
+    for floor in outlined:
+        rescale(floor)
     kx, ky = _caption_scale(boxed, mx, my)
     captioned = min(kx, ky) < 0.95
-    if captioned:
+    if captioned and not outlined:   # (with a storey outlined, only the others need bringing together, one by one below)
         # The boxes are round the room names, not the rooms: each room goes on its caption at its written size,
         # at the scale that brings the rooms together, and its box becomes where that puts it on the drawing.
         mx, my = mx * kx, my * ky
@@ -266,10 +276,10 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
             # (across, down or in area: a name can be as wide as its room and still much shallower, or run down it instead)
             across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
             down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
-            own_scale = floor in rescaled_storeys or _own_scale(sized, mx, my)
+            own_scale = floor in rescaled_storeys or floor in outlined or _own_scale(sized, mx, my)
             undersized = bool(sized) and not own_scale and (min(_median(across), _median(down)) < 0.7
                                                             or _median([a * b for a, b in zip(across, down)]) < 0.5)
-            scattered = min(skx, sky) < 0.95 and (captioned or undersized)   # (rooms boxed at full size really are that far apart)
+            scattered = min(skx, sky) < 0.95 and floor not in outlined and (captioned or undersized)   # (rooms boxed at full size really are that far apart)
             caption_only = (
                 min(skx, sky) >= 0.95
                 and undersized
@@ -277,6 +287,8 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                 and len(sized) >= 0.6 * len(group)
                 and _caption_overlap(sized, mx, my, 1.0, 1.0) <= 0.05 * area
             )
+            # (or the whole-sheet repair was called for, and an outlined storey kept it from running: give the others their sizes here)
+            caption_only = caption_only or (captioned and bool(outlined) and floor not in outlined and not scattered)
             if scattered or caption_only:
                 if caption_only:
                     skx = sky = 1.0

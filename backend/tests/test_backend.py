@@ -1201,3 +1201,25 @@ def test_equal_room_count_storeys_with_larger_scale_keep_their_gaps():
     assert r["Bedroom 2"]["x"] - r["Bedroom 1"]["x"] - r["Bedroom 1"]["width"] > 0.8, r
     up, down = ([x for x in plan["rooms"] if x["floor"] == n] for n in (1, 0))
     assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+
+
+@pytest.mark.parametrize("k", [20, 28])
+def test_an_outlined_storey_keeps_its_gaps_when_another_is_boxed_by_its_names(k):
+    # upstairs boxes are round the room names, far apart; downstairs is outlined, with real 1 m gaps and an unsized hall
+    def room(name, x, y, w, d, sized=True):
+        r = {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "floor": 0}
+        return {**r, "width_m": w, "depth_m": d} if sized else r
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Hall", 6, 5, 3, 3, sized=False)]
+    first = [name_box("Bedroom 1", 450, 100, 4, 4), name_box("Bedroom 2", 940, 100, 4, 4), name_box("Bathroom", 450, 800, 3, 3)]
+    table = {"type": "table", "room": "Dining room", "box_2d": [40 + 6 * k, 30 + 1 * k, 40 + 7 * k, 30 + 3 * k]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [table]}, "photos": []}, [])["plan"]
+    r = {x["name"]: x for x in plan["rooms"]}
+    kitchen, table = r["Kitchen"], plan["fixtures"][0]
+    for name, x, y, w, d in [("Living room", 6, 0, 3, 4), ("Dining room", 0, 5, 5, 3), ("Hall", 6, 5, 3, 3)]:
+        got = [r[name]["x"] - kitchen["x"], r[name]["y"] - kitchen["y"], r[name]["width"], r[name]["depth"]]
+        assert all(abs(a - b) < 0.25 for a, b in zip(got, (x, y, w, d))), (name, got)
+    assert abs(table["x"] - kitchen["x"] - 1) < 0.25 and abs(table["y"] - kitchen["y"] - 6) < 0.25 and abs(table["width"] - 2) < 0.2, table
+    for name, w, d in [("Bedroom 1", 4, 4), ("Bedroom 2", 4, 4), ("Bathroom", 3, 3)]:
+        assert abs(r[name]["width"] - w) < 0.25 and abs(r[name]["depth"] - d) < 0.25, (name, r[name])

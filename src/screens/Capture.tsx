@@ -545,7 +545,7 @@ export default function Capture() {
             <Editor photo={photo} reset={reset} orbit={mode === 'orbit'} onReady={setCaptured} />
           </div>
           {captured && <DimensionsStep object={captured} onCancel={() => setCaptured(undefined)} />}
-        </> : captured ? <DimensionsStep object={captured} onCancel={() => setCaptured(undefined)} /> :
+        </> : captured ? <DimensionsStep object={captured} onCancel={captured.source === 'model' ? reset : () => setCaptured(undefined)} /> :
         photo ? <ModelStage file={photo} reset={reset} onReady={setCaptured} /> :
         <>
           <h1>{saved ? 'Room panorama' : mode === 'room' ? 'Capture room' : 'Scan furniture'}</h1>

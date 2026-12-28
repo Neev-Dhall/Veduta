@@ -235,11 +235,11 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
             # (across, down or in area: a name can be as wide as its room and still much shallower, or run down it instead)
             across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
             down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
-            # (rooms of different sizes, all short by the same factor both ways: real outlines, on a storey drawn at a smaller scale)
+            # (rooms of different sizes, all scaled by the same factor both ways: real outlines, on a storey drawn at its own scale)
             varied = any(max(e[k] for e in sized) > 1.25 * min(e[k] for e in sized) for k in ("w", "d") if sized)
-            smaller_scale = varied and max(across + down) <= 1.25 * min(across + down)
-            undersized = bool(sized) and not smaller_scale and (min(_median(across), _median(down)) < 0.7
-                                                                or _median([a * b for a, b in zip(across, down)]) < 0.5)
+            own_scale = varied and max(across + down) <= 1.25 * min(across + down)
+            undersized = bool(sized) and not own_scale and (min(_median(across), _median(down)) < 0.7
+                                                            or _median([a * b for a, b in zip(across, down)]) < 0.5)
             scattered = min(skx, sky) < 0.95 and (captioned or undersized)   # (rooms boxed at full size really are that far apart)
             caption_only = (
                 min(skx, sky) >= 0.95
@@ -248,6 +248,7 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                 and len(sized) >= 0.6 * len(group)
                 and _caption_overlap(sized, mx, my, 1.0, 1.0) <= 0.05 * area
             )
+            rescaled = False
             if scattered or caption_only:
                 if caption_only:
                     skx = sky = 1.0
@@ -261,7 +262,19 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                     d = e["d"] or (e["box"][3] - e["box"][1]) * my * sky
                     e["box"] = [ncx - w / mx / 2, ncy - d / my / 2, ncx + w / mx / 2, ncy + d / my / 2]
                     e["move"] = (skx, sky, gx * (1 - skx), gy * (1 - sky))   # the same move for the fixtures drawn in it
-            if captioned or scattered or caption_only:
+            elif not captioned and own_scale:
+                smx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in sized])
+                smy = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in sized])
+                fx, fy = smx / mx, smy / my
+                if abs(fx - 1.0) > 0.05 or abs(fy - 1.0) > 0.05:
+                    rescaled = True
+                    gx = (min(e["box"][0] for e in group) + max(e["box"][2] for e in group)) / 2
+                    gy = (min(e["box"][1] for e in group) + max(e["box"][3] for e in group)) / 2
+                    for e in group:
+                        x0, y0, x1, y1 = e["box"]
+                        e["box"] = [gx + (x0 - gx) * fx, gy + (y0 - gy) * fy, gx + (x1 - gx) * fx, gy + (y1 - gy) * fy]
+                        e["move"] = (fx, fy, gx * (1 - fx), gy * (1 - fy))
+            if captioned or scattered or caption_only or rescaled:
                 tx, ty = _clear_of([e["box"] for e in group], [e["box"] for e in boxed if e not in group], 1 / mx, 1 / my)
                 for e in group:
                     e["box"] = [e["box"][0] + tx, e["box"][1] + ty, e["box"][2] + tx, e["box"][3] + ty]
@@ -281,7 +294,7 @@ def _clear_of(boxes: list[list[float]], others: list[list[float]], gap_x: float,
         return [(b, o) for b in boxes for o in others
                 if min(b[2] + tx, o[2] + gx) - max(b[0] + tx, o[0] - gx) > 1e-6 and min(b[3] + ty, o[3] + gy) - max(b[1] + ty, o[1] - gy) > 1e-6]
 
-    if not hits(0.0, 0.0, 0.0, 0.0):
+    if not hits(0.0, 0.0, gap_x, gap_y):
         return 0.0, 0.0
     moves = []
     for axis, gap in ((0, gap_x), (1, gap_y)):

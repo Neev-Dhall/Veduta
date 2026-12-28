@@ -1100,16 +1100,46 @@ def test_a_scattered_storey_with_wide_and_tall_captions_is_brought_together():
 
 @pytest.mark.parametrize("scale", [0.7, 0.6])
 def test_a_storey_outlined_at_a_smaller_scale_keeps_its_gaps(scale):
-    # upstairs is outlined room by room, only drawn smaller than the ground floor: the 2 m between its rooms is real
-    def room(name, x, y, w, d, floor, left, k):
-        return {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "width_m": w, "depth_m": d, "floor": floor}
+    # upstairs is outlined room by room, only drawn smaller than the ground floor: its rooms keep their written
+    # sizes, a 1 m gap isn't shrunk below plan_tidy's 0.6 m threshold, fixtures stay in their rooms, and the
+    # grown storey stays clear of the ground floor
+    def room(name, x, y, w, d, floor, left, k, sized=True):
+        r = {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "floor": floor}
+        if sized:
+            r["width_m"], r["depth_m"] = w, d
+        return r
     ground = [room("Kitchen", 0, 0, 5, 5, 0, 50, 40), room("Living room", 5, 0, 5, 5, 0, 50, 40),
               room("Dining room", 0, 5, 5, 5, 0, 50, 40), room("Study", 5, 5, 5, 5, 0, 50, 40)]
     k = 40 * scale
-    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, k), room("Bedroom 2", 6, 0, 3, 2.5, 1, 520, k), room("Bedroom 3", 0, 5, 3, 2.5, 1, 520, k)]
-    r = {x["name"]: x for x in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
-    one, two, three = r["Bedroom 1"], r["Bedroom 2"], r["Bedroom 3"]
-    assert two["x"] - one["x"] - one["width"] > 1 and three["y"] - one["y"] - one["depth"] > 1, r
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, k), room("Bedroom 2", 5, 0, 3, 2.5, 1, 520, k),
+             room("Bedroom 3", 0, 4, 3, 2.5, 1, 520, k), room("Landing", 3, 4, 2, 2.5, 1, 520, k, sized=False)]
+    bed = {"type": "bed", "room": "Bedroom 2", "box_2d": [60 + 0.3 * k, 520 + 5.5 * k, 60 + 2.3 * k, 520 + 7.5 * k]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bed]}, "photos": []}, [])["plan"]
+    r = {x["name"]: x for x in plan["rooms"]}
+    one, two, three, landing = r["Bedroom 1"], r["Bedroom 2"], r["Bedroom 3"], r["Landing"]
+    assert abs(one["width"] - 4) < 0.2 and abs(one["depth"] - 3) < 0.2, one
+    assert abs(two["width"] - 3) < 0.2 and abs(two["depth"] - 2.5) < 0.2, two
+    assert abs(three["width"] - 3) < 0.2 and abs(three["depth"] - 2.5) < 0.2, three
+    assert abs(landing["width"] - 2) < 0.2 and abs(landing["depth"] - 2.5) < 0.2, landing
+    assert two["x"] - one["x"] - one["width"] > 0.8 and three["y"] - one["y"] - one["depth"] > 0.8, r
+    up, down = ([x for x in plan["rooms"] if x["floor"] == n] for n in (1, 0))
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+    f = plan["fixtures"][0]
+    assert abs(f["width"] - 2) < 0.2 and abs(f["depth"] - 2) < 0.2, f
+    assert two["x"] < f["x"] + f["width"] / 2 < two["x"] + two["width"] and two["y"] < f["y"] + f["depth"] / 2 < two["y"] + two["depth"], (f, two)
+
+
+def test_equal_room_count_storeys_at_different_scales_both_keep_their_written_sizes():
+    def room(name, x, y, w, d, floor, left, k):
+        return {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "width_m": w, "depth_m": d, "floor": floor}
+    ground = [room("Kitchen", 0, 0, 5, 4, 0, 40, 40), room("Living room", 5, 0, 4, 4, 0, 40, 40), room("Dining room", 0, 4, 3, 3, 0, 40, 40)]
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, 24), room("Bedroom 2", 4, 0, 3, 3, 1, 520, 24), room("Bathroom", 0, 3, 2, 2.5, 1, 520, 24)]
+    plan = normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]
+    r = {x["name"]: x for x in plan["rooms"]}
+    for name, w, d in [("Kitchen", 5, 4), ("Living room", 4, 4), ("Dining room", 3, 3), ("Bedroom 1", 4, 3), ("Bedroom 2", 3, 3), ("Bathroom", 2, 2.5)]:
+        assert abs(r[name]["width"] - w) < 0.25 and abs(r[name]["depth"] - d) < 0.25, (name, r[name])
+    up, down = ([x for x in plan["rooms"] if x["floor"] == n] for n in (1, 0))
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
 
 
 def test_same_sized_captions_on_same_sized_rooms_are_still_names():

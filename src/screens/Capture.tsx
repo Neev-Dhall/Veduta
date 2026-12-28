@@ -69,21 +69,21 @@ async function validateGlb(file: Blob, name: string) {
   if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2 ||
       header.getUint32(8, true) !== bytes.byteLength) throw new Error('This is not a valid GLB 2 file.')
   let offset = 12
-  let document: { buffers?: { uri?: unknown }[]; images?: { uri?: unknown }[] } | undefined
+  let gltfJson: { buffers?: { uri?: unknown }[]; images?: { uri?: unknown }[] } | undefined
   while (offset + 8 <= bytes.byteLength) {
     const length = header.getUint32(offset, true)
     const type = header.getUint32(offset + 4, true)
     offset += 8
     if (offset + length > bytes.byteLength) throw new Error('This is not a valid GLB 2 file.')
     if (type === 0x4e4f534a) {
-      try { document = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, offset, length))) }
+      try { gltfJson = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, offset, length))) }
       catch { throw new Error('This is not a valid GLB 2 file.') }
       break
     }
     offset += length
   }
-  if (!document) throw new Error('This is not a valid GLB 2 file.')
-  const external = [...(document.buffers || []), ...(document.images || [])]
+  if (!gltfJson) throw new Error('This is not a valid GLB 2 file.')
+  const external = [...(gltfJson.buffers || []), ...(gltfJson.images || [])]
     .some(resource => resource.uri !== undefined && (typeof resource.uri !== 'string' || !resource.uri.startsWith('data:')))
   if (external) throw new Error('This GLB links to outside files. Export it as a single self-contained GLB.')
   return bytes

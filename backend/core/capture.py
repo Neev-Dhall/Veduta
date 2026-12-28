@@ -79,11 +79,14 @@ def capture_routes(shared=None):
                 raise HTTPException(413, "Choose a GLB up to 25 MiB.")
             if not valid_glb(raw):
                 raise HTTPException(400, "Choose a valid GLB 2 file.")
-            record["model_name"] = re.sub(r"[^A-Za-z0-9._-]", "_", photo.filename or "scan.glb")[:80] or "scan.glb"
+            filename = re.sub(r"[^A-Za-z0-9._-]", "_", photo.filename or "scan.glb")
+            stem = filename[:-4] if filename.lower().endswith(".glb") else filename
+            model_name = (stem[:76] or "scan") + ".glb"
             key = ticket + ".model"
             lookup(ticket)
+            payload = {"bytes": raw, "name": model_name}
             if shared is None:
-                accepted = captures.setdefault(key, raw) is raw
+                accepted = captures.setdefault(key, payload) is payload
             else:
                 accepted = captures.put(key, raw, skip_if_exists=True)
             if not accepted:
@@ -133,12 +136,16 @@ def capture_routes(shared=None):
         payload = captures.get(req.ticket + (".model" if is_model else ".image"))
         if payload is None:
             return Response(status_code=204)
+        model_name = "scan.glb"
+        if is_model and isinstance(payload, dict):
+            model_name = payload.get("name", model_name)
+            payload = payload["bytes"]
         return Response(
             payload,
             media_type="model/gltf-binary" if is_model else "image/jpeg",
             headers={
                 "Cache-Control": "no-store",
-                **({"X-Capture-Name": record.get("model_name", "scan.glb")} if is_model else {}),
+                **({"X-Capture-Name": model_name} if is_model else {}),
             },
         )
 

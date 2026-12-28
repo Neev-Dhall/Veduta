@@ -770,11 +770,15 @@
       for (let n = m; n && n !== group; n = n.parent) if (n.userData.noBatch) return true;
       return false;
     };
+    const topLevel = (m) => {
+      while (m.parent && m.parent !== group) m = m.parent;
+      return m;
+    };
     const passthrough = new Set();
     group.children.forEach((node) => node.traverse((m) => { if (m.isMesh && noBatch(m)) passthrough.add(node); }));
     const byMat = new Map();
     group.traverse((m) => {
-      if (!m.isMesh || noBatch(m)) return;
+      if (!m.isMesh || passthrough.has(topLevel(m))) return;
       const key = m.material.uuid + (m.castShadow ? "c" : "n");
       if (!byMat.has(key)) byMat.set(key, { mat: m.material, cast: m.castShadow, parts: [] });
       byMat.get(key).parts.push(m);

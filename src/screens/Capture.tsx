@@ -538,11 +538,15 @@ export default function Capture() {
       <div className="cap-line"><strong>VEDUTA &nbsp; / &nbsp; {mode === 'room' ? 'ROOM' : 'OBJECT'} STUDIO</strong>
         {embedded && <button aria-label="Close" onClick={close}>×</button>}
       </div>
-      {!embedded ? <Phone ticket={location.hash.slice(1)} mode={mode} /> : captured ?
-        <DimensionsStep object={captured} onCancel={() => setCaptured(undefined)} /> : photo ?
-        mode === 'room' ? <RoomPreview photo={photo} reset={reset} /> : mode === 'model' ?
-          <ModelStage file={photo} reset={reset} onReady={setCaptured} /> :
-          <Editor photo={photo} reset={reset} orbit={mode === 'orbit'} onReady={setCaptured} /> :
+      {!embedded ? <Phone ticket={location.hash.slice(1)} mode={mode} /> :
+        mode === 'room' && photo ? <RoomPreview photo={photo} reset={reset} /> :
+        photo && mode !== 'model' ? <>
+          <div hidden={!!captured}>
+            <Editor photo={photo} reset={reset} orbit={mode === 'orbit'} onReady={setCaptured} />
+          </div>
+          {captured && <DimensionsStep object={captured} onCancel={() => setCaptured(undefined)} />}
+        </> : captured ? <DimensionsStep object={captured} onCancel={() => setCaptured(undefined)} /> :
+        photo ? <ModelStage file={photo} reset={reset} onReady={setCaptured} /> :
         <>
           <h1>{saved ? 'Room panorama' : mode === 'room' ? 'Capture room' : 'Scan furniture'}</h1>
           {mode === 'room' ? <strong>{params.get('room')}</strong> : <div className="cap-modes">

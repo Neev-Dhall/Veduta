@@ -217,7 +217,7 @@ for (const touch of [false, true]) {
   let F; for (let i = 0; i < 300 && !F; i++) { await p.waitForTimeout(100); F = p.frames().find((f) => f.url().includes("/tour/index.html")); }
   await F.waitForFunction(() => /^Placed \d+ pieces/.test(document.querySelector(".w3-furnish-note")?.textContent || ""), null, { timeout: 180000 });
   const bad = [];
-  for (const [width, height] of [[320, 481], [320, 540], [320, 581], [360, 500], [390, 500], [390, 667], [390, 844], [412, 915], [430, 481], [430, 560], [600, 481], [600, 520], [700, 481], [700, 550], [760, 500], [760, 580], [760, 844], ...(touch ? [[641, 500], [700, 500], [667, 375], [740, 390], [800, 500], [1024, 540], [844, 390]] : [[761, 540], [800, 500], [1100, 481], [1440, 540], [1100, 400], [1280, 720]])]) for (const plan of [true, false]) {
+  for (const [width, height] of [[320, 481], [320, 540], [320, 581], [360, 500], [390, 500], [390, 667], [390, 844], [412, 915], [430, 481], [430, 560], [600, 481], [600, 520], [700, 481], [700, 550], [760, 500], [760, 580], [760, 844], ...(touch ? [[641, 500], [700, 500], [667, 375], [740, 390], [800, 500], [1024, 540], [844, 390]] : [[761, 540], [761, 550], [761, 600], [761, 700], [800, 500], [800, 600], [900, 720], [1100, 481], [1440, 540], [1100, 400], [1280, 720]])]) for (const plan of [true, false]) {
     await p.setViewportSize({ width, height }); await p.waitForTimeout(150);
     // the header is measured again on the next drawn frame, which can be late without a GPU
     await F.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); });
@@ -226,8 +226,8 @@ for (const touch of [false, true]) {
       q(".app-plan").hidden = !plan; help.classList.remove("is-gone");
       const over = (a, c) => { a = a.getBoundingClientRect(); c = c.getBoundingClientRect(); return Math.max(0, Math.min(a.right, c.right) - Math.max(a.left, c.left)) * Math.max(0, Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top)); };
       note.textContent = ""; const before = over(help, q(".w3-views"));
-      if ((touch && height >= 481 && height <= 540) || (width <= 760 && height > 580)) {
-        for (const s of [".w3-room", ".w3-views", ".w3-style", ...(plan ? [".app-plan"] : [])]) if (over(help, q(s)) > 1) out.push("card covers " + s);
+      if ((touch && height >= 481 && height <= 540) || (width <= 760 && height > 580) || (!touch && width >= 761 && height > 540)) {
+        for (const s of [".w3-dock", ".w3-room", ".w3-views", ".w3-style", ...(plan ? [".app-plan"] : [])]) if (over(help, q(s)) > 1) out.push("card covers " + s);
       }
       if (touch && plan && width > 640 && height <= 540) for (const s of [".w3-dock", ".w3-style"]) if (over(q(".app-plan"), q(s)) > 1) out.push("floor plan covers " + s);
       note.textContent = "Placed 38 pieces and 12 pictures from your photos, approximately. Move them with Arrange furniture.";

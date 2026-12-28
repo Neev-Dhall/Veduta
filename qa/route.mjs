@@ -217,9 +217,11 @@ for (const touch of [false, true]) {
   let F; for (let i = 0; i < 300 && !F; i++) { await p.waitForTimeout(100); F = p.frames().find((f) => f.url().includes("/tour/index.html")); }
   await F.waitForFunction(() => /^Placed \d+ pieces/.test(document.querySelector(".w3-furnish-note")?.textContent || ""), null, { timeout: 180000 });
   const bad = [];
-  for (const [width, height] of [[320, 481], [320, 540], [360, 500], [390, 500], [430, 481], [430, 560], [600, 481], [600, 520], [700, 481], [700, 550], [760, 500], [760, 580], ...(touch ? [[800, 500], [1024, 540], [844, 390]] : [[761, 540], [800, 500], [1100, 481], [1440, 540], [1100, 400], [1280, 720]])]) for (const plan of [true, false]) {
+  for (const [width, height] of [[320, 481], [320, 540], [360, 500], [390, 500], [430, 481], [430, 560], [600, 481], [600, 520], [700, 481], [700, 550], [760, 500], [760, 580], ...(touch ? [[641, 500], [700, 500], [667, 375], [740, 390], [800, 500], [1024, 540], [844, 390]] : [[761, 540], [800, 500], [1100, 481], [1440, 540], [1100, 400], [1280, 720]])]) for (const plan of [true, false]) {
     await p.setViewportSize({ width, height }); await p.waitForTimeout(150);
-    const r = await F.evaluate(([plan, touch, height]) => {
+    // the header is measured again on the next drawn frame, which can be late without a GPU
+    await F.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); });
+    const r = await F.evaluate(([plan, touch, width, height]) => {
       const q = (s) => document.querySelector(s), note = q(".w3-furnish-note"), help = q(".w3-help"), out = [];
       q(".app-plan").hidden = !plan; help.classList.remove("is-gone");
       const over = (a, c) => { a = a.getBoundingClientRect(); c = c.getBoundingClientRect(); return Math.max(0, Math.min(a.right, c.right) - Math.max(a.left, c.left)) * Math.max(0, Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top)); };
@@ -227,6 +229,7 @@ for (const touch of [false, true]) {
       if (touch && height >= 481 && height <= 540) {
         for (const s of [".w3-room", ".w3-views", ".w3-style", ...(plan ? [".app-plan"] : [])]) if (over(help, q(s)) > 1) out.push("card covers " + s);
       }
+      if (touch && plan && width > 640 && height <= 540) for (const s of [".w3-dock", ".w3-style"]) if (over(q(".app-plan"), q(s)) > 1) out.push("floor plan covers " + s);
       note.textContent = "Placed 38 pieces and 12 pictures from your photos, approximately. Move them with Arrange furniture.";
       if (getComputedStyle(help).visibility === "hidden") out.push("card hidden");
       for (const s of [".w3-help", ".w3-style", ".w3-views", ".app-controls"]) if (over(note, q(s)) > 1) out.push("message covers " + s);
@@ -235,7 +238,7 @@ for (const touch of [false, true]) {
       const walk = note.closest(".view-walk");
       for (const mode of ["is-arranging", "is-decorating", "is-redesigning"]) { const on = walk.classList.contains(mode); walk.classList.add(mode); if (getComputedStyle(note).display !== "none") out.push("message stays up while " + mode.slice(3)); walk.classList.toggle(mode, on); }
       return { out, width: innerWidth };
-    }, [plan, touch, height]);
+    }, [plan, touch, width, height]);
     if (r.width !== width) r.out.push("laid out " + r.width + " px wide");
     if (r.out.length) bad.push(`${width}x${height}${plan ? " plan open" : ""}: ${r.out.join(", ")}`);
   }

@@ -558,6 +558,10 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
 @media (max-width: 760px) and (max-height: 540px) and (orientation: landscape) and (pointer: coarse) {
   body[data-mode="walk"] .app-plan { left: calc(var(--gap) + 128px); }
 }
+/* and wide enough for both: the open plan stands in the space the room dock leaves it, not over the viewpoints */
+@media (min-width: 641px) and (max-width: 760px) and (max-height: 540px) and (pointer: coarse) {
+  body[data-mode="walk"]:not(.plan-large) .app-plan { left: auto; width: 250px; }
+}
 /* no height to spare: the home's name keeps to one line, and on landscape screens it shares that line with the tabs */
 @media (max-width: 760px) and (max-height: 480px), (max-width: 760px) and (max-height: 540px) and (pointer: coarse), (min-width: 761px) and (max-height: 540px) and (pointer: coarse) {
   .app-title { max-width: 100%; }

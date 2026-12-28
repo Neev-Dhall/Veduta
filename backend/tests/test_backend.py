@@ -1039,7 +1039,7 @@ def test_an_expanded_storey_stays_off_the_other_storeys():
     assert r["box"][0] < bx < r["box"][2] and r["box"][1] < by < r["box"][3], (f, r)
 
 
-def test_fixture_box_moved_off_sheet_falls_back_to_metres():
+def test_fixture_box_moved_off_sheet_is_shifted_inside_sheet():
     def room(name, x, y, w, d, floor):
         return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": 4, "depth_m": 4, "floor": floor}
 
@@ -1052,9 +1052,15 @@ def test_fixture_box_moved_off_sheet_falls_back_to_metres():
     plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bath]}, "photos": []}, [])["plan"]
     fixture = plan["fixtures"][0]
 
-    assert "box" not in fixture
+    box = fixture["box"]
+    assert all(0 <= value <= 1 for value in box)
     assert all(key in fixture for key in ("x", "y", "width", "depth"))
     assert fixture["width"] > 0 and fixture["depth"] > 0
+    kitchen = next(room for room in plan["rooms"] if room["id"] == "kitchen")
+    scale_x = kitchen["width"] / (kitchen["box"][2] - kitchen["box"][0])
+    scale_y = kitchen["depth"] / (kitchen["box"][3] - kitchen["box"][1])
+    assert abs((box[2] - box[0]) - fixture["width"] / scale_x) < 0.001
+    assert abs((box[3] - box[1]) - fixture["depth"] / scale_y) < 0.001
 
 
 def test_storeys_stay_apart_when_the_whole_sheet_is_brought_together():

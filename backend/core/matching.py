@@ -441,11 +441,18 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
             mx, my = scale
             kx, ky, tx, ty = moves.get(room_id or "", (1.0, 1.0, 0.0, 0.0))
             box = [box[0] * kx + tx, box[1] * ky + ty, box[2] * kx + tx, box[3] * ky + ty]
-            epsilon = 1e-6
-            if all(-epsilon <= v <= 1 + epsilon for v in box):
-                fx["box"] = [round(min(1.0, max(0.0, v)), 4) for v in box]
+            x0, y0, x1, y1 = box
+            if x1 - x0 > 1:
+                x0, x1 = 0.0, 1.0
             else:
-                fx.pop("box", None)
+                dx = -min(0.0, x0) - max(0.0, x1 - 1.0)
+                x0, x1 = x0 + dx, x1 + dx
+            if y1 - y0 > 1:
+                y0, y1 = 0.0, 1.0
+            else:
+                dy = -min(0.0, y0) - max(0.0, y1 - 1.0)
+                y0, y1 = y0 + dy, y1 + dy
+            fx["box"] = [round(v, 4) for v in (x0, y0, x1, y1)]
             fx.update(x=round(box[0] * mx - ox, 3), y=round(box[1] * my - oy, 3),
                       width=round((box[2] - box[0]) * mx, 3), depth=round((box[3] - box[1]) * my, 3))
         fixtures.append(fx)

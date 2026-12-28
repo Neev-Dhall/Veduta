@@ -516,10 +516,12 @@
           const right = vx0 >= ux1, below = vy0 >= uy1, x = right ? vx0 : vx1 - w, y = below ? uy1 - w : uy0;
           legs.push(right ? [ux1, y, x + w, y + w] : [x, y, ux0, y + w], below ? [x, uy1, x + w, vy0] : [x, vy1, x + w, uy0]);
         } else continue;
-        pairs.push({ far, vi, legs });
+        pairs.push({ far, vi, legs, ends: [box(rooms[ui]), box(rooms[vi])] });
       }
-      const open = ([x0, y0, x1, y1]) => { if (x0 < rad || y0 < rad || x1 > GW - rad || y1 > GH - rad || x1 <= x0 || y1 <= y0) return false; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (g[y * GW + x] !== 0 || owner[y * GW + x] >= 0) return false; return true; };
-      const lay = pairs.sort((p, q) => p.far - q.far).find((p) => p.legs.every(open));
+      // open ground, but for the walls of the two buildings themselves (a closed front door's stands just outside its hall): they stay, and the doorway is cut through them
+      const skin = Math.ceil(0.35 / cm), byWall = (ends, x, y) => ends.some(([x0, y0, x1, y1]) => x >= x0 - skin && x < x1 + skin && y >= y0 - skin && y < y1 + skin);
+      const open = ([x0, y0, x1, y1], ends) => { if (x0 < rad || y0 < rad || x1 > GW - rad || y1 > GH - rad || x1 <= x0 || y1 <= y0) return false; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (owner[y * GW + x] >= 0 || (g[y * GW + x] !== 0 && !(g[y * GW + x] === 1 && byWall(ends, x, y)))) return false; return true; };
+      const lay = pairs.sort((p, q) => p.far - q.far).find((p) => p.legs.every((leg) => open(leg, p.ends)));
       if (!lay) return false;
       // (the outbuilding may have been taken as its storey's start, or settled as a group of its own: the house is the start now)
       const inHouse = on0.filter((i) => main[i] === house[0]), hall = (i) => rooms[i].type === "hall" && stand[i] >= 0.2;
@@ -527,7 +529,9 @@
       if (main[startOf.get(0)] !== house[0]) startOf.set(0, inHouse.sort((p, q) => hall(q) - hall(p) || rooms[q].area - rooms[p].area)[0]);
       for (const [x0, y0, x1, y1] of lay.legs) {
         const k = rooms.filter((r) => r.path).length + 1, pid = `path-${k}`, px = [x0 * CELL, y0 * CELL, x1 * CELL, y1 * CELL];
-        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { g[y * GW + x] = FLOOR.terrace; owner[y * GW + x] = rooms.length; }
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { if (!g[y * GW + x]) g[y * GW + x] = FLOOR.terrace; owner[y * GW + x] = rooms.length; }
+        // (a window in the wall here would pass for a way through, and no doorway would be cut: it's walled up)
+        for (let y = Math.max(0, y0 - skin); y < Math.min(GH, y1 + skin); y++) for (let x = Math.max(0, x0 - skin); x < Math.min(GW, x1 + skin); x++) { const i = y * GW + x; if (g[i] === 0 && owner[i] >= 0 && owner[i] < rooms.length && !rooms[owner[i]].path) g[i] = 1; }
         rooms.push({ id: pid, name: k === 1 ? "Path" : `Path ${k}`, type: "terrace", auto: true, path: true, px, area: (px[2] - px[0]) * (px[3] - px[1]),
           src: { id: pid, name: "Path", x: 0, y: 0, width: (x1 - x0) * cm, depth: (y1 - y0) * cm, floor: 0 } });
         stand.push(1);

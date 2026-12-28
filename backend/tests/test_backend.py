@@ -1039,6 +1039,24 @@ def test_an_expanded_storey_stays_off_the_other_storeys():
     assert r["box"][0] < bx < r["box"][2] and r["box"][1] < by < r["box"][3], (f, r)
 
 
+def test_fixture_box_moved_off_sheet_falls_back_to_metres():
+    def room(name, x, y, w, d, floor):
+        return {"name": name, "box_2d": [y, x, y + d, x + w], "width_m": 4, "depth_m": 4, "floor": floor}
+
+    ground = [room("Kitchen", 50, 50, 450, 450, 0), room("Living room", 500, 50, 450, 450, 0),
+              room("Dining room", 50, 500, 450, 450, 0), room("Study", 500, 500, 450, 450, 0)]
+    first = [room("Bedroom 1", 100, 100, 60, 40, 1), room("Bathroom", 750, 100, 60, 40, 1),
+             room("Bedroom 2", 100, 750, 60, 40, 1)]
+    bath = {"type": "bath", "room": "Bathroom", "box_2d": [102, 752, 138, 808]}
+
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bath]}, "photos": []}, [])["plan"]
+    fixture = plan["fixtures"][0]
+
+    assert "box" not in fixture
+    assert all(key in fixture for key in ("x", "y", "width", "depth"))
+    assert fixture["width"] > 0 and fixture["depth"] > 0
+
+
 def test_storeys_stay_apart_when_the_whole_sheet_is_brought_together():
     def room(name, y0, x0, y1, x1, floor):
         return {"name": name, "box_2d": [y0, x0, y1, x1], "width_m": 4, "depth_m": 4, "floor": floor}

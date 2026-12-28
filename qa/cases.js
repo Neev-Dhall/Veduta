@@ -56,10 +56,10 @@ export const CASES = [
     photos: "mayfair", planImage: true, furnish: "mock",
   },
   {
-    id: "outbuildings-offset", title: "House with outbuildings that barely face it", note: "garage facing the hall's front door, garage a metre past the living room, garden cabin facing a window",
-    plan: { width: 20, depth: 19, rooms: [
-      R("hall", "Hall", 6, 7, 2, 7), R("living", "Living room", 2, 7, 4, 4), R("kitchen", "Kitchen", 2, 11, 4, 3), R("bed1", "Bedroom 1", 8, 7, 4, 3.5), R("bath", "Bathroom", 8, 10.5, 4, 3.5),
-      R("garage", "Garage", 5.5, 0, 3, 4), R("garage2", "Garage 2", 0, 16, 3, 3), R("cabin", "Garden Cabin", 16, 7, 3.5, 3.5),
+    id: "outbuildings-offset", title: "House with outbuildings that barely face it", note: "garage facing the hall's front door, garage overlapping the kitchen by a metre, garden cabin facing a window",
+    plan: { width: 20, depth: 24, rooms: [
+      R("hall", "Hall", 6, 9, 2, 7), R("living", "Living room", 2, 9, 4, 4), R("kitchen", "Kitchen", 2, 13, 4, 3), R("bed1", "Bedroom 1", 8, 9, 4, 3.5), R("bath", "Bathroom", 8, 12.5, 4, 3.5),
+      R("garage", "Garage", 5.5, 0, 3, 4), R("garage2", "Garage 2", 0, 21, 3, 3), R("cabin", "Garden Cabin", 16, 9, 3.5, 3.5),
     ] },
     photos: "none", planImage: false,
   },

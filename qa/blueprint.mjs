@@ -210,8 +210,8 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
   }
   for (const y of [0, 0.5, 1]) assert.deepEqual(reached(away("Garage", 10, y)), [], `garage facing a window, ${y} m down`);
   for (const name of ["Garden Cabin", "Garden Lodge", "Garden Annexe", "Garden Summer House", "Garden Stable"]) assert.deepEqual(reached(away(name, 10, 1)), [], name);
-  for (const name of ["Garden", "Annexe Garden", "Cabin Terrace", "Garden Cabin Patio", "Garden Lodge Decking", "Garden Shed Terrace", "Garden Annexe Garden", "Garden Cabin Rear Patio"]) assert.equal(I.typeOf(name), "terrace", name);
-  for (const name of ["Garden Shed", "Shed (garden)", "Patio Store", "Store Under Deck", "Shed by the Patio", "Garden Cabin with Terrace", "Store (deck)"]) assert.equal(I.typeOf(name), "other", name);
+  for (const name of ["Garden", "Annexe Garden", "Cabin Terrace", "Garden Cabin Patio", "Garden Lodge Decking", "Garden Shed Terrace", "Garden Annexe Garden", "Garden Cabin Rear Patio", "Garden Cabin, Rear Patio", "Shed - Patio"]) assert.equal(I.typeOf(name), "terrace", name);
+  for (const name of ["Garden Shed", "Shed (garden)", "Patio Store", "Store Under Deck", "Shed by the Patio", "Garden Cabin with Terrace", "Store (deck)", "Store, Under Deck"]) assert.equal(I.typeOf(name), "other", name);
   // a path running past windows leaves them alone, even those of a storey drawn beside it
   {
     const rooms = [["Living Room", 0, 0, 5, 6], ["Garage", 14, 1, 3, 5], ["Bedroom", 7, 4.6, 5, 4, 1]].map(([name, x, y, width, depth, fl = 0]) => ({ name, src: { x, y, width, depth, floor: fl }, type: I.typeOf(name) }));

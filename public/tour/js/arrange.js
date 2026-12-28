@@ -331,8 +331,14 @@
           }
         }
         if (x === null && type === "photoObject" && here) {
-          const x0 = Math.max(0, Math.floor(here.x * s / cs)), x1 = Math.min(GW, Math.ceil((here.x + here.width) * s / cs));
-          const z0 = Math.max(0, Math.floor(here.y * s / cs)), z1 = Math.min(GH, Math.ceil((here.y + here.depth) * s / cs));
+          const points = here.outline || [];
+          const bounds = points.reduce((b, [px, py]) => [
+            Math.min(b[0], px), Math.min(b[1], py), Math.max(b[2], px), Math.max(b[3], py),
+          ], [Infinity, Infinity, -Infinity, -Infinity]);
+          const x0 = points.length ? Math.max(0, Math.floor(bounds[0] * s / cs)) : 0;
+          const x1 = points.length ? Math.min(GW, Math.ceil(bounds[2] * s / cs)) : GW;
+          const z0 = points.length ? Math.max(0, Math.floor(bounds[1] * s / cs)) : 0;
+          const z1 = points.length ? Math.min(GH, Math.ceil(bounds[3] * s / cs)) : GH;
           const candidates = [];
           for (let iz = z0; iz < z1; iz++) for (let ix = x0; ix < x1; ix++) {
             const tx = (ix + 0.5) * cs, tz = (iz + 0.5) * cs;

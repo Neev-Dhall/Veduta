@@ -209,25 +209,32 @@ for (const id of cases.length ? cases : ["sample"]) {
   });
   console.log(id, JSON.stringify(r)); if (r.throughWalls || r.bad.length || r.noWay.length || r.jumps.length) ok = false; await p.close();
 }
-// furnishing from the photos rebuilds the walk and brings the first-visit card back: it must not cover the result
-{
-  const p = await b.newPage({ viewport: { width: 1100, height: 540 } });
+// furnishing from the photos rebuilds the walk and brings the first-visit card back: neither the result nor the card
+// may cover the other, and the result may not cover a control or push the card onto the viewpoints
+for (const touch of [false, true]) {
+  const p = await b.newPage({ viewport: { width: 700, height: 540 }, hasTouch: touch, isMobile: touch });
   await p.goto(`${base}/qa/harness.html?case=two-bed&quality=low`, { waitUntil: "domcontentloaded" });
   let F; for (let i = 0; i < 300 && !F; i++) { await p.waitForTimeout(100); F = p.frames().find((f) => f.url().includes("/tour/index.html")); }
   await F.waitForFunction(() => /^Placed \d+ pieces/.test(document.querySelector(".w3-furnish-note")?.textContent || ""), null, { timeout: 180000 });
-  const covered = [];
-  for (const [width, height] of [[761, 540], [800, 500], [1100, 481], [1440, 540], [1100, 480], [1100, 400], [700, 550], [600, 520], [400, 560], [1280, 720]]) for (const plan of [true, false]) {
+  const bad = [];
+  for (const [width, height] of [[320, 540], [360, 500], [390, 500], [430, 560], [600, 481], [600, 520], [700, 550], [760, 580], ...(touch ? [[844, 390]] : [[761, 540], [800, 500], [1100, 481], [1440, 540], [1100, 400], [1280, 720]])]) for (const plan of [true, false]) {
     await p.setViewportSize({ width, height }); await p.waitForTimeout(150);
     const r = await F.evaluate((plan) => {
-      document.querySelector(".app-plan").hidden = !plan;
-      const note = document.querySelector(".w3-furnish-note"), help = document.querySelector(".w3-help"); help.classList.remove("is-gone");
-      note.textContent ||= "Placed 38 pieces and 12 pictures from your photos, approximately. Move them with Arrange furniture.";   // it clears after 12 s
-      const a = note.getBoundingClientRect(), c = help.getBoundingClientRect();
-      return { over: getComputedStyle(help).visibility !== "hidden" && a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom, shown: a.width > 0 && c.width > 0 };
+      const q = (s) => document.querySelector(s), note = q(".w3-furnish-note"), help = q(".w3-help"), out = [];
+      q(".app-plan").hidden = !plan; help.classList.remove("is-gone");
+      const over = (a, c) => { a = a.getBoundingClientRect(); c = c.getBoundingClientRect(); return Math.max(0, Math.min(a.right, c.right) - Math.max(a.left, c.left)) * Math.max(0, Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top)); };
+      note.textContent = ""; const before = over(help, q(".w3-views"));
+      note.textContent = "Placed 38 pieces and 12 pictures from your photos, approximately. Move them with Arrange furniture.";
+      if (getComputedStyle(help).visibility === "hidden") out.push("card hidden");
+      for (const s of [".w3-help", ".w3-style", ".w3-views", ".app-controls"]) if (over(note, q(s)) > 1) out.push("message covers " + s);
+      if (over(help, q(".w3-views")) > before + 1) out.push("card pushed onto the viewpoints");
+      if (note.scrollHeight > note.clientHeight + 1) out.push("message cut short");
+      return { out, width: innerWidth };
     }, plan);
-    if (r.over || !r.shown) covered.push(`${width}x${height}${plan ? " plan open" : ""}`);
+    if (r.width !== width) r.out.push("laid out " + r.width + " px wide");
+    if (r.out.length) bad.push(`${width}x${height}${plan ? " plan open" : ""}: ${r.out.join(", ")}`);
   }
-  console.log("furnishing message", covered.length ? "covered by the help card at " + covered.join(", ") : "clear of the help card"); if (covered.length) ok = false;
+  console.log("furnishing message,", touch ? "touch:" : "mouse:", bad.length ? bad.join("; ") : "clear"); if (bad.length) ok = false;
   await p.close();
 }
 await b.close(); console.log(ok ? "PASS" : "FAIL"); process.exit(ok ? 0 : 1);

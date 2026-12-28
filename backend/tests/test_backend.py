@@ -1027,3 +1027,17 @@ def test_a_scattered_storey_with_wide_and_tall_captions_is_brought_together():
     rooms = [r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"] if r["floor"] == 1]
     assert all(abs(r["width"] - 3) < 0.3 and abs(r["depth"] - 3) < 0.3 for r in rooms), rooms
     assert max(r["x"] + r["width"] for r in rooms) - min(r["x"] for r in rooms) < 7 and max(r["y"] + r["depth"] for r in rooms) - min(r["y"] for r in rooms) < 7, rooms
+
+
+@pytest.mark.parametrize("scale", [0.7, 0.6])
+def test_a_storey_outlined_at_a_smaller_scale_keeps_its_gaps(scale):
+    # upstairs is outlined room by room, only drawn smaller than the ground floor: the 2 m between its rooms is real
+    def room(name, x, y, w, d, floor, left, k):
+        return {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "width_m": w, "depth_m": d, "floor": floor}
+    ground = [room("Kitchen", 0, 0, 5, 5, 0, 50, 40), room("Living room", 5, 0, 5, 5, 0, 50, 40),
+              room("Dining room", 0, 5, 5, 5, 0, 50, 40), room("Study", 5, 5, 5, 5, 0, 50, 40)]
+    k = 40 * scale
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, k), room("Bedroom 2", 6, 0, 3, 2.5, 1, 520, k), room("Bedroom 3", 0, 5, 3, 2.5, 1, 520, k)]
+    r = {x["name"]: x for x in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    one, two, three = r["Bedroom 1"], r["Bedroom 2"], r["Bedroom 3"]
+    assert two["x"] - one["x"] - one["width"] > 1 and three["y"] - one["y"] - one["depth"] > 1, r

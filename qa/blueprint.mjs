@@ -210,7 +210,15 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
   }
   for (const y of [0, 0.5, 1]) assert.deepEqual(reached(away("Garage", 10, y)), [], `garage facing a window, ${y} m down`);
   for (const name of ["Garden Cabin", "Garden Lodge", "Garden Annexe", "Garden Summer House", "Garden Stable"]) assert.deepEqual(reached(away(name, 10, 1)), [], name);
-  for (const name of ["Garden", "Annexe Garden", "Cabin Terrace"]) assert.equal(I.typeOf(name), "terrace", name);
+  for (const name of ["Garden", "Annexe Garden", "Cabin Terrace", "Garden Cabin Patio", "Garden Lodge Decking", "Garden Shed Terrace", "Garden Annexe Garden"]) assert.equal(I.typeOf(name), "terrace", name);
+  for (const name of ["Garden Shed", "Shed (garden)", "Patio Store"]) assert.equal(I.typeOf(name), "other", name);
+  // a path running past windows leaves them alone, even those of a storey drawn beside it
+  {
+    const rooms = [["Living Room", 0, 0, 5, 6], ["Garage", 14, 1, 3, 5], ["Bedroom", 7, 4.6, 5, 4, 1]].map(([name, x, y, width, depth, fl = 0]) => ({ name, src: { x, y, width, depth, floor: fl }, type: I.typeOf(name) }));
+    const { tr, mpp } = I.syntheticModel({ width: 17, depth: 9 }, rooms), k = Math.floor(rooms[2].px[1] / tr.CELL), row = () => { let n = 0; for (let y = k - 2; y <= k + 2; y++) for (let x = Math.ceil(rooms[2].px[0] / tr.CELL) + 3; x < rooms[2].px[2] / tr.CELL - 3; x++) n += tr.g[y * tr.GW + x] === 1; return n; };
+    const before = row(); I.ensureConnected(tr, rooms, mpp);
+    assert.ok(rooms.some((r) => r.path), "a path should run past the bedroom"); assert.equal(row(), before, "the bedroom's window should stay");
+  }
 }
 
 console.log(`Passed ${CASES.length} calibrated plans, scale validation, page identity, blank/divided raster plans, and synthetic bathroom/WC checks.`);

@@ -551,6 +551,16 @@ body:has(.is-arranging:not([hidden])) .app-plan { visibility: hidden; }
 @media (max-width: 760px) and (max-height: 480px) and (orientation: landscape) and (pointer: coarse) {
   body[data-mode="walk"] .app-plan { left: calc(var(--gap) + 128px); }
 }
+/* no height to spare: the home's name keeps to one line, and on a touch screen on its side it shares that line with the tabs */
+@media (max-width: 760px) and (max-height: 480px) {
+  .app-title { max-width: 100%; }
+  .app-address { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: 5px; margin-bottom: -5px; }
+  .w3-photos-title { display: none; }
+}
+@media (max-width: 760px) and (max-height: 480px) and (orientation: landscape) and (pointer: coarse) {
+  .app-head { flex-wrap: nowrap; }
+  .app-controls { flex: none; width: auto; }
+}
 /* where the 3D photos tab shows the same photos, the strip would only push the viewpoints up under the header */
 @media (max-height: 380px) { body:has(.mode-inside:not([hidden])) .w3-photos { display: none; } }
 /* a small phone on its side: viewpoints and a slim photo strip beside the walking circle, not stacked above it */

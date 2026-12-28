@@ -69,6 +69,12 @@
         else if (orig[i] !== 1) g[i] = cls;
       }
     });
+    // a window facing a path laid outside stays glass: as floor it would be a way in (doorways were cut before this)
+    const paths = rooms.filter((r) => r.path).map((r) => r.px.map((v) => Math.round(v / CELL)));
+    const onPath = (x, y) => paths.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 && y < y1);
+    for (const [x0, y0, x1, y1] of paths) for (let y = Math.max(0, y0 - 1); y < Math.min(GH, y1 + 1); y++) for (let x = Math.max(0, x0 - 1); x < Math.min(GW, x1 + 1); x++) {
+      const i = y * GW + x; if (orig[i] === 0 && g[i] !== 5 && !onPath(x, y)) g[i] = 0;
+    }
     // tiny wall specks become floor
     const wc = components(g.map((v) => (v === 1 ? 1 : 0)), GW, GH, false);
     for (let i = 0; i < g.length; i++) if (g[i] === 1 && wc.sizes[wc.lab[i]] < 25) g[i] = 2;

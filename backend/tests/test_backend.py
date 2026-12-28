@@ -1236,3 +1236,20 @@ def test_an_outlined_storey_keeps_its_gaps_when_another_is_boxed_by_its_names(k)
     assert abs(table["x"] - kitchen["x"] - 1) < 0.25 and abs(table["y"] - kitchen["y"] - 6) < 0.25 and abs(table["width"] - 2) < 0.2, table
     for name, w, d in [("Bedroom 1", 4, 4), ("Bedroom 2", 4, 4), ("Bathroom", 3, 3)]:
         assert abs(r[name]["width"] - w) < 0.25 and abs(r[name]["depth"] - d) < 0.25, (name, r[name])
+
+
+@pytest.mark.parametrize("bath_at", [(900, 100), (620, 100), (450, 700), (900, 700)])
+@pytest.mark.parametrize("k", [20, 28, 40])
+def test_two_rooms_boxed_by_their_names_are_brought_together_beside_an_outlined_storey(k, bath_at):
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Study", 6, 5, 3, 3)]
+    first = [name_box("Bedroom", 450, 100, 4, 4), name_box("Bathroom", *bath_at, 3, 3)]
+    r = {x["name"]: x for x in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    a, b = r["Bedroom"], r["Bathroom"]
+    apart = [max(a[p], b[p]) - min(a[p] + a[s], b[p] + b[s]) for p, s in (("x", "width"), ("y", "depth"))]
+    assert max(apart) < 0.3, (apart, a, b)
+    assert abs(a["width"] - 4) < 0.25 and abs(b["width"] - 3) < 0.25, (a, b)
+    assert abs(r["Living room"]["x"] - r["Kitchen"]["x"] - 6) < 0.25 and abs(r["Dining room"]["y"] - r["Kitchen"]["y"] - 5) < 0.25, r

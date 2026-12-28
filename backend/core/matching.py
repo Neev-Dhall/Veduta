@@ -274,7 +274,6 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     # check each storey on its own and bring together any that is still scattered or still caption-boxed.
     if len(storeys) > 1:
         for floor, group in storeys.items():
-            skx, sky = _caption_scale(group, mx, my)
             sized = [e for e in group if e["w"] and e["d"]]
             area = sum(e["w"] * e["d"] for e in sized)
             # (across, down or in area: a name can be as wide as its room and still much shallower, or run down it instead)
@@ -283,6 +282,7 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
             own_scale = floor in rescaled_storeys or floor in outlined or _own_scale(sized, mx, my)
             undersized = bool(sized) and not own_scale and (min(_median(across), _median(down)) < 0.7
                                                             or _median([a * b for a, b in zip(across, down)]) < 0.5)
+            skx, sky = _caption_scale(group, mx, my, 2 if undersized else 3)   # (two rooms are enough once their boxes are known to be names)
             scattered = min(skx, sky) < 0.95 and floor not in outlined and (captioned or undersized)   # (rooms boxed at full size really are that far apart)
             caption_only = (
                 min(skx, sky) >= 0.95
@@ -356,13 +356,13 @@ def _caption_overlap(sized: list[dict[str, Any]], mx: float, my: float, kx: floa
     return sum(max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])) for i, a in enumerate(rs) for b in rs[i + 1:])
 
 
-def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[float, float]:
+def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float, least: int = 3) -> tuple[float, float]:
     """1, 1 when the boxes are the rooms. Weaker models box the room names instead, which leaves rooms of the right
     size scattered across a sheet several times too big (and no way to walk between them). Then: how much
     smaller the sheet has to be, across and down, for the rooms to meet, each centred on its caption at its written
     size. (Across and down separately: a caption's shape says nothing about the room's.)"""
     sized = [e for e in boxed if e["w"] and e["d"]]
-    if len(sized) < 3 or len(sized) < 0.6 * len(boxed):
+    if len(sized) < least or len(sized) < 0.6 * len(boxed):
         return 1.0, 1.0
     area = sum(e["w"] * e["d"] for e in sized)
 
@@ -370,8 +370,8 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float) -> tuple[f
     for e, r in zip(sized, _caption_rects(sized, mx, my, 1.0, 1.0)):
         storeys.setdefault(e["r"].get("floor") or 0, []).append(r)   # (no label: ground floor, as in the walk-through)
     spanned = sum((max(r[2] for r in rs) - min(r[0] for r in rs)) * (max(r[3] for r in rs) - min(r[1] for r in rs)) for rs in storeys.values())
-    if area >= 0.5 * spanned:
-        return 1.0, 1.0   # the rooms already fill the space they span
+    if len(sized) > 2 and area >= 0.5 * spanned:
+        return 1.0, 1.0   # the rooms already fill the space they span (two in a row do even with a room's width between them)
     kx = ky = 1.0
     # a row of rooms never overlaps more as the sheet gets shorter: the sheet still has to hold its biggest room
     least_x, least_y = max(e["w"] for e in sized) / mx, max(e["d"] for e in sized) / my

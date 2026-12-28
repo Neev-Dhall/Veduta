@@ -42,7 +42,7 @@
     [/kitchen/i, "kitchen"], [/dining/i, "dining"], [/living|reception|lounge|sitting|family|drawing|snug|tv|media/i, "living"],
     [/study|office|library/i, "study"], [/hall|landing|corridor|entrance|lobby|foyer|stair/i, "hall"],
     [/wardrobe|dressing|closet/i, "wardrobe"], [/utility|laundry|boot/i, "utility"],
-    [/(shed\b|\bstore|storage|outbuilding|\bbarn|garden (annexe?s?\b|cabin|lodge|stables?|summer ?house))(?!\s+garden\s*$|.*(terrace|balcony|patio|deck))/i, "other"],   // (a "garden shed" has walls, its patio doesn't)
+    [/(shed\b|\bstore|storage|outbuilding|\bbarn|garden (annexe?s?\b|cabin|lodge|stables?|summer ?house))(?!\s+garden\s*$|((?!\b(under|below|beneath|behind|beside|by|near|next|off|on|at|to|with)\b)[^(,])*(terrace|balcony|patio|deck))/i, "other"],   // (a "garden shed" has walls, and so has a "store under deck"; a "garden shed patio" doesn't)
     [/terrace|balcony|garden|patio|deck|roof/i, "terrace"],
   ];
   const cleanName = (name) => {

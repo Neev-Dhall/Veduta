@@ -34,6 +34,7 @@ MAX_SIDE = 1536
 # get an answer: the best image so far, or a clear "took too long", rather than a dropped request.
 BUDGET_S = 170
 MIN_TRY_S = 25       # not worth starting another try with less time than this left
+GEMINI_BUDGET_S = 190
 
 
 MAX_FURNITURE = 40
@@ -252,15 +253,23 @@ def make_google_reimagine(model: str | None = None, timeout_s: float = 120) -> C
 
     def run(render: bytes, photo: bytes | None, room_name: str, notes: str = "", photo_is_this_room: bool = True,
             furniture: list[str] | None = None) -> dict:
+        deadline = time.monotonic() + GEMINI_BUDGET_S
         images = [types.Part.from_bytes(data=render, mime_type="image/jpeg")]
         if photo:
             images.append(types.Part.from_bytes(data=photo, mime_type="image/jpeg"))
 
         def call(m: str, arguments: dict) -> bytes:
+            remaining = deadline - time.monotonic()
+            timeout_ms = int(min(120, timeout_s, remaining - 5) * 1000)
+            if timeout_ms <= 0:
+                raise TimeoutError("Google took too long to reimagine the room. Please try again.")
             response = client.models.generate_content(
                 model=m,
                 contents=[*images, types.Part.from_text(text=arguments["prompt"])],
-                config=types.GenerateContentConfig(response_modalities=["TEXT", "IMAGE"]),
+                config=types.GenerateContentConfig(
+                    response_modalities=["TEXT", "IMAGE"],
+                    http_options=types.HttpOptions(timeout=timeout_ms),
+                ),
             )
             data = first_inline_image(response)
             if not data:
@@ -274,7 +283,7 @@ def make_google_reimagine(model: str | None = None, timeout_s: float = 120) -> C
             "short": photo_prompt(room_name, furniture, notes),
         }
         # the urls aren't used by Google (the images go in the request itself); reimagine_with only passes them on
-        return reimagine_with(call, render, ["inline"], models, prompts)
+        return reimagine_with(call, render, ["inline"], models, prompts, deadline=deadline)
 
     return run
 

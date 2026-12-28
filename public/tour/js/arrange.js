@@ -58,7 +58,7 @@
 
   // adjustable sizes per type: [key, label, min, max, step, default, shown as]
   const SIZES = {
-    photoObject: [["w", "Width", 0.05, 5, 0.01, 0.6], ["h", "Height", 0.05, 2.5, 0.01, 1], ["depth", "Depth", 0.01, 5, 0.01, 0.4], ["elev", "Lift", 0, 2.5, 0.01, 0]],
+    photoObject: [["w", "Width", 0.01, 5, 0.01, 0.6], ["h", "Height", 0.01, 5, 0.01, 1], ["depth", "Depth", 0.01, 5, 0.01, 0.4], ["elev", "Lift", 0, 2.5, 0.01, 0]],
     sofa: [["len", "Length", 1.6, 3.6, 0.1, 2.4]],
     ottoman: [["w", "Width", 0.5, 1.6, 0.05, 1], ["d", "Depth", 0.4, 1.2, 0.05, 0.8]],
     sideboard: [["len", "Length", 1, 3, 0.1, 2.2]],
@@ -107,8 +107,9 @@
       function openCapture() {
         T.captureObject(root, (opts) => {
           setOn(true);
-          addPiece("photoObject", opts);
+          const placed = addPiece("photoObject", opts);
           panel.scrollTop = 0;
+          return placed;
         });
       }
       capture.addEventListener("click", openCapture);
@@ -303,11 +304,11 @@
           return true;
         };
         // a clear spot in view ahead: far enough to be seen from eye height, off other pieces, inside the flat
-        const clear = (x, z) => {
+        const clear = (x, z, checkVisibility = true) => {
           if (!reachable(x, z)) return false;
           for (let a = 0; a < 8; a++) if (!walkable(x + Math.cos((a * Math.PI) / 4) * 0.45, z + Math.sin((a * Math.PI) / 4) * 0.45)) return false;
           const c = Math.floor(x / cs) + Math.floor(z / cs) * GW;
-          return !(F.blocked && F.blocked[c]) && footprintFree(x, z) && visible(x, z);
+          return !(F.blocked && F.blocked[c]) && footprintFree(x, z) && (!checkVisibility || visible(x, z));
         };
         const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
         let x = null, z = null;
@@ -329,12 +330,37 @@
             if (value > score) { x = tx; z = tz; score = value; }
           }
         }
-        if (x === null) { x = v.x; z = v.z; }
+        if (x === null && type === "photoObject" && here) {
+          const points = here.outline || [];
+          const bounds = points.reduce((b, [px, py]) => [
+            Math.min(b[0], px), Math.min(b[1], py), Math.max(b[2], px), Math.max(b[3], py),
+          ], [Infinity, Infinity, -Infinity, -Infinity]);
+          const x0 = points.length ? Math.max(0, Math.floor(bounds[0] * s / cs)) : 0;
+          const x1 = points.length ? Math.min(GW, Math.ceil(bounds[2] * s / cs)) : GW;
+          const z0 = points.length ? Math.max(0, Math.floor(bounds[1] * s / cs)) : 0;
+          const z1 = points.length ? Math.min(GH, Math.ceil(bounds[3] * s / cs)) : GH;
+          const candidates = [];
+          for (let iz = z0; iz < z1; iz++) for (let ix = x0; ix < x1; ix++) {
+            const tx = (ix + 0.5) * cs, tz = (iz + 0.5) * cs;
+            if (clear(tx, tz, false)) candidates.push({ x: tx, z: tz, distance: Math.hypot(tx - v.x, tz - v.z) });
+          }
+          candidates.sort((a, b) => a.distance - b.distance);
+          const fit = candidates.find(({ x: tx, z: tz }) => visible(tx, tz)) || candidates[0];
+          if (fit) { x = fit.x; z = fit.z; }
+        }
+        if (x === null) {
+          if (type === "photoObject") {
+            note.textContent = "This piece doesn't fit here. Try a bigger room or check its size.";
+            return false;
+          }
+          x = v.x; z = v.z;
+        }
         const room = roomOf(x / s, z / s) || o.roomAt();
         const rot = rotationAt(x, z);
         place(Object.assign({ room: room ? room.id : (P.rooms[0] || {}).id, type, x: +(x / s).toFixed(1), y: +(z / s).toFixed(1), rot }, clone(opts)));
         if (type === "photoObject") o.lookAt(x, opts.h / 2, z);
         tip.hidden = true;
+        return true;
       }
       function duplicate() {
         if (!sel) return;

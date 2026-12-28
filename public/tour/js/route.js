@@ -59,7 +59,7 @@
     const least = pts.map((p) => Math.min(wall[at(p)], 0.35)), under = pts.map((p) => type[at(p)]);
     for (let pass = 0; pass < 160; pass++) for (let i = 1; i < pts.length - 1; i++) {
       const p = pts[i], m = { x: p.x + ((pts[i - 1].x + pts[i + 1].x) / 2 - p.x) * 0.8, z: p.z + ((pts[i - 1].z + pts[i + 1].z) / 2 - p.z) * 0.8 }, q = at(m);
-      const clear = (e) => { for (let c = 1; c < 8; c++) if (!type[at({ x: m.x + ((e.x - m.x) * c) / 8, z: m.z + ((e.z - m.z) * c) / 8 })]) return false; return true; };
+      const clear = (e) => { const steps = Math.max(8, Math.ceil(Math.hypot(e.x - m.x, e.z - m.z) / (g * 0.1))); for (let c = 1; c < steps; c++) if (!type[at({ x: m.x + ((e.x - m.x) * c) / steps, z: m.z + ((e.z - m.z) * c) / steps })]) return false; return true; };
       if (type[q] >= under[i] && wall[q] >= least[i] && clear(pts[i - 1]) && clear(pts[i + 1])) pts[i] = m;
     }
     return pts;

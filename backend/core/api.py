@@ -70,7 +70,7 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="Photos + floor plan → 3D")
     # The frontend is served from another origin (localhost, Netlify), so allow cross-origin calls.
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Capture-Name"])
     app.include_router(capture_routes(captures))
 
     @app.get("/health")
@@ -233,7 +233,7 @@ def create_app(
     def reimagine(req: ReimagineRequest, request: Request) -> dict:
         """For the walk-through's interior designer: the redesigned room, made photographic in its real setting."""
         if reimagine_fn is None:
-            raise HTTPException(501, "Reimagining isn't set up on this server (it needs FAL_KEY).")
+            raise HTTPException(501, "Reimagining isn't set up on this server (it needs GEMINI_API_KEY).")
         import base64
         import binascii
 
@@ -265,13 +265,18 @@ def create_app(
             made_by = out.get("model") if isinstance(out, dict) else None
         except TimeoutError as e:
             log.warning("Reimagine: %s", e)
-            raise HTTPException(504, str(e) or "Fal took too long to reimagine the room. Please try again.")
+            raise HTTPException(504, str(e) or "The reimagine provider took too long. Please try again.")
         except Exception as e:
             log.exception("Reimagine failed")
             status = getattr(e, "status_code", None) or getattr(getattr(e, "response", None), "status_code", None)
+            error_request = getattr(e, "request", None) or getattr(getattr(e, "response", None), "request", None)
+            fal_error = "fal.ai" in str(getattr(error_request, "url", "")).lower()
+            provider = "Fal" if fal_error else "Google"
             if status in (401, 403):
-                raise HTTPException(502, "Fal refused this server's FAL_KEY, or its account is out of credit.")
-            raise HTTPException(502, "Fal couldn't reimagine the room just now. Please try again.")
+                if fal_error:
+                    raise HTTPException(502, "Fal refused this server's FAL_KEY, or its account is out of credit.")
+                raise HTTPException(502, "Google refused this server's GEMINI_API_KEY, or its account is out of credit.")
+            raise HTTPException(502, f"{provider} couldn't reimagine the room just now. Please try again.")
         rid = uuid.uuid4().hex[:16]
         path = store.root / "reimagined" / f"{rid}.jpg"
         path.parent.mkdir(parents=True, exist_ok=True)

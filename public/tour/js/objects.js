@@ -87,19 +87,17 @@
   T.loadPhotoObjects = async (fp) => {
     const saved = await T.loadCapture(fp);
     if (!saved) return null;
-    const failed = new Set();
     await Promise.all(saved.images.map(async ([id, src]) => {
       try {
         assets.set(id, await loadAsset(src));
         assetSources.set(id, src);
       } catch (error) {
         assets.delete(id);
-        assetSources.delete(id);
-        failed.add(id);
+        assetSources.set(id, src);
         console.warn("Could not load saved capture asset", id, error);
       }
     }));
-    return saved.items.filter((item) => !failed.has(item.asset));
+    return saved.items;
   };
   function imagesFor(items) {
     const ids = new Set(items.map(it => it.asset));

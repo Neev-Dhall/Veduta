@@ -60,6 +60,25 @@
         script.onload = resolve; script.onerror = reject; document.head.appendChild(script);
       }));
     const bytes = await (await fetch(src)).arrayBuffer();
+    const view = new DataView(bytes);
+    if (bytes.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== bytes.byteLength)
+      throw new Error("This is not a valid GLB 2 file.");
+    let offset = 12, document = null;
+    while (offset + 8 <= bytes.byteLength) {
+      const length = view.getUint32(offset, true), type = view.getUint32(offset + 4, true);
+      offset += 8;
+      if (offset + length > bytes.byteLength) throw new Error("This is not a valid GLB 2 file.");
+      if (type === 0x4e4f534a) {
+        try { document = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, offset, length))); }
+        catch { throw new Error("This is not a valid GLB 2 file."); }
+        break;
+      }
+      offset += length;
+    }
+    if (!document) throw new Error("This is not a valid GLB 2 file.");
+    if ([...(document.buffers || []), ...(document.images || [])].some((resource) =>
+      resource.uri !== undefined && (typeof resource.uri !== "string" || !resource.uri.startsWith("data:"))))
+      throw new Error("This GLB links to outside files. Export it as a single self-contained GLB.");
     return new Promise((resolve, reject) => new THREE.GLTFLoader().parse(bytes, "", resolve, reject))
       .then((gltf) => gltf.scene);
   };

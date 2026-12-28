@@ -20,12 +20,13 @@ export function tidyPlanWithShift(plan: Plan): { plan: Plan; shift: [number, num
   const boxes = rooms.map((r) => [r.x, r.y, r.x + r.width, r.y + r.depth])
   const original = boxes.map((b) => b.slice())
 
-  // 1. neighbours either side of a wall meet in its middle
+  // 1. neighbours either side of a wall meet in its middle (same storey only)
+  const floors = rooms.map((r) => r.floor ?? 0)
   for (const axis of [0, 1]) {
     const lo = axis, hi = axis + 2, olo = 1 - axis, ohi = 3 - axis
-    for (const a of boxes)
-      for (const b of boxes) {
-        if (a === b) continue
+    for (const [i, a] of boxes.entries())
+      for (const [j, b] of boxes.entries()) {
+        if (i === j || floors[i] !== floors[j]) continue
         const gap = b[lo] - a[hi]
         const along = Math.min(a[ohi], b[ohi]) - Math.max(a[olo], b[olo])
         if (gap >= -0.2 && gap <= GAP && along >= 0.3) a[hi] = b[lo] = (a[hi] + b[lo]) / 2

@@ -19,6 +19,13 @@ for (const { id, plan: { rooms, width, depth } } of CASES) {
     assert(joined.rooms[i].width >= .5 && joined.rooms[i].depth >= .5);
   }
 }
+// facing rooms half a metre apart meet at their wall on one storey, and stay apart on two (as in core/plan_tidy.py)
+for (const [floor, gap] of [[0, 0], [1, .5]]) {
+  const [a, b] = tidyPlan({ width: 8.5, depth: 4, rooms: [
+    { id: "a", name: "Kitchen", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bedroom", x: 4.5, y: 0, width: 4, depth: 4, floor },
+  ] }).rooms;
+  assert(Math.abs(b.x - a.x - a.width - gap) < .001, `storey ${floor}: gap ${b.x - a.x - a.width}`);
+}
 assert.equal(blueprint([], 10, 1), null);
 const drawing = [{ name: "", box: [.1, .2, .9, .8] }];
 assert.equal(blueprint(drawing, 0, 1), null);

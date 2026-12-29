@@ -1539,3 +1539,26 @@ def test_single_row_off_centre_room_names_keep_their_sizes_and_stay_apart():
     assert abs(up["Bedroom 2"]["width"] - 3.5) < 0.25 and abs(up["Bedroom 2"]["depth"] - 3.5) < 0.25, up["Bedroom 2"]
     a, b = up["Bedroom 1"], up["Bedroom 2"]
     assert a["x"] + a["width"] <= b["x"] + 0.05 or b["x"] + b["width"] <= a["x"] + 0.05, (a, b)
+
+
+def test_a_bathroom_pushed_off_its_neighbours_still_shares_wall_for_a_doorway():
+    rows = [
+        ("Kitchen", [20, 20, 95, 86], 3.0, 3.4, 0), ("Hall", [20, 86, 95, 180], 4.3, 3.4, 0),
+        ("Living room", [95, 20, 186, 86], 3.0, 4.1, 0), ("Dining room", [95, 86, 186, 180], 4.3, 4.1, 0),
+        # upstairs only the names are boxed, well off the middle of their rooms
+        ("Bathroom", [431, 449, 444, 480], 1.9, 3.0, 1), ("Bedroom 1", [375, 561, 388, 591], 3.9, 3.0, 1),
+        ("Bedroom 2", [408, 598, 421, 629], 2.8, 3.0, 1), ("Bedroom 3", [479, 565, 492, 596], 8.7, 2.2, 1),
+    ]
+    rooms = [{"name": n, "box_2d": b, "width_m": w, "depth_m": d, "floor": f} for n, b, w, d, f in rows]
+    plan = normalize({"plan": {"rooms": rooms}, "photos": []}, [])["plan"]
+    up = {r["name"]: r for r in plan["rooms"] if r["floor"] == 1}
+
+    def shared(a, b):
+        x = min(a["x"] + a["width"], b["x"] + b["width"]) - max(a["x"], b["x"])
+        y = min(a["y"] + a["depth"], b["y"] + b["depth"]) - max(a["y"], b["y"])
+        assert min(x, y) < 0.05, (a, b)
+        return max(x, y) if min(x, y) > -3 else 0
+
+    bath = up.pop("Bathroom")
+    assert abs(bath["width"] - 1.9) < 0.25 and abs(bath["depth"] - 3.0) < 0.25, bath
+    assert max([shared(bath, r) for r in up.values()]) >= 0.9, (bath, up)

@@ -371,6 +371,60 @@ def _apart(box: list[float], room: list[float]) -> float:
     return max(room[0] - cx, cx - room[2], 0.0) + max(room[1] - cy, cy - room[3], 0.0)
 
 
+DOOR_WALL = 1.0   # shared wall (m) a doorway needs, with its frame
+MAX_PASSAGE = 3.0  # longest gap (m) the tour bridges with a passage
+MAX_REJOIN = 2.0  # rooms further off than this (m) are left where they are named
+
+
+def _rejoin_rooms(group: list[dict[str, Any]], mx: float, my: float) -> None:
+    """Slide rooms that meet the rest of their storey only at a corner along until they share room for a doorway."""
+    scale = (mx, my)
+
+    def span(a: list[float], b: list[float], k: int) -> float:
+        return (min(a[k + 2], b[k + 2]) - max(a[k], b[k])) * scale[k]
+
+    def wall(a: list[float], b: list[float], k: int) -> float:
+        return min(DOOR_WALL, (a[k + 2] - a[k]) * scale[k], (b[k + 2] - b[k]) * scale[k])
+
+    def joined(a: list[float], b: list[float]) -> bool:
+        return any(span(a, b, k) >= wall(a, b, k) - 1e-3 and span(a, b, 1 - k) >= -MAX_PASSAGE for k in (0, 1))
+
+    boxes = [e["box"] for e in group]
+    for _ in range(len(boxes)):
+        parts: list[list[int]] = []
+        left = set(range(len(boxes)))
+        while left:
+            part = [left.pop()]
+            for i in part:
+                near = [j for j in left if joined(boxes[i], boxes[j])]
+                left.difference_update(near)
+                part.extend(near)
+            parts.append(part)
+        best = None
+        for part in parts if len(parts) > 1 else []:
+            rest = [j for j in range(len(boxes)) if j not in part]
+            if len(part) > len(rest):
+                continue
+            for i in part:
+                for j in rest:
+                    a, b = boxes[i], boxes[j]
+                    for k in (0, 1):
+                        shift = [0.0, 0.0]
+                        for axis, target in ((k, wall(a, b, k)), (1 - k, 0.0)):
+                            toward = 1.0 if a[axis] + a[axis + 2] < b[axis] + b[axis + 2] else -1.0
+                            shift[axis] = toward * max(0.0, target - span(a, b, axis)) / scale[axis]
+                        cost = abs(shift[0]) * mx + abs(shift[1]) * my
+                        if cost > MAX_REJOIN or (best and cost >= best[0]):
+                            continue
+                        moved = [[v + shift[n % 2] for n, v in enumerate(boxes[m])] for m in part]
+                        if all(min(span(p, boxes[r], 0), span(p, boxes[r], 1)) <= 1e-3 for p in moved for r in rest):
+                            best = (cost, part, moved)
+        if not best:
+            return
+        for m, box in zip(best[1], best[2]):
+            boxes[m][:] = box
+
+
 def _separate_rooms(group: list[dict[str, Any]], mx: float, my: float, steps: int = 40) -> None:
     """Push overlapping rooms in a rebuilt name-boxed storey apart along their shallowest overlap (in metres)."""
     n = len(group)
@@ -406,6 +460,7 @@ def _separate_rooms(group: list[dict[str, Any]], mx: float, my: float, steps: in
                     b[3] -= d
         if not moved:
             break
+    _rejoin_rooms(group, mx, my)
     for e, (x0, y0) in zip(group, orig):
         dx, dy = e["box"][0] - x0, e["box"][1] - y0
         if dx or dy:

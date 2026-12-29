@@ -287,6 +287,14 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     const wallX = Math.floor(3.5 / cm);
     assert.equal(g[Math.floor(midY / CELL) * GW + wallX], 1, "repair doorway should stay clear of the midpoint fixture");
   }
+  // the doorway isn't moved clear of a fixture into a corner the other fixtures close off
+  for (const [w, d, drawn] of [
+    [2.954, 2.863, [["basin", 0.84, 0, 0.5, 0.4], ["wc", 0, 0.33, 0.4, 0.7], ["shower", 2.05, 0.11, 0.9, 0.9]]],
+  ]) {
+    const doors = await doorClear({ width: 4, depth: 4 + d, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 0, y: 4, width: w, depth: d }],
+      fixtures: drawn.map(([type, x, y, width, depth]) => ({ type, room: "b", x, y: 4 + y, width, depth })) });
+    assert(doors.some(([x]) => x > 2.4 && x < 2.9), `the doorway leads into the room in ${w} x ${d} m`);
+  }
   // passages between rooms measured apart: rooms are [id, type, floor, x0, y0, x1, y1] in metres; gives where along the first wall each one opens
   const passage = (list, fixtures) => {
     const mpp = 0.04, CELL = 2, cm = mpp * CELL, GW = Math.ceil(9 / cm), GH = Math.ceil(6 / cm), g = new Uint8Array(GW * GH);

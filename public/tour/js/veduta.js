@@ -108,16 +108,16 @@
         for (let s0 = edgeLo + 1; s0 + len <= edgeHi - 1; s0++) {
           const { blocked, hard, soft } = doorFixtureHit(horiz, wallPx, wallPx, s0 * CELL, (s0 + len) * CELL, ra, rb, fixRects, mpp);
           const d = Math.abs(s0 + len / 2 - mid);
-          if (!best || (blocked ? 1 : 0) < (best.blocked ? 1 : 0) || (blocked === best.blocked && (hard < best.hard - 1e-6 || (Math.abs(hard - best.hard) <= 1e-6 && (soft < best.soft - 1e-6 || (Math.abs(soft - best.soft) <= 1e-6 && d < best.d)))))) {
+          if (!best || blocked < best.blocked || (blocked === best.blocked && (hard < best.hard - 1e-6 || (Math.abs(hard - best.hard) <= 1e-6 && (soft < best.soft - 1e-6 || (Math.abs(soft - best.soft) <= 1e-6 && d < best.d)))))) {
             best = { s0, len, blocked, hard, soft, d };
           }
         }
-        return best || { s0: mid - (len >> 1), len, blocked: false, hard: 0, soft: 0, d: 0 };
+        return best || { s0: mid - (len >> 1), len, blocked: 0, hard: 0, soft: 0, d: 0 };
       };
       const full = search(fullDoor);
       if (!full.blocked || slimDoor >= fullDoor) return full;
       const slim = search(slimDoor);
-      return (!slim.blocked || slim.hard < full.hard * 0.8) ? slim : full;
+      return (slim.blocked < full.blocked || (slim.blocked === full.blocked && slim.hard < full.hard * 0.8)) ? slim : full;
     };
     // doorways: avoid turning bathrooms, WCs, cupboards and bedrooms into multi-door pass-throughs
     const isHall = (r) => r.type === "hall" || /\b(hall|hallway|landing|corridor|entry|foyer|vestibule)\b/i.test(r.name || "");
@@ -159,7 +159,7 @@
       const hasLink = [...chosen].some((k) => edges[k].i === idx || edges[k].j === idx);
       if (hasLink) return;
       const cands = edges.map((e, k) => ({ e, k, other: e.i === idx ? e.b.r : e.j === idx ? e.a.r : null })).filter((x) => x.other && isPublic(x.other) && x.other.type !== "terrace");
-      cands.sort((x, y) => (x.e.blocked ? 1 : 0) - (y.e.blocked ? 1 : 0) || y.e.span - x.e.span);
+      cands.sort((x, y) => x.e.blocked - y.e.blocked || y.e.span - x.e.span);
       if (cands[0]) chosen.add(cands[0].k);
     });
     // 3. Single-door rooms (bathrooms, WCs, wardrobes, utilities) get ONE best doorway
@@ -173,7 +173,7 @@
         if (b.r.type === "bathroom") return isHall(other) ? 40 : isPublic(other) ? 25 : other.type === "bedroom" ? 15 : 5;
         return isHall(other) ? 35 : other.type === "kitchen" ? 30 : isPublic(other) ? 20 : 5;
       };
-      cands.sort((x, y) => (x.e.blocked ? 1 : 0) - (y.e.blocked ? 1 : 0) || score(y.other) - score(x.other) || y.e.span - x.e.span);
+      cands.sort((x, y) => x.e.blocked - y.e.blocked || score(y.other) - score(x.other) || y.e.span - x.e.span);
       if (cands[0]) chosen.add(cands[0].k);
     });
     chosen.forEach((k) => edges[k].cut());
@@ -515,12 +515,33 @@
     return out;
   }
 
+  // Whether fixtures leave someone stuck just inside a doorway: the floor they can walk to from it is only a small
+  // part of the room's.
+  function stuckInside(horiz, edge, s0, s1, r, list, mpp) {
+    const step = 0.06 / mpp, body = 0.22 / mpp, wall = body + 0.08 / mpp, [x0, y0, x1, y1] = r.px;
+    const nx = Math.floor((x1 - x0) / step), ny = Math.floor((y1 - y0) / step), ok = new Uint8Array(nx * ny), st = [];
+    let all = 0, got = 0;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const x = x0 + (i + 0.5) * step, y = y0 + (j + 0.5) * step, a = horiz ? x : y, q = Math.abs((horiz ? y : x) - edge);
+      const inDoor = a >= s0 + body && a <= s1 - body && q < wall;
+      if (!inDoor && (x < x0 + wall || x > x1 - wall || y < y0 + wall || y > y1 - wall)) continue;
+      if (list.some((f) => Math.hypot(Math.max(f[0] - x, 0, x - f[2]), Math.max(f[1] - y, 0, y - f[3])) < body)) continue;
+      ok[j * nx + i] = 1; all++;
+      if (inDoor && q < step) { ok[j * nx + i] = 2; st.push(j * nx + i); }
+    }
+    while (st.length) {
+      const k = st.pop(), i = k % nx; got++;
+      for (const n of [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, k - nx, k + nx]) if (ok[n] === 1) { ok[n] = 2; st.push(n); }
+    }
+    return got < all * 0.35;
+  }
+
   // How far plan fixtures get in the way of a doorway from s0 to s1 along a wall, or of a passage between two
   // rooms' walls (near and far; the same line when they share one).
   function doorFixtureHit(horiz, near, far, s0Px, s1Px, ra, rb, fixRects, mpp) {
-    if (!fixRects || !fixRects.size) return { blocked: false, hard: 0, soft: 0 };
+    if (!fixRects || !fixRects.size) return { blocked: 0, hard: 0, soft: 0 };
     const pad = 0.15 / mpp, wide = 0.5 / mpp;
-    let blocked = false, hard = 0, soft = 0;
+    let clash = 0, stuck = 0, hard = 0, soft = 0;
     for (const r of [ra, rb]) {
       const list = r && fixRects.get(r.id);
       if (!list) continue;
@@ -532,12 +553,14 @@
         const oa = Math.min(fa1, s1Px + pad) - Math.max(fa0, s0Px - pad);
         if (oa <= 0) continue;
         const op = Math.min(fp1, far + tight) - Math.max(fp0, near - tight);
-        if (op > 0) { blocked = true; hard += oa * op; }
+        if (op > 0) { clash = 1; hard += oa * op; }
         const ow = Math.min(fp1, far + wide) - Math.max(fp0, near - wide);
         if (ow > 0) soft += oa * ow;
       }
+      const lo = horiz ? r.px[1] : r.px[0], hi = horiz ? r.px[3] : r.px[2], edge = Math.abs(lo - far) < Math.abs(hi - near) ? lo : hi, by = 0.9 / mpp;
+      if (list.some((f) => (horiz ? f[1] < edge + by && f[3] > edge - by && f[0] < s1Px + by && f[2] > s0Px - by : f[0] < edge + by && f[2] > edge - by && f[1] < s1Px + by && f[3] > s0Px - by)) && stuckInside(horiz, edge, s0Px, s1Px, r, list, mpp)) stuck = 2;
     }
-    return { blocked, hard, soft };
+    return { blocked: clash + stuck, hard, soft };   // blocked: 1 a fixture in the doorway, 2 or more nowhere to go beyond it
   }
 
   function ensureConnected(tr, rooms, mpp, fixRects) {
@@ -668,7 +691,7 @@
               if (da === null || db === null || through(p)) continue;
               const hit = doorFixtureHit(t.horiz, t.a, t.b, p - dw / 2, p + dw / 2, u, v, fixRects, mpp);
               const better = at === null
-                || (hit.blocked ? 1 : 0) < (atHit.blocked ? 1 : 0)
+                || hit.blocked < atHit.blocked
                 || (hit.blocked === atHit.blocked && (hit.hard < atHit.hard - 1e-6 || (Math.abs(hit.hard - atHit.hard) <= 1e-6 && da + db < deep[0] + deep[1] - CELL)));
               if (better) { at = p; deep = [da, db]; atHit = hit; }
             }

@@ -224,6 +224,11 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     [2.6, 1.9, "vanity", [["bath", 0.94, 0.21, 0.56, 1.36], ["basin", 0.23, 0.93, 0.32, 0.4], ["wc", 2.03, 0.97, 0.32, 0.56], ["shower", 1.63, 0.03, 0.72, 0.72]]],
     [2.8, 1.9, "wc", [["bath", 1.59, 0.51, 0.45, 1.11], ["basin", 1.02, 0.36, 0.26, 0.33], ["wc", 2.52, 0.93, 0.26, 0.45], ["shower", 0.96, 0.78, 0.59, 0.59]]],
   ]) { const f = await built(w, d, drawn); assert(!meet(f.shower.box, f[type].box), `the ${type} was moved into the shower's place in ${w} x ${d} m`); }
+  // and keeps the floor in front of it, like the ones left where they are drawn
+  for (const [w, d, drawn] of [
+    [3.2, 2.3, [["bath", 2.01, 0.13, 0.56, 1.36], ["basin", 0.02, 0.64, 0.32, 0.4], ["wc", 0.02, 0.24, 0.56, 0.32], ["shower", 1.14, 1.2, 0.72, 0.72]]],
+    [2.1, 2.5, [["bath", 1.03, 1.06, 0.45, 1.11], ["basin", 0.09, 1.27, 0.33, 0.26], ["wc", 0.09, 0.95, 0.45, 0.26], ["shower", 0.22, 1.69, 0.59, 0.59]]],
+  ]) { const f = await built(w, d, drawn); for (const [type, { box }] of Object.entries(f)) assert(type === "vanity" || !meet(box, f.vanity.front), `the ${type} stands where you'd use the basin in ${w} x ${d} m`); }
 }
 // a building drawn apart from the house is reached by a path outside
 {

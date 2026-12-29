@@ -1034,6 +1034,7 @@
       if (!spot && it0.crowded) { it = it0; spot = { x: it.x, y: it.y, rot: it.rot, r: rectOf(it, it.x, it.y, it.rot) }; }   // (the plan has it: better touching than gone)
       if (!spot) continue;   // nowhere it fits: better left out than standing in a wall or a doorway
       placed.push(spot.r);
+      if (it0.crowded) reserveFront(Object.assign({}, it, { x: spot.x, y: spot.y, rot: spot.rot }), spot.r);
       if (!NON_SOLID.has(it.type)) solidPlaced.push(spot.r);
       out.push(Object.assign({}, it, { x: Math.round(spot.x * 10) / 10, y: Math.round(spot.y * 10) / 10, rot: spot.rot }, spot.win ? (it.type === "vanity" ? { mirror: false } : { upper: false }) : {}));   // no wall cupboards or mirrors over a window
     }

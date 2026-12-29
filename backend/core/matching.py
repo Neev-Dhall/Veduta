@@ -259,7 +259,7 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
         ref = max(cand, key=lambda f: (len([e for e in storeys[f] if e["w"] and e["d"]]), _fill(storeys[f])))
         rmx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in storeys[ref] if e["w"]])
         rmy = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in storeys[ref] if e["d"]])
-        outlined = [f for f in cand if _same_aspect(storeys[f], rmx, rmy)]
+        outlined = [f for f in cand if f == ref or _same_aspect(storeys[f], rmx, rmy)]   # (its own estimates can be uneven across and down)
         out_rooms = [e for f in outlined for e in storeys[f]]
         mx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in out_rooms if e["w"]])
         my = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in out_rooms if e["d"]])

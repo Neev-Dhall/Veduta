@@ -1436,3 +1436,15 @@ def test_all_name_boxed_sheet_keeps_fixtures_inside_their_rooms():
     f = plan["fixtures"][0]
     assert r["x"] - 0.2 <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"] + 0.2, (f, r)
     assert r["y"] - 0.2 <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"] + 0.2, (f, r)
+
+
+def test_an_outlined_storey_with_uneven_estimates_still_sets_the_scale():
+    # each room's own estimate is within 25 % of the others, but across and down together are not
+    k = 28
+    def room(name, x, y, sx, sy):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + 3) * k, 30 + (x + 4) * k], "width_m": 4 * sx, "depth_m": 3 * sy, "floor": 0}
+    ground = [room("Kitchen", 0, 0, 1, 1), room("Living room", 4, 0, 1, 0.9), room("Dining room", 0, 3, 1.2, 1.1)]
+    first = [{"name": n, "box_2d": [593, x - 18, 607, x + 18], "width_m": 4, "depth_m": 3, "floor": 1} for n, x in (("Bedroom 1", 500), ("Bedroom 2", 700))]
+    plan = normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]
+    kitchen = next(r for r in plan["rooms"] if r["name"] == "Kitchen")
+    assert abs(kitchen["width"] - 4) < 0.1 and abs(kitchen["depth"] - 3) < 0.1, kitchen

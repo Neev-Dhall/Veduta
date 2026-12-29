@@ -509,7 +509,7 @@
       if (!dims) continue;
       const hw = (turned ? dims[1] : dims[0]) / mpp / 2, hd = (turned ? dims[0] : dims[1]) / mpp / 2;
       const list = out.get(room.id) || [];
-      list.push([cx - hw, cy - hd, cx + hw, cy + hd]);
+      list.push(Object.assign([cx - hw, cy - hd, cx + hw, cy + hd], { walkIn: f.type === "shower" }));
       out.set(room.id, list);
     }
     return out;
@@ -525,7 +525,7 @@
       const x = x0 + (i + 0.5) * step, y = y0 + (j + 0.5) * step, a = horiz ? x : y, q = Math.abs((horiz ? y : x) - edge);
       const inDoor = a >= s0 + body && a <= s1 - body && q < wall;
       if (!inDoor && (x < x0 + wall || x > x1 - wall || y < y0 + wall || y > y1 - wall)) continue;
-      if (list.some((f) => Math.hypot(Math.max(f[0] - x, 0, x - f[2]), Math.max(f[1] - y, 0, y - f[3])) < body)) continue;
+      if (list.some((f) => !f.walkIn && Math.hypot(Math.max(f[0] - x, 0, x - f[2]), Math.max(f[1] - y, 0, y - f[3])) < body)) continue;
       ok[j * nx + i] = 1; all++;
       if (inDoor && q < step) { ok[j * nx + i] = 2; st.push(j * nx + i); }
     }

@@ -197,6 +197,17 @@ for (const share of [0.74, 0.8, 0.88, 0.96]) for (const off of [0, 0.04]) for (c
   assert.equal(placed.map((it) => it.type).sort().join(), "bath,vanity,wc", "a basin moved to keep its mirror should not push the bath out");
   assert.equal(placed.find((it) => it.type === "vanity").mirror, false, "the basin by the window should have no mirror");
 }
+// Fixtures drawn clear of each other but too small to use are built bigger, and must not end up inside one another.
+for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
+  const drawn = [["bath", 0, 0, 1.7, 0.7], ["basin", 1.85, 0, 0.5, 0.4], ["wc", 0, 0.85, 0.7, 0.4], ["shower", 1.5, 1.4, 0.9, 0.9]];
+  const fixtures = drawn.map(([type, x, y, width, depth]) => ({ type, room: "b", x: 4 + x * k, y: y * k, width: width * k, depth: depth * k }));
+  const rooms = [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 4, y: 0, width: w, depth: d }];
+  const prop = await tourWin.Tour.fromVeduta({ projectId: "small-fixtures", title: "Small fixtures", plan: { width: 4 + w, depth: 4, rooms, fixtures }, photos: {}, planImage: null, planIsImage: false });
+  const m = prop.model.metresPerPx, items = prop.furnishing.filter((f) => f.room === "b" && f.fromPlan);
+  assert.equal(items.map((f) => f.type).sort().join(), "bath,shower,vanity,wc", `every fixture on the plan is built (drawn at ${k})`);
+  const rects = items.map((f) => { const [a, b] = tourWin.Tour.Interior.sizeOf(f), [W, D] = f.rot % 180 ? [b, a] : [a, b]; return [f.x * m - W / 2, f.y * m - D / 2, f.x * m + W / 2, f.y * m + D / 2]; });
+  rects.forEach((a, i) => rects.slice(0, i).forEach((b, j) => assert(Math.min(a[2], b[2]) - Math.max(a[0], b[0]) < 0.06 || Math.min(a[3], b[3]) - Math.max(a[1], b[1]) < 0.06, `drawn at ${k} in ${w} x ${d} m, the ${items[i].type} stands in the ${items[j].type}`)));
+}
 // a building drawn apart from the house is reached by a path outside
 {
   const I = tourWin.Tour.vedutaInternals, R = (name, x, y, width, depth) => ({ name, src: { x, y, width, depth }, type: I.typeOf(name) });

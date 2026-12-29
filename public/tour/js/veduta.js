@@ -810,6 +810,11 @@
     return null;
   }
 
+  const footprint = (it, m, x = it.x, y = it.y, rot = it.rot) => {
+    const [a, b] = dimsOf(it), turned = (((rot || 0) % 180) + 180) % 180 === 90, hw = m(turned ? b : a) / 2, hd = m(turned ? a : b) / 2;
+    return [x - hw, y - hd, x + hw, y + hd];
+  };
+
   // The plan's fixtures, as pieces, room by room.
   function planFixtures(plan, rooms, built, grid) {
     const out = {};
@@ -825,7 +830,17 @@
       if (!room || !inside(room)) room = rooms.filter(inside).sort((a, b) => a.area - b.area)[0];
       if (!room) continue;
       const it = fixtureItem(f, px, room.id, grid);
-      if (it) (out[room.id] = out[room.id] || []).push(it);
+      if (it) (out[room.id] = out[room.id] || []).push({ it, px });
+    }
+    // drawn clear of each other, but built at a usable size they overlap: settle() finds the smaller one another spot
+    const m = (v) => v / grid.mpp, over = (a, b, by) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > by && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > by;
+    for (const id of Object.keys(out)) {
+      const kept = [], size = ({ r }) => (r[2] - r[0]) * (r[3] - r[1]);
+      for (const f of out[id]) f.r = footprint(f.it, m);
+      for (const f of out[id].slice().sort((a, b) => size(b) - size(a))) {
+        if (kept.some((k) => over(f.r, k.r, m(0.05)) && !over(f.px, k.px, m(0.02)))) f.it.crowded = true; else kept.push(f);
+      }
+      out[id] = out[id].map((f) => f.it);
     }
     return out;
   }
@@ -850,10 +865,7 @@
     const step = m(0.1);
     for (let x = rx0 + m(0.2); x <= rx1 - m(0.2); x += step) { probe(x, ry0, 0, -1); probe(x, ry1, 0, 1); }
     for (let y = ry0 + m(0.2); y <= ry1 - m(0.2); y += step) { probe(rx0, y, -1, 0); probe(rx1, y, 1, 0); }
-    const rectOf = (it, x, y, rot) => {
-      const [a, b] = dimsOf(it), turned = (((rot || 0) % 180) + 180) % 180 === 90, hw = m(turned ? b : a) / 2, hd = m(turned ? a : b) / 2;
-      return [x - hw, y - hd, x + hw, y + hd];
-    };
+    const rectOf = (it, x, y, rot) => footprint(it, m, x, y, rot);
     const placed = [], solidPlaced = [], NON_SOLID = new Set(["shower"]), tight = (rx1 - rx0) * (ry1 - ry0) * mpp * mpp < 5.5 ? 0.24 : 0.5;   // a box room has to make do with less space inside its door
     // cluster doorway probes into distinct doorways, keeping each doorway's span for walkability BFS
     const doorSeeds = [];
@@ -927,18 +939,19 @@
         const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
         if ((nx ? ey : ex) < m(0.15) && (nx ? ex : ey) < m(tight)) return false;
       }
-      for (const c of keepClear) if (r[0] < c[2] && c[0] < r[2] && r[1] < c[3] && c[1] < r[3]) return false;
+      if (roomy) for (const c of keepClear) if (r[0] < c[2] && c[0] < r[2] && r[1] < c[3] && c[1] < r[3]) return false;
       return true;
     };
     // the space you stand in to use a fitted unit (open a wardrobe, cook, wash) stays clear: 0.6 m in front of it
     const keepClear = [];
+    let roomy = true;   // (given up for a crowded fixture that fits no other way)
     const FITTED = new Set(["wardrobe", "counter", "vanity", "wc", "bath", "shower", "island", "dresser"]);
     const frontZone = (it) => {
       const [x0, y0, x1, y1] = rectOf(it, it.x, it.y, it.rot), c = m(tight < 0.5 ? 0.28 : 0.6), rot = ((((it.rot || 0) % 360) + 360) % 360);
       return rot === 0 ? [x0, y1, x1, y1 + c] : rot === 180 ? [x0, y0 - c, x1, y0] : rot === 90 ? [x1, y0, x1 + c, y1] : [x0 - c, y0, x0, y1];
     };
     const out = [];
-    const fixed = items.filter((it) => it.fromPlan), loose = items.filter((it) => !it.fromPlan);
+    const fixed = items.filter((it) => it.fromPlan && !it.crowded), loose = items.filter((it) => !it.fromPlan || it.crowded);
     for (const it of fixed) {
       const r = dimsOf(it) && rectOf(it, it.x, it.y, it.rot);
       if (r) { placed.push(r); if (!NON_SOLID.has(it.type)) solidPlaced.push(r); }
@@ -948,7 +961,7 @@
     // biggest first: they're the hardest to fit; keep essential bathroom fittings (WC, then basin) ahead of optional ones
     const size = (it) => { const d = dimsOf(it); return d ? d[0] * d[1] : 0; };
     const prio = (it) => (it.type === "wc" ? 2 : it.type === "vanity" ? 1 : 0);
-    loose.sort((a, b) => prio(b) - prio(a) || size(b) - size(a));
+    loose.sort((a, b) => !!b.crowded - !!a.crowded || prio(b) - prio(a) || size(b) - size(a));
     // is there wall right behind this piece (its back is the side away from its front)?
     let behindWindow = 0, keptMirror = false;
     const probeBack = (r, rot, t) => {
@@ -989,7 +1002,8 @@
       }
       let spot = null, winSpot = null, winIt = null, it = it0;
       if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true) && keepsWalkable(r, it.type)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
-      if (!spot) for (const len of lens) {
+      if (!spot) for (const [len, clear] of [true, false].slice(0, it0.crowded ? 2 : 1).flatMap((c) => lens.map((l) => [l, c]))) {
+      roomy = clear;
       it = len === baseLen ? it0 : Object.assign({}, it0, { [prop]: len });
       const rots = [it.rot || 0, (it.rot || 0) + 180, (it.rot || 0) + 90, (it.rot || 0) + 270].map((v) => ((v % 360) + 360) % 360);
       const needWall = WALL_ONLY.has(it.type) || WALL_FIRST.has(it.type);
@@ -1010,8 +1024,10 @@
       }
       if (spot) break;
       }
+      roomy = true;
       if (!spot && winSpot) { spot = winSpot; it = winIt; }
       else if (winSpot) keptMirror = true;
+      if (!spot && it0.crowded) { it = it0; spot = { x: it.x, y: it.y, rot: it.rot, r: rectOf(it, it.x, it.y, it.rot) }; }   // (the plan has it: better touching than gone)
       if (!spot) continue;   // nowhere it fits: better left out than standing in a wall or a doorway
       placed.push(spot.r);
       if (!NON_SOLID.has(it.type)) solidPlaced.push(spot.r);

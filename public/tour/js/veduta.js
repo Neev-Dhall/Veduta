@@ -1040,7 +1040,7 @@
     // the space you stand in to use a fitted unit (open a wardrobe, cook, wash) stays clear: 0.6 m in front of it
     const keepClear = [];
     let waiting = [];   // where crowded fixtures still to be placed are drawn: they go back there if nothing else fits
-    let roomy = true;   // (given up for a crowded fixture that fits no other way)
+    let roomy = true;   // (given up for a crowded fixture, WC or basin that fits no other way)
     const FITTED = new Set(["wardrobe", "counter", "vanity", "wc", "bath", "shower", "island", "dresser"]);
     const frontZone = (it) => {
       const [x0, y0, x1, y1] = rectOf(it, it.x, it.y, it.rot), c = m(tight < 0.5 ? 0.28 : 0.6), rot = ((((it.rot || 0) % 360) + 360) % 360);
@@ -1100,7 +1100,8 @@
       }
       let spot = null, winSpot = null, winIt = null, it = it0;
       if (it.sure) { const r = rectOf(it, it.x, it.y, it.rot); if (fits(r, null, true) && keepsWalkable(r, it.type)) spot = { x: it.x, y: it.y, rot: it.rot || 0, r }; }
-      if (!spot) for (const [len, clear] of [true, false].slice(0, it0.crowded ? 2 : 1).flatMap((c) => lens.map((l) => [l, c]))) {
+      if (!spot) for (const [len, clear] of [true, false].slice(0, it0.crowded || prio(it0) ? 2 : 1).flatMap((c) => lens.map((l) => [l, c]))) {
+      if (!clear && winSpot) break;   // (by the window, with room to stand, comes first)
       roomy = clear;
       it = len === baseLen ? it0 : Object.assign({}, it0, { [prop]: len });
       const rots = [it.rot || 0, (it.rot || 0) + 180, (it.rot || 0) + 90, (it.rot || 0) + 270].map((v) => ((v % 360) + 360) % 360);

@@ -213,7 +213,7 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     const fixtures = drawn.map(([type, x, y, width, depth]) => ({ type, room: "b", x: 4 + x, y, width, depth }));
     const rooms = [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 4, y: 0, width: w, depth: d }];
     const prop = await tourWin.Tour.fromVeduta({ projectId: "moved-fixtures", title: "Moved fixtures", plan: { width: 4 + w, depth: 4, rooms, fixtures }, photos: {}, planImage: null, planIsImage: false }), m = prop.model.metresPerPx;
-    return Object.fromEntries(prop.furnishing.filter((f) => f.room === "b" && f.fromPlan).map((f) => {
+    return Object.fromEntries(prop.furnishing.filter((f) => f.room === "b" && ["bath", "shower", "vanity", "wc"].includes(f.type)).map((f) => {
       const [a, b] = tourWin.Tour.Interior.sizeOf(f), [W, D] = f.rot % 180 ? [b, a] : [a, b], [x0, y0, x1, y1] = [f.x * m - W / 2, f.y * m - D / 2, f.x * m + W / 2, f.y * m + D / 2], c = w * d < 5.5 ? 0.28 : 0.6;
       return [f.type, { box: [x0, y0, x1, y1], front: { 0: [x0, y1, x1, y1 + c], 180: [x0, y0 - c, x1, y0], 90: [x1, y0, x1 + c, y1], 270: [x0 - c, y0, x0, y1] }[f.rot] }];
     }));
@@ -229,6 +229,15 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     [3.2, 2.3, [["bath", 2.01, 0.13, 0.56, 1.36], ["basin", 0.02, 0.64, 0.32, 0.4], ["wc", 0.02, 0.24, 0.56, 0.32], ["shower", 1.14, 1.2, 0.72, 0.72]]],
     [2.6, 2.4, [["bath", 1.13, 1.47, 1.16, 0.48], ["shower", 0.69, 0.81, 0.62, 0.62], ["wc", 1.78, 1.05, 0.48, 0.29], ["basin", 2.13, 0.79, 0.34, 0.27]]],
   ]) { const f = await built(w, d, drawn); for (const [type, { box }] of Object.entries(f)) assert(type === "vanity" || !meet(box, f.vanity.front), `the ${type} stands where you'd use the basin in ${w} x ${d} m`); }
+  // but a WC or basin the plan leaves out is still added, when it only fits on that floor
+  for (const [w, d, type, drawn] of [
+    [3.011, 1.84, "wc", [["bath", 0.65, 0.14, 0.7, 1.7], ["basin", 2.51, 0.84, 0.5, 0.4], ["shower", 1.48, 0.94, 0.9, 0.9]]],
+    [2.13, 2.42, "vanity", [["bath", 0.99, 0.75, 0.56, 1.36], ["wc", 0.1, 0.18, 0.56, 0.32], ["shower", 0.1, 1.31, 0.72, 0.72]]],
+  ]) {
+    const f = await built(w, d, drawn);
+    assert(f[type], `no ${type} in ${w} x ${d} m`);
+    for (const [other, { box }] of Object.entries(f)) assert(other === type || !meet(box, f[type].box), `the ${type} stands in the ${other} in ${w} x ${d} m`);
+  }
   // when the plan has no doors drawn, generated doorways avoid plan fixtures instead of opening behind them
   const doorClear = async (plan) => {
     const prop = await tourWin.Tour.fromVeduta({ projectId: "door-clear", title: "Door clear", plan, photos: {}, planImage: null, planIsImage: false });

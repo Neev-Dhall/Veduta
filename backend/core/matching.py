@@ -319,7 +319,6 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     if len(storeys) > 1:
         for floor, group in storeys.items():
             sized = [e for e in group if e["w"] and e["d"]]
-            area = sum(e["w"] * e["d"] for e in sized)
             # (across, down or in area: a name can be as wide as its room and still much shallower, or run down it instead)
             across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
             down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
@@ -333,7 +332,6 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                 and undersized
                 and len(sized) >= 2
                 and len(sized) >= 0.6 * len(group)
-                and _caption_overlap(sized, mx, my, 1.0, 1.0) <= 0.05 * area
             )
             # (or the whole-sheet repair was called for, and an outlined storey kept it from running: give the others their sizes here)
             caption_only = caption_only or (captioned and bool(outlined) and floor not in outlined and not scattered)
@@ -352,6 +350,7 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                     ax, ay, bx, by = e.get("move") or (1.0, 1.0, 0.0, 0.0)
                     e["move"] = (ax, ay, bx + ncx - cx, by + ncy - cy)   # its fixtures go with it, at the size they're drawn: only the paper between the names closes up
                     e["named"] = True   # (boxed by its name: where its walls are drawn isn't known)
+                _separate_rooms(group, mx, my)
             if captioned or scattered or caption_only or floor in rescaled_storeys:
                 tx, ty = _clear_of([e["box"] for e in group], [e["box"] for e in boxed if e not in group], 1 / mx, 1 / my)
                 for e in group:
@@ -370,6 +369,48 @@ def _apart(box: list[float], room: list[float]) -> float:
     """How far the middle of a box is from a room's box: 0 inside it."""
     cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     return max(room[0] - cx, cx - room[2], 0.0) + max(room[1] - cy, cy - room[3], 0.0)
+
+
+def _separate_rooms(group: list[dict[str, Any]], mx: float, my: float, steps: int = 40) -> None:
+    """Push overlapping rooms in a rebuilt name-boxed storey apart along their shallowest overlap (in metres)."""
+    n = len(group)
+    if n < 2:
+        return
+    orig = [(e["box"][0], e["box"][1]) for e in group]
+    for _ in range(steps):
+        moved = False
+        for i in range(n):
+            a = group[i]["box"]
+            for j in range(i + 1, n):
+                b = group[j]["box"]
+                ox = (min(a[2], b[2]) - max(a[0], b[0])) * mx
+                oy = (min(a[3], b[3]) - max(a[1], b[1])) * my
+                if ox <= 1e-4 or oy <= 1e-4:
+                    continue
+                moved = True
+                acx, acy = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+                bcx, bcy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+                if ox <= oy:
+                    sign = -1.0 if (acx < bcx or (acx == bcx and i < j)) else 1.0
+                    d = sign * (ox / mx) / 2
+                    a[0] += d
+                    a[2] += d
+                    b[0] -= d
+                    b[2] -= d
+                else:
+                    sign = -1.0 if (acy < bcy or (acy == bcy and i < j)) else 1.0
+                    d = sign * (oy / my) / 2
+                    a[1] += d
+                    a[3] += d
+                    b[1] -= d
+                    b[3] -= d
+        if not moved:
+            break
+    for e, (x0, y0) in zip(group, orig):
+        dx, dy = e["box"][0] - x0, e["box"][1] - y0
+        if dx or dy:
+            ax, ay, bx, by = e.get("move") or (1.0, 1.0, 0.0, 0.0)
+            e["move"] = (ax, ay, bx + dx, by + dy)
 
 
 def _clear_of(boxes: list[list[float]], others: list[list[float]], gap_x: float, gap_y: float) -> tuple[float, float]:

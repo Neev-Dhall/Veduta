@@ -1481,3 +1481,61 @@ def test_an_unlabelled_fixture_stays_in_its_room_when_the_next_rooms_name_is_nea
     f = plan["fixtures"][0]
     assert r["x"] <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"], (f, r)
     assert r["y"] <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"], (f, r)
+
+
+def test_off_centre_room_names_beside_an_outlined_storey_keep_their_sizes_and_stay_apart():
+    # upstairs names are shifted toward each other inside their rooms so written-size boxes overlap by > 5 %
+    k = 28
+    def outlined(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d, jx, jy):
+        cx = 360 + (x + w * (0.5 + jx)) * k
+        cy = 40 + (y + d * (0.5 + jy)) * k
+        return {"name": name, "box_2d": [cy - 0.3 * k, cx - 0.7 * k, cy + 0.3 * k, cx + 0.7 * k], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [
+        outlined("Kitchen", 0, 0, 5, 4),
+        outlined("Living room", 5, 0, 4, 4),
+        outlined("Dining room", 0, 4, 5, 3),
+        outlined("Study", 5, 4, 4, 3),
+    ]
+    first = [
+        name_box("Bedroom 1", 0, 0, 4, 3.5, 0.25, 0.2),
+        name_box("Bedroom 2", 4, 0, 3.5, 3.5, -0.25, 0.2),
+        name_box("Bathroom", 0, 3.5, 4, 3, 0.25, -0.2),
+        name_box("En suite", 4, 3.5, 3.5, 3, -0.25, -0.2),
+    ]
+    fx, fy = 360 + 2 * k, 40 + 1.75 * k
+    bed = {"type": "bed", "room": "Bedroom 1", "box_2d": [fy - 1.0 * k, fx - 0.75 * k, fy + 1.0 * k, fx + 0.75 * k]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bed]}, "photos": []}, [])["plan"]
+    rooms = {r["name"]: r for r in plan["rooms"]}
+    up = [r for r in plan["rooms"] if r["floor"] == 1]
+    down = [r for r in plan["rooms"] if r["floor"] == 0]
+    for q in first:
+        r = rooms[q["name"]]
+        assert abs(r["width"] - q["width_m"]) < 0.25 and abs(r["depth"] - q["depth_m"]) < 0.25, (q["name"], r)
+    for i, a in enumerate(up):
+        for b in up[i + 1:]:
+            assert a["x"] >= b["x"] + b["width"] - 0.05 or b["x"] >= a["x"] + a["width"] - 0.05 or a["y"] >= b["y"] + b["depth"] - 0.05 or b["y"] >= a["y"] + a["depth"] - 0.05, (a, b)
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+    f, r = plan["fixtures"][0], rooms["Bedroom 1"]
+    assert abs(f["width"] - 1.5) < 0.05 and abs(f["depth"] - 2.0) < 0.05, f
+    assert r["x"] - 0.1 <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"] + 0.1, (f, r)
+    assert r["y"] - 0.1 <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"] + 0.1, (f, r)
+
+
+def test_single_row_off_centre_room_names_keep_their_sizes_and_stay_apart():
+    k = 28
+    def outlined(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    ground = [outlined("Kitchen", 0, 0, 5, 4), outlined("Living room", 5, 0, 4, 4), outlined("Dining room", 0, 4, 5, 3)]
+    # two rooms in a row at the same y, names shifted toward their shared wall
+    first = [
+        {"name": "Bedroom 1", "box_2d": [110, 360 + 2.6 * k, 128, 360 + 4.0 * k], "width_m": 4, "depth_m": 3.5, "floor": 1},
+        {"name": "Bedroom 2", "box_2d": [110, 360 + 4.5 * k, 128, 360 + 5.9 * k], "width_m": 3.5, "depth_m": 3.5, "floor": 1},
+    ]
+    plan = normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]
+    up = {r["name"]: r for r in plan["rooms"] if r["floor"] == 1}
+    assert abs(up["Bedroom 1"]["width"] - 4) < 0.25 and abs(up["Bedroom 1"]["depth"] - 3.5) < 0.25, up["Bedroom 1"]
+    assert abs(up["Bedroom 2"]["width"] - 3.5) < 0.25 and abs(up["Bedroom 2"]["depth"] - 3.5) < 0.25, up["Bedroom 2"]
+    a, b = up["Bedroom 1"], up["Bedroom 2"]
+    assert a["x"] + a["width"] <= b["x"] + 0.05 or b["x"] + b["width"] <= a["x"] + 0.05, (a, b)

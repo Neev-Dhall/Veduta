@@ -473,13 +473,13 @@
   // nothing joins a room to one on another floor.
   const storey = (r) => (r.src && Number.isInteger(r.src.floor) ? r.src.floor : 0);
   // Which side of a drawn w x d fixture its back is on, given [side, metres to the wall there], nearest first.
-  // Long, thin pieces stand along a wall; WCs and beds stick out from it, and a clearly oblong bed always does.
+  // Long, thin pieces stand along a wall (basins can be deeper than wide, so only if it's about as near); WCs and beds stick out from it, and a clearly oblong bed always does.
   function backSide(type, w, d, near) {
     const long = w >= d ? ["up", "down"] : ["left", "right"], first = near[0];
     if (Math.abs(w - d) <= 0.02) return first[0];
     const along = ["kitchen_run", "wardrobe", "bath", "sofa", "basin"].includes(type);
     if (!along && type !== "wc" && type !== "bed") return first[0];
-    const within = type === "wc" ? first[1] + 0.06 : type === "bed" && Math.max(w, d) > 1.15 * Math.min(w, d) ? Infinity : 0.35;
+    const within = type === "wc" || type === "basin" ? first[1] + 0.06 : type === "bed" && Math.max(w, d) > 1.15 * Math.min(w, d) ? Infinity : 0.35;
     return (near.find(([k, v]) => long.includes(k) === along && v <= within) || first)[0];
   }
 

@@ -337,6 +337,8 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     ["head 0.3 m off", "bed", 0, 0.3, 0.9, 1.4, 0],
     ["head 0.5 m off, at the bottom", "bed", 2.4, 1.1, 1.2, 1.9, 180],
     ["head to the left", "bed", 0.2, 0, 2, 1.5, 90],
+    ["back to the hall wall", "basin", 0.2, 0, 0.45, 0.55, 0],
+    ["back to the left wall", "basin", 0, 0.2, 0.55, 0.45, 90],
   ]) {
     const D = 3.5, W = 3.6;
     await tourWin.Tour.fromVeduta({ projectId: "corner-rot", title: label, plan: { width: 4, depth: 3 + D, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 3 }, { id: "b", name: type === "bed" ? "Bedroom" : "Bathroom", x: 0, y: 3, width: W, depth: D }],

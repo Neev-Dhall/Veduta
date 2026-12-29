@@ -317,6 +317,19 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     const { cut, from, to } = passage([["h", "hall", 0, 0.5, 0.5, 3.5, 4.5], ["b", "bathroom", 0, 4.9, 0.5, 7.5, 4.5]], [[5, 2.2, 5.5, 2.8]]);
     assert(cut === 1 && (to < 2.2 || from > 2.8), "a passage doesn't come out at a fixture");
   }
+  // a basin drawn flat against any wall (including a thin hall wall, a corner, or with a doorway behind it) keeps its back to that wall
+  for (const [label, plan, expectRot] of [
+    ["top hall wall beside doorway", { width: 4, depth: 6.863, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 0, y: 4, width: 2.954, depth: 2.863 }], fixtures: [{ type: "basin", room: "b", x: 0.84, y: 4, width: 0.5, depth: 0.4 }, { type: "wc", room: "b", x: 0, y: 4.33, width: 0.4, depth: 0.7 }, { type: "shower", room: "b", x: 2.05, y: 4.11, width: 0.9, depth: 0.9 }] }, 0],
+    ["bottom hall wall corner", { width: 4, depth: 6.863, rooms: [{ id: "b", name: "Bathroom", x: 0, y: 0, width: 2.954, depth: 2.863 }, { id: "h", name: "Hall", x: 0, y: 2.863, width: 4, depth: 4 }], fixtures: [{ type: "basin", room: "b", x: 0, y: 2.463, width: 0.5, depth: 0.4 }] }, 180],
+    ["left hall wall corner", { width: 6.954, depth: 4, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 4, y: 0, width: 2.954, depth: 2.863 }], fixtures: [{ type: "basin", room: "b", x: 4, y: 0, width: 0.4, depth: 0.5 }] }, 90],
+    ["right hall wall", { width: 6.954, depth: 4, rooms: [{ id: "b", name: "Bathroom", x: 0, y: 0, width: 2.954, depth: 2.863 }, { id: "h", name: "Hall", x: 2.954, y: 0, width: 4, depth: 4 }], fixtures: [{ type: "basin", room: "b", x: 2.554, y: 0.84, width: 0.4, depth: 0.5 }] }, 270],
+    ["doorway behind basin on top wall", { width: 4, depth: 6.863, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 1.0, depth: 4 }, { id: "b", name: "Bathroom", x: 0, y: 4, width: 2.954, depth: 2.863 }], fixtures: [{ type: "basin", room: "b", x: 0.25, y: 4, width: 0.5, depth: 0.4 }] }, 0],
+    ["doorway behind basin on left wall", { width: 6.954, depth: 4, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 1.0 }, { id: "b", name: "Bathroom", x: 4, y: 0, width: 2.954, depth: 2.863 }], fixtures: [{ type: "basin", room: "b", x: 4, y: 0.25, width: 0.4, depth: 0.5 }] }, 90],
+  ]) {
+    await tourWin.Tour.fromVeduta({ projectId: "basin-rot", title: label, plan, photos: {}, planImage: null, planIsImage: false });
+    const v = tourWin.Tour.vedutaFixtures.b.find((x) => x.type === "vanity");
+    assert.equal(v && v.rot, expectRot, `basin ${label}: expected rot ${expectRot}, got ${v && v.rot}`);
+  }
 }
 // a building drawn apart from the house is reached by a path outside
 {

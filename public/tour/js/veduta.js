@@ -489,9 +489,10 @@
       if (!(w > 0.15 && d > 0.15)) continue;
       const [rx0, ry0, rx1, ry1] = room.px;
       const dists = [["up", (px[1] - ry0) * mpp], ["down", (ry1 - px[3]) * mpp], ["left", (px[0] - rx0) * mpp], ["right", (rx1 - px[2]) * mpp]].sort((a, b) => a[1] - b[1]);
-      const long = w >= d ? ["up", "down"] : ["left", "right"];
+      const long = w >= d ? ["up", "down"] : ["left", "right"], rect = Math.abs(w - d) > 0.02;
       let side = dists[0][0];
-      if (["kitchen_run", "wardrobe", "bath", "sofa"].includes(f.type)) { const s = dists.find(([k, v]) => long.includes(k) && v <= 0.35); if (s) side = s[0]; }
+      if (["kitchen_run", "wardrobe", "bath", "sofa", "basin"].includes(f.type) && rect) { const s = dists.find(([k, v]) => long.includes(k) && v <= 0.35); if (s) side = s[0]; }
+      else if (f.type === "wc" && rect) { const s = dists.find(([k, v]) => !long.includes(k) && v <= dists[0][1] + 0.06); if (s) side = s[0]; }
       const along = side === "up" || side === "down" ? w : d, deep = side === "up" || side === "down" ? d : w;
       let dims = null, turned = side === "left" || side === "right";
       switch (f.type) {
@@ -916,30 +917,42 @@
   const COVERS = { kitchen_run: ["counter"], island: ["island"], bath: ["bath"], shower: ["shower", "bath"], wc: ["wc"], basin: ["vanity"], bed: ["bed"], wardrobe: ["wardrobe"], sofa: ["sofa"], table: ["table", "roundTable"] };
 
   // A fixture drawn on the plan, built where it's drawn: its back to the nearest wall, its size from the drawing.
-  function fixtureItem(f, px, roomId, grid) {
+  function fixtureItem(f, px, room, grid) {
     const [x0, y0, x1, y1] = px, mpp = grid.mpp, w = (x1 - x0) * mpp, d = (y1 - y0) * mpp, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     if (!(w > 0.15 && d > 0.15)) return null;
     const isWall = (x, y) => grid.at(x, y) < 2;
-    const backing = (side) => {   // how much wall is right behind this side (sampled along it)
-      let hits = 0;
-      for (let k = 1; k <= 5; k++) {
-        const t = k / 6;
-        for (const reach of [0.08, 0.2, 0.32]) {
+    const backing = (side) => {   // how much wall is right behind this side, and how close (starts at the edge so thin partition walls aren't stepped over)
+      let hits = 0, dist = 0;
+      for (let k = 0; k < 5; k++) {
+        const t = 0.15 + (k / 4) * 0.7;
+        for (const reach of [-0.04, 0, 0.04, 0.08, 0.14, 0.22, 0.32]) {
           const p = reach / mpp;
           const [x, y] = side === "up" ? [x0 + (x1 - x0) * t, y0 - p] : side === "down" ? [x0 + (x1 - x0) * t, y1 + p] : side === "left" ? [x0 - p, y0 + (y1 - y0) * t] : [x1 + p, y0 + (y1 - y0) * t];
-          if (isWall(x, y)) { hits++; break; }
+          if (isWall(x, y)) { hits++; dist += Math.max(0, reach); break; }
         }
       }
-      return hits;
+      return { hits, dist: hits ? dist / hits : Infinity };
     };
-    const sides = ["up", "down", "left", "right"].map((s) => [s, backing(s)]).sort((a, b) => b[1] - a[1]);
-    // long, thin pieces (worktops, wardrobes, baths) have their back along a long side
-    const long = w >= d ? ["up", "down"] : ["left", "right"];
-    let side = sides[0][0];
-    if (["kitchen_run", "wardrobe", "bath", "sofa"].includes(f.type)) { const s = sides.find(([s]) => long.includes(s)); if (s && s[1] > 0) side = s[0]; }
+    const sides = ["up", "down", "left", "right"].map((s) => ({ s, ...backing(s) })).sort((a, b) => (b.hits >= 2) - (a.hits >= 2) || (Math.abs(a.dist - b.dist) > 0.06 ? a.dist - b.dist : b.hits - a.hits));
+    // long, thin pieces (worktops, wardrobes, baths, sofas, basins) have their back along a long side
+    const long = w >= d ? ["up", "down"] : ["left", "right"], rect = Math.abs(w - d) > 0.02;
+    let side = sides[0].s;
+    const edgeDists = room && room.px ? [["up", (y0 - room.px[1]) * mpp], ["down", (room.px[3] - y1) * mpp], ["left", (x0 - room.px[0]) * mpp], ["right", (room.px[2] - x1) * mpp]].sort((a, b) => a[1] - b[1]) : null;
+    if (edgeDists && (sides[0].hits < 2 || (edgeDists[0][1] <= 0.08 && sides[0].dist > edgeDists[0][1] + 0.12))) {
+      // doorway directly behind the fixture (no wall cells left): fall back to the nearest room edge
+      side = edgeDists[0][0];
+      if (["kitchen_run", "wardrobe", "bath", "sofa", "basin"].includes(f.type) && rect) { const s = edgeDists.find(([k, v]) => long.includes(k) && v <= 0.35); if (s) side = s[0]; }
+      else if (f.type === "wc" && rect) { const s = edgeDists.find(([k, v]) => !long.includes(k) && v <= edgeDists[0][1] + 0.06); if (s) side = s[0]; }
+    } else if (["kitchen_run", "wardrobe", "bath", "sofa", "basin"].includes(f.type) && rect) {
+      const s = sides.find((o) => long.includes(o.s) && o.hits >= 2);
+      if (s) side = s.s;
+    } else if (f.type === "wc" && rect) {
+      const s = sides.find((o) => !long.includes(o.s) && o.hits >= 2 && o.dist <= sides[0].dist + 0.06);
+      if (s) side = s.s;
+    }
     const ROT = { up: 0, down: 180, left: 90, right: 270 };
     const along = side === "up" || side === "down" ? w : d, deep = side === "up" || side === "down" ? d : w;
-    const base = { room: roomId, x: Math.round(cx * 10) / 10, y: Math.round(cy * 10) / 10, rot: ROT[side], fromPlan: true };
+    const base = { room: room.id, x: Math.round(cx * 10) / 10, y: Math.round(cy * 10) / 10, rot: ROT[side], fromPlan: true };
     const r2 = (v) => Math.round(v * 100) / 100;
     switch (f.type) {
       case "kitchen_run": return Object.assign(base, { type: "counter", len: r2(Math.max(0.6, along)) });
@@ -975,7 +988,7 @@
       const inside = (r) => cx >= r.px[0] && cx <= r.px[2] && cy >= r.px[1] && cy <= r.px[3];
       if (!room || !inside(room)) room = rooms.filter(inside).sort((a, b) => a.area - b.area)[0];
       if (!room) continue;
-      const it = fixtureItem(f, px, room.id, grid);
+      const it = fixtureItem(f, px, room, grid);
       if (it) (out[room.id] = out[room.id] || []).push({ it, px });
     }
     // drawn clear of each other, but built at a usable size they overlap: settle() finds the smaller one another spot

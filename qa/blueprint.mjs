@@ -292,6 +292,8 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     [2.954, 2.863, 2.4, 2.9, [["basin", 0.84, 0, 0.5, 0.4], ["wc", 0, 0.33, 0.4, 0.7], ["shower", 2.05, 0.11, 0.9, 0.9]]],
     // (you can walk through a shower, so here the way in is across it and not beside the WC)
     [2.298, 1.802, 1.8, 2.4, [["basin", 0, 0.05, 0.5, 0.4], ["wc", 1.72, 0, 0.4, 0.7], ["shower", 0.63, 0, 0.9, 0.9]]],
+    // (a WC's back panel is 0.6 m wide, so the way in isn't squeezed past it)
+    [2.83, 2.144, 2, 2.7, [["bath", 1.13, 0, 1.7, 0.7], ["basin", 1.66, 1.74, 0.5, 0.4], ["wc", 0.14, 0, 0.7, 0.4], ["shower", 0, 1.03, 0.9, 0.9]]],
   ]) {
     const doors = await doorClear({ width: 4, depth: 4 + d, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 0, y: 4, width: w, depth: d }],
       fixtures: drawn.map(([type, x, y, width, depth]) => ({ type, room: "b", x, y: 4 + y, width, depth })) }, false);

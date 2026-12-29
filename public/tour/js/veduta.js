@@ -500,7 +500,7 @@
         case "island": dims = [w, d]; turned = false; break;
         case "bath": dims = [Math.min(2, Math.max(1.4, along)), Math.min(0.9, Math.max(0.65, deep))]; break;
         case "shower": dims = [Math.max(0.7, along), Math.max(0.7, deep)]; break;
-        case "wc": dims = [0.42, 0.72]; break;
+        case "wc": dims = [0.6, 0.72]; break;   // the panel behind it is wider than the pan
         case "basin": dims = [Math.min(1.6, Math.max(0.5, along)), 0.55]; break;
         case "bed": dims = [Math.min(2, Math.max(0.9, along)) + 0.16, Math.min(2.3, Math.max(1.8, deep)) + 0.1]; break;
         case "wardrobe": dims = [Math.max(0.6, along), 0.62]; break;

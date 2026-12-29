@@ -332,6 +332,18 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     const v = tourWin.Tour.vedutaFixtures.b.find((x) => x.type === "vanity");
     assert.equal(v && v.rot, expectRot, `basin ${label}: expected rot ${expectRot}, got ${v && v.rot}`);
   }
+  // a bed or a deep basin in a corner has its head or back to the right wall, though a side is near one too
+  for (const [label, type, x, y, width, depth, expectRot] of [
+    ["head 0.3 m off", "bed", 0, 0.3, 0.9, 1.4, 0],
+    ["head 0.5 m off, at the bottom", "bed", 2.4, 1.1, 1.2, 1.9, 180],
+    ["head to the left", "bed", 0.2, 0, 2, 1.5, 90],
+  ]) {
+    const D = 3.5, W = 3.6;
+    await tourWin.Tour.fromVeduta({ projectId: "corner-rot", title: label, plan: { width: 4, depth: 3 + D, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 3 }, { id: "b", name: type === "bed" ? "Bedroom" : "Bathroom", x: 0, y: 3, width: W, depth: D }],
+      fixtures: [{ type, room: "b", x, y: 3 + y, width, depth }] }, photos: {}, planImage: null, planIsImage: false });
+    const v = tourWin.Tour.vedutaFixtures.b[0];
+    assert.equal(v.rot, expectRot, `${type} ${label}: expected rot ${expectRot}, got ${v.rot}`);
+  }
 }
 // a building drawn apart from the house is reached by a path outside
 {

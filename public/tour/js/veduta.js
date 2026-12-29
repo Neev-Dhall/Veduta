@@ -472,6 +472,17 @@
   // Which storey a room is on. A sheet with several floors is still built as one level, side by side, but
   // nothing joins a room to one on another floor.
   const storey = (r) => (r.src && Number.isInteger(r.src.floor) ? r.src.floor : 0);
+  // Which side of a drawn w x d fixture its back is on, given [side, metres to the wall there], nearest first.
+  // Long, thin pieces stand along a wall; WCs and beds stick out from it, and a clearly oblong bed always does.
+  function backSide(type, w, d, near) {
+    const long = w >= d ? ["up", "down"] : ["left", "right"], first = near[0];
+    if (Math.abs(w - d) <= 0.02) return first[0];
+    const along = ["kitchen_run", "wardrobe", "bath", "sofa", "basin"].includes(type);
+    if (!along && type !== "wc" && type !== "bed") return first[0];
+    const within = type === "wc" ? first[1] + 0.06 : type === "bed" && Math.max(w, d) > 1.15 * Math.min(w, d) ? Infinity : 0.35;
+    return (near.find(([k, v]) => long.includes(k) === along && v <= within) || first)[0];
+  }
+
   // Estimated built footprints of plan fixtures, in plan pixels, so generated doorways avoid them.
   function fixtureRects(plan, rooms, toPx, fromBox, mpp) {
     const out = new Map();
@@ -489,10 +500,7 @@
       if (!(w > 0.15 && d > 0.15)) continue;
       const [rx0, ry0, rx1, ry1] = room.px;
       const dists = [["up", (px[1] - ry0) * mpp], ["down", (ry1 - px[3]) * mpp], ["left", (px[0] - rx0) * mpp], ["right", (rx1 - px[2]) * mpp]].sort((a, b) => a[1] - b[1]);
-      const long = w >= d ? ["up", "down"] : ["left", "right"], rect = Math.abs(w - d) > 0.02;
-      let side = dists[0][0];
-      if (["kitchen_run", "wardrobe", "bath", "sofa", "basin"].includes(f.type) && rect) { const s = dists.find(([k, v]) => long.includes(k) && v <= 0.35); if (s) side = s[0]; }
-      else if (f.type === "wc" && rect) { const s = dists.find(([k, v]) => !long.includes(k) && v <= dists[0][1] + 0.06); if (s) side = s[0]; }
+      const side = backSide(f.type, w, d, dists);
       const along = side === "up" || side === "down" ? w : d, deep = side === "up" || side === "down" ? d : w;
       let dims = null, turned = side === "left" || side === "right";
       switch (f.type) {
@@ -934,21 +942,13 @@
       return { hits, dist: hits ? dist / hits : Infinity };
     };
     const sides = ["up", "down", "left", "right"].map((s) => ({ s, ...backing(s) })).sort((a, b) => (b.hits >= 2) - (a.hits >= 2) || (Math.abs(a.dist - b.dist) > 0.06 ? a.dist - b.dist : b.hits - a.hits));
-    // long, thin pieces (worktops, wardrobes, baths, sofas, basins) have their back along a long side
-    const long = w >= d ? ["up", "down"] : ["left", "right"], rect = Math.abs(w - d) > 0.02;
     let side = sides[0].s;
     const edgeDists = room && room.px ? [["up", (y0 - room.px[1]) * mpp], ["down", (room.px[3] - y1) * mpp], ["left", (x0 - room.px[0]) * mpp], ["right", (room.px[2] - x1) * mpp]].sort((a, b) => a[1] - b[1]) : null;
-    if (edgeDists && (sides[0].hits < 2 || (edgeDists[0][1] <= 0.08 && sides[0].dist > edgeDists[0][1] + 0.12))) {
-      // doorway directly behind the fixture (no wall cells left): fall back to the nearest room edge
-      side = edgeDists[0][0];
-      if (["kitchen_run", "wardrobe", "bath", "sofa", "basin"].includes(f.type) && rect) { const s = edgeDists.find(([k, v]) => long.includes(k) && v <= 0.35); if (s) side = s[0]; }
-      else if (f.type === "wc" && rect) { const s = edgeDists.find(([k, v]) => !long.includes(k) && v <= edgeDists[0][1] + 0.06); if (s) side = s[0]; }
-    } else if (["kitchen_run", "wardrobe", "bath", "sofa", "basin"].includes(f.type) && rect) {
-      const s = sides.find((o) => long.includes(o.s) && o.hits >= 2);
-      if (s) side = s.s;
-    } else if (f.type === "wc" && rect) {
-      const s = sides.find((o) => !long.includes(o.s) && o.hits >= 2 && o.dist <= sides[0].dist + 0.06);
-      if (s) side = s.s;
+    // doorway directly behind the fixture (no wall cells left): fall back to the nearest room edge
+    if (edgeDists && (sides[0].hits < 2 || (edgeDists[0][1] <= 0.08 && sides[0].dist > edgeDists[0][1] + 0.12))) side = backSide(f.type, w, d, edgeDists);
+    else if (sides[0].hits >= 2) {
+      const walls = sides.filter((o) => o.hits >= 2).map((o) => [o.s, o.dist]);
+      side = backSide(f.type, w, d, f.type === "bed" && edgeDists ? walls.concat(edgeDists) : walls);   // a bed's head can be further off than the walls are looked for
     }
     const ROT = { up: 0, down: 180, left: 90, right: 270 };
     const along = side === "up" || side === "down" ? w : d, deep = side === "up" || side === "down" ? d : w;

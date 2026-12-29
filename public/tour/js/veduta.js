@@ -515,25 +515,51 @@
     return out;
   }
 
+  // The floor of a room a person can stand on clear of its walls and fixtures, split into the parts they can walk about in.
+  function standingFloor(r, list, mpp) {
+    const step = 0.06 / mpp, body = 0.22 / mpp, wall = body + 0.08 / mpp, [x0, y0, x1, y1] = r.px;
+    const nx = Math.floor((x1 - x0) / step), ny = Math.floor((y1 - y0) / step), part = new Int32Array(nx * ny), size = [0];
+    const clear = (x, y) => !list.some((f) => !f.walkIn && Math.hypot(Math.max(f[0] - x, 0, x - f[2]), Math.max(f[1] - y, 0, y - f[3])) < body);   // (you can walk into a shower)
+    let all = 0;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const x = x0 + (i + 0.5) * step, y = y0 + (j + 0.5) * step;
+      if (x >= x0 + wall && x <= x1 - wall && y >= y0 + wall && y <= y1 - wall && clear(x, y)) { part[j * nx + i] = -1; all++; }
+    }
+    for (let k = 0; k < part.length; k++) {
+      if (part[k] !== -1) continue;
+      const n = size.push(0) - 1, st = [k]; part[k] = n;
+      while (st.length) {
+        const q = st.pop(), i = q % nx; size[n]++;
+        for (const m of [i > 0 ? q - 1 : -1, i < nx - 1 ? q + 1 : -1, q - nx, q + nx]) if (part[m] === -1) { part[m] = n; st.push(m); }
+      }
+    }
+    return { step, body, wall, nx, ny, part, size, all, clear };
+  }
+
   // Whether fixtures leave someone stuck just inside a doorway: the floor they can walk to from it is only a small
   // part of the room's.
-  function stuckInside(horiz, edge, s0, s1, r, list, mpp) {
-    const step = 0.06 / mpp, body = 0.22 / mpp, wall = body + 0.08 / mpp, [x0, y0, x1, y1] = r.px;
-    const nx = Math.floor((x1 - x0) / step), ny = Math.floor((y1 - y0) / step), ok = new Uint8Array(nx * ny), st = [];
-    let all = 0, got = 0;
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      const x = x0 + (i + 0.5) * step, y = y0 + (j + 0.5) * step, a = horiz ? x : y, q = Math.abs((horiz ? y : x) - edge);
-      const inDoor = a >= s0 + body && a <= s1 - body && q < wall;
-      if (!inDoor && (x < x0 + wall || x > x1 - wall || y < y0 + wall || y > y1 - wall)) continue;
-      if (list.some((f) => !f.walkIn && Math.hypot(Math.max(f[0] - x, 0, x - f[2]), Math.max(f[1] - y, 0, y - f[3])) < body)) continue;
-      ok[j * nx + i] = 1; all++;
-      if (inDoor && q < step) { ok[j * nx + i] = 2; st.push(j * nx + i); }
+  function stuckInside(horiz, edge, s0, s1, r, floor) {
+    const { step, body, wall, nx, ny, part, size, all, clear } = floor, [x0, y0] = r.px, [a0, q0, na, nq] = horiz ? [x0, y0, nx, ny] : [y0, x0, ny, nx];
+    const open = new Set(), st = [], met = new Set(), cell = (a, q) => (horiz ? q * nx + a : a * nx + q);
+    for (let a = Math.max(0, Math.floor((s0 + body - a0) / step - 0.5)); a < na && a0 + (a + 0.5) * step <= s1 - body; a++) {
+      const u = a0 + (a + 0.5) * step;
+      if (u < s0 + body) continue;
+      for (let q = Math.max(0, Math.floor((edge - wall - q0) / step - 0.5)); q < nq && q0 + (q + 0.5) * step < edge + wall; q++) {
+        const v = q0 + (q + 0.5) * step, inward = Math.abs(v - edge);
+        if (inward >= wall || !(horiz ? clear(u, v) : clear(v, u))) continue;
+        open.add(cell(a, q));
+        if (inward < step) st.push(cell(a, q));
+      }
     }
+    const seen = new Set(st);
     while (st.length) {
-      const k = st.pop(), i = k % nx; got++;
-      for (const n of [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, k - nx, k + nx]) if (ok[n] === 1) { ok[n] = 2; st.push(n); }
+      const k = st.pop(), i = k % nx;
+      for (const n of [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, k - nx, k + nx]) {
+        if (part[n] > 0) met.add(part[n]);
+        else if (open.has(n) && !seen.has(n)) { seen.add(n); st.push(n); }
+      }
     }
-    return got < all * 0.35;
+    return seen.size + [...met].reduce((sum, n) => sum + size[n], 0) < (all + open.size) * 0.35;
   }
 
   // How far plan fixtures get in the way of a doorway from s0 to s1 along a wall, or of a passage between two
@@ -558,7 +584,7 @@
         if (ow > 0) soft += oa * ow;
       }
       const lo = horiz ? r.px[1] : r.px[0], hi = horiz ? r.px[3] : r.px[2], edge = Math.abs(lo - far) < Math.abs(hi - near) ? lo : hi, by = 0.9 / mpp;
-      if (list.some((f) => (horiz ? f[1] < edge + by && f[3] > edge - by && f[0] < s1Px + by && f[2] > s0Px - by : f[0] < edge + by && f[2] > edge - by && f[1] < s1Px + by && f[3] > s0Px - by)) && stuckInside(horiz, edge, s0Px, s1Px, r, list, mpp)) stuck = 2;
+      if (list.some((f) => (horiz ? f[1] < edge + by && f[3] > edge - by && f[0] < s1Px + by && f[2] > s0Px - by : f[0] < edge + by && f[2] > edge - by && f[1] < s1Px + by && f[3] > s0Px - by)) && stuckInside(horiz, edge, s0Px, s1Px, r, list.floor || (list.floor = standingFloor(r, list, mpp)))) stuck = 2;
     }
     return { blocked: clash + stuck, hard, soft };   // blocked: 1 a fixture in the doorway, 2 or more nowhere to go beyond it
   }

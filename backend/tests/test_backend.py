@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core.assemble import build_glb, scan_mesh  # noqa: E402
-from core.matching import DEMO_PLAN, demo_match, normalize  # noqa: E402
+from core.matching import DEMO_PLAN, _fit_inside, demo_match, normalize  # noqa: E402
 from synthetic import fake_room_scan  # noqa: E402
 
 ROOM = {"id": "living", "name": "Living room", "x": 6.0, "y": 1.0, "width": 4.0, "depth": 3.0}
@@ -1359,3 +1359,20 @@ def test_misplaced_fixture_in_name_boxed_room_does_not_shrink_the_others(shift):
     assert abs(extra["width"] - 0.9) < 0.05 and abs(extra["depth"] - 0.9) < 0.05, extra
     assert r["x"] - 0.2 < extra["x"] and extra["x"] + extra["width"] < r["x"] + r["width"] + 0.2, (extra, r)
     assert r["y"] - 0.2 < extra["y"] and extra["y"] + extra["depth"] < r["y"] + r["depth"] + 0.2, (extra, r)
+
+
+@pytest.mark.parametrize("sx,sy", [(1, 1), (-1, 1), (1, -1), (-1, -1)])
+def test_fixtures_drawn_larger_round_an_off_centre_name_stay_apart(sx, sy):
+    # a bathroom drawn at 1.4x whose name is well off its middle: the bath is outside the room put on the name, but not misplaced
+    room = [0.0, 0.0, 2.0, 2.0]
+    drawn = [[0.0, 0.0, 0.7, 1.7], [1.1, 0.0, 2.0, 0.9], [1.4, 1.5, 1.95, 1.95]]   # bath, shower, basin
+    boxes = []
+    for x0, y0, x1, y1 in drawn:
+        xs = sorted(1 + sx * (1.4 * (v - 1) - 1.2) for v in (x0, x1))
+        ys = sorted(1 + sy * 1.4 * (v - 1) for v in (y0, y1))
+        boxes.append([xs[0], ys[0], xs[1], ys[1]])
+    _fit_inside(boxes, room)
+    for i, a in enumerate(boxes):
+        assert a[0] >= -1e-6 and a[1] >= -1e-6 and a[2] <= 2 + 1e-6 and a[3] <= 2 + 1e-6, a
+        for b in boxes[:i]:
+            assert a[0] >= b[2] - 1e-6 or b[0] >= a[2] - 1e-6 or a[1] >= b[3] - 1e-6 or b[1] >= a[3] - 1e-6, (a, b)

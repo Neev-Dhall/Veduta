@@ -306,7 +306,8 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
                     d = e["d"] or (e["box"][3] - e["box"][1]) * my * sky
                     e["box"] = [ncx - w / mx / 2, ncy - d / my / 2, ncx + w / mx / 2, ncy + d / my / 2]
                     ax, ay, bx, by = e.get("move") or (1.0, 1.0, 0.0, 0.0)
-                    e["move"] = (ax * skx, ay * sky, bx * skx + gx * (1 - skx), by * sky + gy * (1 - sky))   # the same move for the fixtures drawn in it
+                    e["move"] = (ax, ay, bx + ncx - cx, by + ncy - cy)   # its fixtures go with it, at the size they're drawn: only the paper between the names closes up
+                    e["named"] = True   # (boxed by its name: where its walls are drawn isn't known)
             if captioned or scattered or caption_only or floor in rescaled_storeys:
                 tx, ty = _clear_of([e["box"] for e in group], [e["box"] for e in boxed if e not in group], 1 / mx, 1 / my)
                 for e in group:
@@ -414,7 +415,7 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
 
     rooms: list[dict[str, Any]] = []
     by_name: dict[str, str] = {}
-    moves: dict[str, tuple[float, float, float, float]] = {}
+    by_id: dict[str, dict[str, Any]] = {}
     taken: set[str] = set()
     for e in entries:
         r = e["r"]
@@ -428,8 +429,7 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
         if name.lower() in by_name:  # duplicate label: keep the room, give it a distinct name
             name = f"{name} ({rid.rsplit('-', 1)[-1]})"
         by_name.setdefault(name.lower(), rid)
-        if e.get("move"):
-            moves[rid] = e["move"]
+        by_id[rid] = e
         room: dict[str, Any] = {"id": rid, "name": name, "x": round(x, 3), "y": round(y, 3), "width": round(w, 3), "depth": round(d, 3)}
         if isinstance(r.get("floor"), int) and not isinstance(r.get("floor"), bool) and -3 <= r["floor"] <= 9:
             room["floor"] = r["floor"]   # which storey, so the walk-through doesn't join upstairs to downstairs
@@ -477,7 +477,7 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
         hits = {i for kk, i in by_key.items() if k in kk or kk in k}
         return hits.pop() if len(hits) == 1 else None
 
-    drawn = [(b, e.get("move")) for e in entries if (b := _box(e["r"].get("box_2d")))]   # each room as read, before any move
+    drawn = [(b, e) for e in entries if (b := _box(e["r"].get("box_2d")))]   # each room as read, before any move
     # fixtures drawn on the plan: where they are on the image, and (when rooms were placed from boxes) in metres
     fixtures = []
     for f in plan_in.get("fixtures") or []:
@@ -493,9 +493,14 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
         if scale:
             mx, my = scale
             # (no room given: it moves with the room it is drawn in, or nearest to)
-            move = moves.get(room_id) if room_id else min(drawn, key=lambda d: _apart(box, d[0]))[1]
-            kx, ky, tx, ty = move or (1.0, 1.0, 0.0, 0.0)
+            home = by_id.get(room_id, {}) if room_id else min(drawn, key=lambda d: _apart(box, d[0]))[1]
+            kx, ky, tx, ty = home.get("move") or (1.0, 1.0, 0.0, 0.0)
             box = [box[0] * kx + tx, box[1] * ky + ty, box[2] * kx + tx, box[3] * ky + ty]
+            if home.get("named"):   # keep it between the walls its room was given
+                for i, at, size in ((0, (home["x"] + ox) / mx, home["w"] / mx), (1, (home["y"] + oy) / my, home["d"] / my)):
+                    long = min(box[i + 2] - box[i], size)
+                    box[i] = min(max(box[i], at), at + size - long)
+                    box[i + 2] = box[i] + long
             x0, y0, x1, y1 = box
             if x1 - x0 > 1:
                 x0, x1 = 0.0, 1.0

@@ -1253,3 +1253,26 @@ def test_two_rooms_boxed_by_their_names_are_brought_together_beside_an_outlined_
     assert max(apart) < 0.3, (apart, a, b)
     assert abs(a["width"] - 4) < 0.25 and abs(b["width"] - 3) < 0.25, (a, b)
     assert abs(r["Living room"]["x"] - r["Kitchen"]["x"] - 6) < 0.25 and abs(r["Dining room"]["y"] - r["Kitchen"]["y"] - 5) < 0.25, r
+
+
+@pytest.mark.parametrize("labelled", [True, False])
+@pytest.mark.parametrize("bath_at", [(900, 100), (620, 100), (450, 700), (900, 700)])
+@pytest.mark.parametrize("third", [False, True])
+def test_drawn_fixtures_keep_their_size_when_rooms_boxed_by_their_names_are_brought_together(third, bath_at, labelled):
+    k = 28
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    def fixture(kind, name, x, y, w, d):
+        return {"type": kind, "box_2d": [y - d * k / 2, x - w * k / 2, y + d * k / 2, x + w * k / 2], **({"room": name} if labelled else {})}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Study", 6, 5, 3, 3)]
+    first = [name_box("Bedroom", 450, 100, 4, 4), name_box("Bathroom", *bath_at, 3, 3)] + ([name_box("Box room", 700, 400, 3, 3)] if third else [])
+    fixtures = [fixture("bed", "Bedroom", 450, 120, 1.5, 2), fixture("bath", "Bathroom", bath_at[0], bath_at[1] + 25, 1.7, 0.7), fixture("basin", "Bathroom", bath_at[0] + 25, bath_at[1] - 25, 0.5, 0.4)]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    rooms = {r["name"]: r for r in plan["rooms"]}
+    for f, (name, w, d) in zip(plan["fixtures"], [("Bedroom", 1.5, 2), ("Bathroom", 1.7, 0.7), ("Bathroom", 0.5, 0.4)]):
+        r = rooms[name]
+        assert abs(f["width"] - w) < 0.05 and abs(f["depth"] - d) < 0.05, f
+        assert r["x"] - 0.2 < f["x"] and f["x"] + f["width"] < r["x"] + r["width"] + 0.2, (f, r)
+        assert r["y"] - 0.2 < f["y"] and f["y"] + f["depth"] < r["y"] + r["depth"] + 0.2, (f, r)

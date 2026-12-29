@@ -302,6 +302,11 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     const { cut, from } = passage([["h", "hall", 0, 0.5, 0.5, 3.5, 5.5], ["b", "bathroom", 0, 4.5, 0.5, 7.5, 5.5], ["up", "bedroom", 1, 3.6, 0.5, 4.4, 2.6]], [[4.6, 2.75, 5.1, 3.45]]);
     assert(cut === 1 && from > 2.6, "a passage finds a way round both a fixture and another storey");
   }
+  {
+    // a basin just inside the far end of a passage counts as much as one at a shared wall
+    const { cut, from, to } = passage([["h", "hall", 0, 0.5, 0.5, 3.5, 4.5], ["b", "bathroom", 0, 4.9, 0.5, 7.5, 4.5]], [[5, 2.2, 5.5, 2.8]]);
+    assert(cut === 1 && (to < 2.2 || from > 2.8), "a passage doesn't come out at a fixture");
+  }
 }
 // a building drawn apart from the house is reached by a path outside
 {

@@ -106,7 +106,7 @@
         let best = null;
         const wallPx = (wallCell + 0.5) * CELL;
         for (let s0 = edgeLo + 1; s0 + len <= edgeHi - 1; s0++) {
-          const { blocked, hard, soft } = doorFixtureHit(horiz, wallPx, s0 * CELL, (s0 + len) * CELL, ra, rb, fixRects, mpp);
+          const { blocked, hard, soft } = doorFixtureHit(horiz, wallPx, wallPx, s0 * CELL, (s0 + len) * CELL, ra, rb, fixRects, mpp);
           const d = Math.abs(s0 + len / 2 - mid);
           if (!best || (blocked ? 1 : 0) < (best.blocked ? 1 : 0) || (blocked === best.blocked && (hard < best.hard - 1e-6 || (Math.abs(hard - best.hard) <= 1e-6 && (soft < best.soft - 1e-6 || (Math.abs(soft - best.soft) <= 1e-6 && d < best.d)))))) {
             best = { s0, len, blocked, hard, soft, d };
@@ -515,7 +515,9 @@
     return out;
   }
 
-  function doorFixtureHit(horiz, wallPx, s0Px, s1Px, ra, rb, fixRects, mpp) {
+  // How far plan fixtures get in the way of a doorway from s0 to s1 along a wall, or of a passage between two
+  // rooms' walls (near and far; the same line when they share one).
+  function doorFixtureHit(horiz, near, far, s0Px, s1Px, ra, rb, fixRects, mpp) {
     if (!fixRects || !fixRects.size) return { blocked: false, hard: 0, soft: 0 };
     const pad = 0.15 / mpp, wide = 0.5 / mpp;
     let blocked = false, hard = 0, soft = 0;
@@ -529,9 +531,9 @@
         const [fp0, fp1] = horiz ? [f[1], f[3]] : [f[0], f[2]];
         const oa = Math.min(fa1, s1Px + pad) - Math.max(fa0, s0Px - pad);
         if (oa <= 0) continue;
-        const op = Math.min(fp1, wallPx + tight) - Math.max(fp0, wallPx - tight);
+        const op = Math.min(fp1, far + tight) - Math.max(fp0, near - tight);
         if (op > 0) { blocked = true; hard += oa * op; }
-        const ow = Math.min(fp1, wallPx + wide) - Math.max(fp0, wallPx - wide);
+        const ow = Math.min(fp1, far + wide) - Math.max(fp0, near - wide);
         if (ow > 0) soft += oa * ow;
       }
     }
@@ -661,11 +663,10 @@
               return false;
             };
             let at = null, deep = [inPx, inPx], atHit = null;
-            const wallPx = (t.a + t.b) / 2;
             for (let d = 0; d <= half; d += CELL) for (const s of d ? [d, -d] : [0]) {
               const p = mid + s, da = reach(t.horiz, p, t.a, -1, first[0]), db = reach(t.horiz, p, t.b, 1, first[1]);
               if (da === null || db === null || through(p)) continue;
-              const hit = doorFixtureHit(t.horiz, wallPx, p - dw / 2, p + dw / 2, u, v, fixRects, mpp);
+              const hit = doorFixtureHit(t.horiz, t.a, t.b, p - dw / 2, p + dw / 2, u, v, fixRects, mpp);
               const better = at === null
                 || (hit.blocked ? 1 : 0) < (atHit.blocked ? 1 : 0)
                 || (hit.blocked === atHit.blocked && (hit.hard < atHit.hard - 1e-6 || (Math.abs(hit.hard - atHit.hard) <= 1e-6 && da + db < deep[0] + deep[1] - CELL)));

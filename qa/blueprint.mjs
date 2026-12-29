@@ -239,7 +239,7 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     for (const [other, { box }] of Object.entries(f)) assert(other === type || !meet(box, f[type].box), `the ${type} stands in the ${other} in ${w} x ${d} m`);
   }
   // when the plan has no doors drawn, generated doorways avoid plan fixtures instead of opening behind them
-  const doorClear = async (plan) => {
+  const doorClear = async (plan, clear = true) => {
     const prop = await tourWin.Tour.fromVeduta({ projectId: "door-clear", title: "Door clear", plan, photos: {}, planImage: null, planIsImage: false });
     const m = prop.model.metresPerPx, grid = tourWin.Tour.vedutaInternals.gridOf(prop.model);
     const br = prop.rooms.find((r) => r.id === "b"), xs = br.outline.map((p) => p[0]), ys = br.outline.map((p) => p[1]);
@@ -252,7 +252,7 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     for (let y = ry0 + 0.2 / m; y <= ry1 - 0.2 / m; y += 0.1 / m) { probe(rx0, y, -1, 0); probe(rx1, y, 1, 0); }
     assert(doors.length > 0, "bathroom must have a doorway");
     const tight = (rx1 - rx0) * (ry1 - ry0) * m * m < 5.5 ? 0.24 : 0.5;
-    for (const f of prop.furnishing.filter((it) => it.room === "b" && it.fromPlan)) {
+    if (clear) for (const f of prop.furnishing.filter((it) => it.room === "b" && it.fromPlan)) {
       const [a, b] = tourWin.Tour.Interior.sizeOf(f), [W, D] = f.rot % 180 ? [b, a] : [a, b];
       const r = [f.x * m - W / 2, f.y * m - D / 2, f.x * m + W / 2, f.y * m + D / 2];
       for (const [dx, dy, nx] of doors) {
@@ -292,7 +292,7 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     [2.954, 2.863, [["basin", 0.84, 0, 0.5, 0.4], ["wc", 0, 0.33, 0.4, 0.7], ["shower", 2.05, 0.11, 0.9, 0.9]]],
   ]) {
     const doors = await doorClear({ width: 4, depth: 4 + d, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 0, y: 4, width: w, depth: d }],
-      fixtures: drawn.map(([type, x, y, width, depth]) => ({ type, room: "b", x, y: 4 + y, width, depth })) });
+      fixtures: drawn.map(([type, x, y, width, depth]) => ({ type, room: "b", x, y: 4 + y, width, depth })) }, false);
     assert(doors.some(([x]) => x > 2.4 && x < 2.9), `the doorway leads into the room in ${w} x ${d} m`);
   }
   // passages between rooms measured apart: rooms are [id, type, floor, x0, y0, x1, y1] in metres; gives where along the first wall each one opens

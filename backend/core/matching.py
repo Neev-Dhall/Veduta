@@ -387,7 +387,7 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float, least: int
 
 
 def _fit_inside(boxes: list[list[float]], room: list[float]) -> None:
-    """Move a room's fixtures inside it as one group, all made smaller by the same factor if they are drawn wider or deeper than it."""
+    """Move a room's fixtures inside a rectangle as one group, all made smaller by the same factor if they are drawn wider or deeper than it."""
     if not boxes:
         return
     lo = [min(b[i] for b in boxes) for i in (0, 1)]
@@ -506,7 +506,7 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
             fx["room"] = room_id
         if scale:
             # (no room given: it moves with the room it is drawn in, or nearest to)
-            home = by_id.get(room_id, {}) if room_id else min(drawn, key=lambda d: _apart(box, d[0]))[1]
+            home = by_id[room_id] if room_id else min(drawn, key=lambda d: _apart(box, d[0]))[1]
             kx, ky, tx, ty = home.get("move") or (1.0, 1.0, 0.0, 0.0)
             placed.append((fx, home, [box[0] * kx + tx, box[1] * ky + ty, box[2] * kx + tx, box[3] * ky + ty]))
         fixtures.append(fx)
@@ -515,23 +515,16 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
     if scale:
         mx, my = scale
         for home in entries:
+            mine = [(fx, box) for fx, h, box in placed if h is home]
+            boxes = [box for _, box in mine]
             if home.get("named"):   # keep its fixtures between the walls it was given, moved together so none lands on another
-                _fit_inside([b for _, h, b in placed if h is home], [(home["x"] + ox) / mx, (home["y"] + oy) / my, home["w"] / mx, home["d"] / my])
-        for fx, _, box in placed:
-            x0, y0, x1, y1 = box
-            if x1 - x0 > 1:
-                x0, x1 = 0.0, 1.0
-            else:
-                dx = -min(0.0, x0) - max(0.0, x1 - 1.0)
-                x0, x1 = x0 + dx, x1 + dx
-            if y1 - y0 > 1:
-                y0, y1 = 0.0, 1.0
-            else:
-                dy = -min(0.0, y0) - max(0.0, y1 - 1.0)
-                y0, y1 = y0 + dy, y1 + dy
-            fx["box"] = [round(v, 4) for v in (x0, y0, x1, y1)]
-            fx.update(x=round(box[0] * mx - ox, 3), y=round(box[1] * my - oy, 3),
-                      width=round((box[2] - box[0]) * mx, 3), depth=round((box[3] - box[1]) * my, 3))
+                _fit_inside(boxes, [(home["x"] + ox) / mx, (home["y"] + oy) / my, home["w"] / mx, home["d"] / my])
+            on_image = [box[:] for box in boxes]
+            _fit_inside(on_image, [0.0, 0.0, 1.0, 1.0])   # (together again, for the same reason)
+            for (fx, box), shown in zip(mine, on_image):
+                fx["box"] = [round(v, 4) for v in shown]
+                fx.update(x=round(box[0] * mx - ox, 3), y=round(box[1] * my - oy, 3),
+                          width=round((box[2] - box[0]) * mx, 3), depth=round((box[3] - box[1]) * my, 3))
     if fixtures:
         plan["fixtures"] = fixtures
     plan = tidy(plan)   # (after the fixtures, so they move with the rooms)

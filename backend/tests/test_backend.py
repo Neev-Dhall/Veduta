@@ -1302,3 +1302,22 @@ def test_fixtures_moved_inside_a_room_boxed_by_its_name_do_not_land_on_each_othe
         assert r["x"] - 0.2 < a["x"] and a["x"] + a["width"] < r["x"] + r["width"] + 0.2 and r["y"] - 0.2 < a["y"] and a["y"] + a["depth"] < r["y"] + r["depth"] + 0.2, (a, r)
         for b in fs[:i]:
             assert a["x"] >= b["x"] + b["width"] or b["x"] >= a["x"] + a["width"] or a["y"] >= b["y"] + b["depth"] or b["y"] >= a["y"] + a["depth"], (a, b)
+
+
+@pytest.mark.parametrize("sideways", [False, True])
+def test_fixtures_of_a_room_moved_off_the_sheet_stay_apart_on_the_image(sideways):
+    # upstairs is written along the sheet's edge, so at full size its bathroom reaches past it
+    def turn(b):
+        return [b[1], b[0], b[3], b[2]] if sideways else b
+    def room(name, x, y, w, d, floor):
+        return {"name": name, "box_2d": turn([y, x, y + d, x + w]), "width_m": 4, "depth_m": 4, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 450, 450, 0), room("Living room", 500, 50, 450, 450, 0),
+              room("Dining room", 50, 500, 450, 450, 0), room("Study", 500, 500, 450, 450, 0)]
+    first = [room("Bedroom 1", 100, 100, 60, 40, 1), room("Bathroom", 750, 100, 60, 40, 1), room("Bedroom 2", 100, 750, 60, 40, 1)]
+    fixtures = [{"type": t, "room": "Bathroom", "box_2d": turn(b)} for t, b in
+                (("bath", [40, 700, 80, 780]), ("basin", [40, 790, 80, 820]), ("wc", [90, 700, 130, 740]), ("shower", [90, 790, 130, 840]))]
+    boxes = [f["box"] for f in normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]["fixtures"]]
+    assert len(boxes) == 4 and all(0 <= v <= 1 for b in boxes for v in b), boxes
+    for i, a in enumerate(boxes):
+        for b in boxes[:i]:
+            assert a[0] >= b[2] or b[0] >= a[2] or a[1] >= b[3] or b[1] >= a[3], (a, b)

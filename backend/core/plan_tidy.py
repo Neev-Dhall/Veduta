@@ -23,12 +23,13 @@ def tidy(plan: dict[str, Any]) -> dict[str, Any]:
     boxes = [[r["x"], r["y"], r["x"] + r["width"], r["y"] + r["depth"]] for r in rooms]
     original = copy.deepcopy(boxes)
 
-    # 1. neighbours either side of a wall meet in its middle
+    # 1. neighbours either side of a wall meet in its middle (same storey only)
+    floors = [r.get("floor") or 0 for r in rooms]
     for axis in (0, 1):
         lo, hi, olo, ohi = axis, axis + 2, 1 - axis, 3 - axis
-        for a in boxes:
-            for b in boxes:
-                if a is b:
+        for i, a in enumerate(boxes):
+            for j, b in enumerate(boxes):
+                if i == j or floors[i] != floors[j]:
                     continue
                 gap = b[lo] - a[hi]
                 along = min(a[ohi], b[ohi]) - max(a[olo], b[olo])   # how much of the wall they share

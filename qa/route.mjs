@@ -18,9 +18,11 @@ for (const id of cases.length ? cases : ["sample"]) {
         typeOf("Bedroom (2nd Floor)"),
         typeOf("Garage"),
         typeOf("Double Garage / Workshop"),
+        typeOf("Garden shed"),
+        typeOf("Garden"),
       ];
     });
-    const expected = ["bathroom", "bedroom", "garage", "garage"];
+    const expected = ["bathroom", "bedroom", "garage", "garage", "other", "terrace"];
     if (JSON.stringify(types) !== JSON.stringify(expected)) { console.log(id, "room types", JSON.stringify(types)); ok = false; }
     const qualifierUses = await F.evaluate(() => Tour.vedutaInternals.usesOf("Kitchen (Bedroom 2)", "kitchen"));
     if (qualifierUses.length) { console.log(id, "qualifier uses", JSON.stringify(qualifierUses)); ok = false; }
@@ -206,5 +208,50 @@ for (const id of cases.length ? cases : ["sample"]) {
     return { rooms: P.rooms.length, trips: n, noWay: none, jumps, throughWalls: walls, seconds: times.length ? [times[0], times[times.length >> 1], times[times.length - 1]].map((v) => +v.toFixed(1)) : null, longest: +longest.toFixed(1), degPerSec: Math.round((spin * 180) / Math.PI), findMs: Math.round(slowest), bad: bad.slice(0, 8) };
   });
   console.log(id, JSON.stringify(r)); if (r.throughWalls || r.bad.length || r.noWay.length || r.jumps.length) ok = false; await p.close();
+}
+// furnishing from the photos rebuilds the walk and brings the first-visit card back: neither the result nor the card
+// may cover the other, and the result may not cover a control or push the card onto the viewpoints
+for (const touch of [false, true]) {
+  const p = await b.newPage({ viewport: { width: 700, height: 540 }, hasTouch: touch, isMobile: touch });
+  await p.goto(`${base}/qa/harness.html?case=two-bed&quality=low`, { waitUntil: "domcontentloaded" });
+  let F; for (let i = 0; i < 300 && !F; i++) { await p.waitForTimeout(100); F = p.frames().find((f) => f.url().includes("/tour/index.html")); }
+  await F.waitForFunction(() => /^Placed \d+ pieces/.test(document.querySelector(".w3-furnish-note")?.textContent || ""), null, { timeout: 180000 });
+  const bad = [];
+  for (const [width, height] of [[320, 481], [320, 540], [320, 581], [360, 500], [390, 500], [390, 667], [390, 844], [412, 915], [430, 481], [430, 560], [600, 481], [600, 520], [700, 481], [700, 550], [760, 500], [760, 580], [760, 844], ...(touch ? [[320, 395], [320, 440], [360, 400], [641, 500], [700, 500], [667, 375], [740, 390], [761, 550], [761, 701], [761, 781], [761, 840], [800, 500], [800, 600], [800, 840], [1024, 540], [1024, 768], [844, 390]] : [[761, 540], [761, 550], [761, 600], [761, 700], [761, 781], [761, 840], [800, 500], [800, 600], [800, 840], [900, 720], [1100, 481], [1440, 540], [1100, 400], [1280, 720]])]) for (const plan of [true, false]) {
+    await p.setViewportSize({ width, height }); await p.waitForTimeout(150);
+    // the header is measured again on the next drawn frame, which can be late without a GPU
+    await F.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); });
+    const r = await F.evaluate(([plan, touch, width, height]) => {
+      const q = (s) => document.querySelector(s), note = q(".w3-furnish-note"), help = q(".w3-help"), out = [];
+      q(".app-plan").hidden = !plan; help.classList.remove("is-gone");
+      const over = (a, c) => { a = a.getBoundingClientRect(); c = c.getBoundingClientRect(); return Math.max(0, Math.min(a.right, c.right) - Math.max(a.left, c.left)) * Math.max(0, Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top)); };
+      note.textContent = ""; const before = over(help, q(".w3-views"));
+      if ((touch && width <= 640 && height <= 480 && height >= width) || (touch && height >= 481 && height <= 540) || (width <= 760 && height > 580) || (width >= 761 && height > 540)) {
+        for (const s of [".w3-dock", ".w3-room", ".w3-views", ".w3-style", ...(plan ? [".app-plan"] : [])]) if (over(help, q(s)) > 1) out.push("card covers " + s);
+      }
+      if (touch && width <= 640 && height <= 480 && height >= width) {
+        if (over(q(".w3-style"), q(".w3-dock")) > 1) out.push("style covers .w3-dock");
+        if (over(q(".w3-dock"), q(".w3-joy")) > 1) out.push("dock covers joystick");
+        if (!plan && over(q(".w3-dock"), q(".plan-show")) > 1) out.push("dock covers Floor plan");
+      }
+      if (touch && width >= 761 && height > 540) {
+        if (over(q(".w3-dock"), q(".w3-joy")) > 1) out.push("dock covers joystick");
+        if (plan && over(q(".app-plan"), q(".w3-dock")) > 1) out.push("floor plan covers .w3-dock");
+      }
+      if (touch && plan && width > 640 && height <= 540) for (const s of [".w3-dock", ".w3-style"]) if (over(q(".app-plan"), q(s)) > 1) out.push("floor plan covers " + s);
+      note.textContent = "Placed 38 pieces and 12 pictures from your photos, approximately. Move them with Arrange furniture.";
+      if (getComputedStyle(help).visibility === "hidden") out.push("card hidden");
+      for (const s of [".w3-help", ".w3-style", ".w3-views", ".app-controls"]) if (over(note, q(s)) > 1) out.push("message covers " + s);
+      if (over(help, q(".w3-views")) > before + 1) out.push("card pushed onto the viewpoints");
+      if (note.scrollHeight > note.clientHeight + 1) out.push("message cut short");
+      const walk = note.closest(".view-walk");
+      for (const mode of ["is-arranging", "is-decorating", "is-redesigning"]) { const on = walk.classList.contains(mode); walk.classList.add(mode); if (getComputedStyle(note).display !== "none") out.push("message stays up while " + mode.slice(3)); walk.classList.toggle(mode, on); }
+      return { out, width: innerWidth };
+    }, [plan, touch, width, height]);
+    if (r.width !== width) r.out.push("laid out " + r.width + " px wide");
+    if (r.out.length) bad.push(`${width}x${height}${plan ? " plan open" : ""}: ${r.out.join(", ")}`);
+  }
+  console.log("furnishing message,", touch ? "touch:" : "mouse:", bad.length ? bad.join("; ") : "clear"); if (bad.length) ok = false;
+  await p.close();
 }
 await b.close(); console.log(ok ? "PASS" : "FAIL"); process.exit(ok ? 0 : 1);

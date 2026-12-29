@@ -158,10 +158,10 @@
   }
   $(".app-warnings button").addEventListener("click", () => ($(".app-warnings").hidden = true));
 
-  const head = $(".app-head"), headControls = $(".app-controls");
+  const head = $(".app-head"), headTitle = $(".app-title"), headControls = $(".app-controls");
   function syncHead() {
     if (!head) return;
-    const top = head.getBoundingClientRect().top;
+    const headRect = head.getBoundingClientRect(), top = headRect.top;
     let bottom = 0;
     for (const el of head.children) {
       const r = el.getBoundingClientRect();
@@ -171,7 +171,14 @@
     if (bottom) root.setProperty("--head-bottom", Math.ceil(bottom) + "px");
     if (headControls) {
       const r = headControls.getBoundingClientRect();
-      if (r.width && r.height) root.setProperty("--head-controls-bottom", Math.ceil(r.bottom - top) + "px");
+      const titleBottom = headTitle ? headTitle.getBoundingClientRect().bottom : 0;
+      if (r.width && r.height) {
+        root.setProperty("--head-controls-bottom", Math.ceil(r.bottom - top) + "px");
+        const sameRow = !titleBottom || r.top < titleBottom - 4;
+        root.setProperty("--head-controls-space", sameRow ? Math.ceil(headRect.right - r.left) + "px" : "0px");
+      } else {
+        root.setProperty("--head-controls-space", "0px");
+      }
     }
   }
   if (head && typeof ResizeObserver === "function") {

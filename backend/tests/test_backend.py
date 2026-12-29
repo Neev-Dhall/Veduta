@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core.assemble import build_glb, scan_mesh  # noqa: E402
-from core.matching import DEMO_PLAN, demo_match, normalize  # noqa: E402
+from core.matching import DEMO_PLAN, _fit_inside, demo_match, normalize  # noqa: E402
 from synthetic import fake_room_scan  # noqa: E402
 
 ROOM = {"id": "living", "name": "Living room", "x": 6.0, "y": 1.0, "width": 4.0, "depth": 3.0}
@@ -1098,18 +1098,49 @@ def test_a_scattered_storey_with_wide_and_tall_captions_is_brought_together():
     assert max(r["x"] + r["width"] for r in rooms) - min(r["x"] for r in rooms) < 7 and max(r["y"] + r["depth"] for r in rooms) - min(r["y"] for r in rooms) < 7, rooms
 
 
+@pytest.mark.parametrize("label", [{"room": "Bedroom 2"}, {}])
 @pytest.mark.parametrize("scale", [0.7, 0.6])
-def test_a_storey_outlined_at_a_smaller_scale_keeps_its_gaps(scale):
-    # upstairs is outlined room by room, only drawn smaller than the ground floor: the 2 m between its rooms is real
-    def room(name, x, y, w, d, floor, left, k):
-        return {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "width_m": w, "depth_m": d, "floor": floor}
+def test_a_storey_outlined_at_a_smaller_scale_keeps_its_gaps(scale, label):
+    # upstairs is outlined room by room, only drawn smaller than the ground floor: its rooms keep their written
+    # sizes, a 1 m gap isn't shrunk below plan_tidy's 0.6 m threshold, fixtures stay in their rooms, and the
+    # grown storey stays clear of the ground floor
+    def room(name, x, y, w, d, floor, left, k, sized=True):
+        r = {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "floor": floor}
+        if sized:
+            r["width_m"], r["depth_m"] = w, d
+        return r
     ground = [room("Kitchen", 0, 0, 5, 5, 0, 50, 40), room("Living room", 5, 0, 5, 5, 0, 50, 40),
               room("Dining room", 0, 5, 5, 5, 0, 50, 40), room("Study", 5, 5, 5, 5, 0, 50, 40)]
     k = 40 * scale
-    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, k), room("Bedroom 2", 6, 0, 3, 2.5, 1, 520, k), room("Bedroom 3", 0, 5, 3, 2.5, 1, 520, k)]
-    r = {x["name"]: x for x in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
-    one, two, three = r["Bedroom 1"], r["Bedroom 2"], r["Bedroom 3"]
-    assert two["x"] - one["x"] - one["width"] > 1 and three["y"] - one["y"] - one["depth"] > 1, r
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, k), room("Bedroom 2", 5, 0, 3, 2.5, 1, 520, k),
+             room("Bedroom 3", 0, 4, 3, 2.5, 1, 520, k), room("Landing", 3, 4, 2, 2.5, 1, 520, k, sized=False)]
+    bed = {"type": "bed", **label, "box_2d": [60 + 0.3 * k, 520 + 5.5 * k, 60 + 2.3 * k, 520 + 7.5 * k]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bed]}, "photos": []}, [])["plan"]
+    r = {x["name"]: x for x in plan["rooms"]}
+    one, two, three, landing = r["Bedroom 1"], r["Bedroom 2"], r["Bedroom 3"], r["Landing"]
+    assert abs(one["width"] - 4) < 0.2 and abs(one["depth"] - 3) < 0.2, one
+    assert abs(two["width"] - 3) < 0.2 and abs(two["depth"] - 2.5) < 0.2, two
+    assert abs(three["width"] - 3) < 0.2 and abs(three["depth"] - 2.5) < 0.2, three
+    assert abs(landing["width"] - 2) < 0.2 and abs(landing["depth"] - 2.5) < 0.2, landing
+    assert two["x"] - one["x"] - one["width"] > 0.8 and three["y"] - one["y"] - one["depth"] > 0.8, r
+    up, down = ([x for x in plan["rooms"] if x["floor"] == n] for n in (1, 0))
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+    f = plan["fixtures"][0]
+    assert abs(f["width"] - 2) < 0.2 and abs(f["depth"] - 2) < 0.2, f
+    assert two["x"] < f["x"] + f["width"] / 2 < two["x"] + two["width"] and two["y"] < f["y"] + f["depth"] / 2 < two["y"] + two["depth"], (f, two)
+
+
+def test_equal_room_count_storeys_at_different_scales_both_keep_their_written_sizes():
+    def room(name, x, y, w, d, floor, left, k):
+        return {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "width_m": w, "depth_m": d, "floor": floor}
+    ground = [room("Kitchen", 0, 0, 5, 4, 0, 40, 40), room("Living room", 5, 0, 4, 4, 0, 40, 40), room("Dining room", 0, 4, 3, 3, 0, 40, 40)]
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, 24), room("Bedroom 2", 4, 0, 3, 3, 1, 520, 24), room("Bathroom", 0, 3, 2, 2.5, 1, 520, 24)]
+    plan = normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]
+    r = {x["name"]: x for x in plan["rooms"]}
+    for name, w, d in [("Kitchen", 5, 4), ("Living room", 4, 4), ("Dining room", 3, 3), ("Bedroom 1", 4, 3), ("Bedroom 2", 3, 3), ("Bathroom", 2, 2.5)]:
+        assert abs(r[name]["width"] - w) < 0.25 and abs(r[name]["depth"] - d) < 0.25, (name, r[name])
+    up, down = ([x for x in plan["rooms"] if x["floor"] == n] for n in (1, 0))
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
 
 
 def test_same_sized_captions_on_same_sized_rooms_are_still_names():
@@ -1122,3 +1153,412 @@ def test_same_sized_captions_on_same_sized_rooms_are_still_names():
     rooms = [r for r in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"] if r["floor"] == 1]
     assert all(abs(r["width"] - 3) < 0.3 and abs(r["depth"] - 3) < 0.3 for r in rooms), rooms
     assert max(r["x"] + r["width"] for r in rooms) - min(r["x"] for r in rooms) < 7 and max(r["y"] + r["depth"] for r in rooms) - min(r["y"] for r in rooms) < 7, rooms
+
+
+@pytest.mark.parametrize("label", [{"room": "Bedroom 2"}, {}])
+@pytest.mark.parametrize("scale", [1.5, 1.7])
+def test_a_storey_outlined_at_a_larger_scale_keeps_its_gaps(scale, label):
+    # upstairs is outlined at a larger scale than the ground floor: whole-sheet caption repair must not trigger
+    # and close real 1 m gaps on either storey; rooms, unsized landing and fixtures keep their true sizes
+    def room(name, x, y, w, d, floor, left, k, sized=True):
+        r = {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "floor": floor}
+        if sized:
+            r["width_m"], r["depth_m"] = w, d
+        return r
+    ground = [room("Kitchen", 0, 0, 4, 3, 0, 30, 24), room("Living room", 5, 0, 4, 3, 0, 30, 24),
+              room("Dining room", 0, 4, 4, 3, 0, 30, 24), room("Study", 5, 4, 4, 3, 0, 30, 24)]
+    k = 24 * scale
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 350, k), room("Bedroom 2", 5, 0, 3, 2.5, 1, 350, k),
+             room("Bedroom 3", 0, 4, 3, 2.5, 1, 350, k), room("Landing", 3, 4, 2, 2.5, 1, 350, k, sized=False)]
+    bed = {"type": "bed", **label, "box_2d": [60 + 0.3 * k, 350 + 5.5 * k, 60 + 2.3 * k, 350 + 7.5 * k]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bed]}, "photos": []}, [])["plan"]
+    r = {x["name"]: x for x in plan["rooms"]}
+    kitchen, living = r["Kitchen"], r["Living room"]
+    one, two, three, landing = r["Bedroom 1"], r["Bedroom 2"], r["Bedroom 3"], r["Landing"]
+    assert abs(one["width"] - 4) < 0.2 and abs(one["depth"] - 3) < 0.2, one
+    assert abs(two["width"] - 3) < 0.2 and abs(two["depth"] - 2.5) < 0.2, two
+    assert abs(three["width"] - 3) < 0.2 and abs(three["depth"] - 2.5) < 0.2, three
+    assert abs(landing["width"] - 2) < 0.2 and abs(landing["depth"] - 2.5) < 0.2, landing
+    assert living["x"] - kitchen["x"] - kitchen["width"] > 0.8, r
+    assert two["x"] - one["x"] - one["width"] > 0.8 and three["y"] - one["y"] - one["depth"] > 0.8, r
+    up, down = ([x for x in plan["rooms"] if x["floor"] == n] for n in (1, 0))
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+    f = plan["fixtures"][0]
+    assert abs(f["width"] - 2) < 0.2 and abs(f["depth"] - 2) < 0.2, f
+    assert two["x"] < f["x"] + f["width"] / 2 < two["x"] + two["width"] and two["y"] < f["y"] + f["depth"] / 2 < two["y"] + two["depth"], (f, two)
+
+
+def test_equal_room_count_storeys_with_larger_scale_keep_their_gaps():
+    def room(name, x, y, w, d, floor, left, k):
+        return {"name": name, "box_2d": [60 + y * k, left + x * k, 60 + (y + d) * k, left + (x + w) * k], "width_m": w, "depth_m": d, "floor": floor}
+    ground = [room("Kitchen", 0, 0, 5, 4, 0, 30, 24), room("Living room", 6, 0, 4, 4, 0, 30, 24), room("Dining room", 0, 5, 3, 3, 0, 30, 24)]
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 350, 40), room("Bedroom 2", 5, 0, 3, 3, 1, 350, 40), room("Bathroom", 0, 4, 2, 2.5, 1, 350, 40)]
+    plan = normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]
+    r = {x["name"]: x for x in plan["rooms"]}
+    for name, w, d in [("Kitchen", 5, 4), ("Living room", 4, 4), ("Dining room", 3, 3), ("Bedroom 1", 4, 3), ("Bedroom 2", 3, 3), ("Bathroom", 2, 2.5)]:
+        assert abs(r[name]["width"] - w) < 0.25 and abs(r[name]["depth"] - d) < 0.25, (name, r[name])
+    assert r["Living room"]["x"] - r["Kitchen"]["x"] - r["Kitchen"]["width"] > 0.8, r
+    assert r["Bedroom 2"]["x"] - r["Bedroom 1"]["x"] - r["Bedroom 1"]["width"] > 0.8, r
+    up, down = ([x for x in plan["rooms"] if x["floor"] == n] for n in (1, 0))
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+
+
+def test_a_sparse_storey_outlined_at_a_smaller_scale_gets_its_written_sizes():
+    # upstairs rooms fill under 30 % of the rectangle round them, but nothing on the sheet is a caption
+    def room(name, x, y, w, d, floor, left, k):
+        return {"name": name, "box_2d": [40 + y * k, left + x * k, 40 + (y + d) * k, left + (x + w) * k], "width_m": w, "depth_m": d, "floor": floor}
+    ground = [room("Kitchen", 0, 0, 5, 5, 0, 30, 40), room("Living room", 5, 0, 5, 5, 0, 30, 40), room("Dining room", 0, 5, 5, 5, 0, 30, 40),
+              room("Study", 5, 5, 5, 5, 0, 30, 40), room("Hall", 0, 10, 10, 3, 0, 30, 40)]
+    first = [room("Bedroom 1", 0, 0, 4, 3, 1, 520, 24), room("Bedroom 2", 10, 0, 3, 3, 1, 520, 24), room("Bathroom", 0, 9, 2, 2.5, 1, 520, 24)]
+    r = {x["name"]: x for x in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    for name, w, d in [("Kitchen", 5, 5), ("Bedroom 1", 4, 3), ("Bedroom 2", 3, 3), ("Bathroom", 2, 2.5)]:
+        assert abs(r[name]["width"] - w) < 0.25 and abs(r[name]["depth"] - d) < 0.25, (name, r[name])
+    assert abs(r["Bedroom 2"]["x"] - r["Bedroom 1"]["x"] - 10) < 0.3 and abs(r["Bathroom"]["y"] - r["Bedroom 1"]["y"] - 9) < 0.3, r
+
+
+@pytest.mark.parametrize("k", [20, 28])
+def test_an_outlined_storey_keeps_its_gaps_when_another_is_boxed_by_its_names(k):
+    # upstairs boxes are round the room names, far apart; downstairs is outlined, with real 1 m gaps and an unsized hall
+    def room(name, x, y, w, d, sized=True):
+        r = {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "floor": 0}
+        return {**r, "width_m": w, "depth_m": d} if sized else r
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Hall", 6, 5, 3, 3, sized=False)]
+    first = [name_box("Bedroom 1", 450, 100, 4, 4), name_box("Bedroom 2", 940, 100, 4, 4), name_box("Bathroom", 450, 800, 3, 3)]
+    table = {"type": "table", "room": "Dining room", "box_2d": [40 + 6 * k, 30 + 1 * k, 40 + 7 * k, 30 + 3 * k]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [table]}, "photos": []}, [])["plan"]
+    r = {x["name"]: x for x in plan["rooms"]}
+    kitchen, table = r["Kitchen"], plan["fixtures"][0]
+    for name, x, y, w, d in [("Living room", 6, 0, 3, 4), ("Dining room", 0, 5, 5, 3), ("Hall", 6, 5, 3, 3)]:
+        got = [r[name]["x"] - kitchen["x"], r[name]["y"] - kitchen["y"], r[name]["width"], r[name]["depth"]]
+        assert all(abs(a - b) < 0.25 for a, b in zip(got, (x, y, w, d))), (name, got)
+    assert abs(table["x"] - kitchen["x"] - 1) < 0.25 and abs(table["y"] - kitchen["y"] - 6) < 0.25 and abs(table["width"] - 2) < 0.2, table
+    for name, w, d in [("Bedroom 1", 4, 4), ("Bedroom 2", 4, 4), ("Bathroom", 3, 3)]:
+        assert abs(r[name]["width"] - w) < 0.25 and abs(r[name]["depth"] - d) < 0.25, (name, r[name])
+
+
+@pytest.mark.parametrize("bath_at", [(900, 100), (620, 100), (450, 700), (900, 700)])
+@pytest.mark.parametrize("k", [20, 28, 40])
+def test_two_rooms_boxed_by_their_names_are_brought_together_beside_an_outlined_storey(k, bath_at):
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Study", 6, 5, 3, 3)]
+    first = [name_box("Bedroom", 450, 100, 4, 4), name_box("Bathroom", *bath_at, 3, 3)]
+    r = {x["name"]: x for x in normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]["rooms"]}
+    a, b = r["Bedroom"], r["Bathroom"]
+    apart = [max(a[p], b[p]) - min(a[p] + a[s], b[p] + b[s]) for p, s in (("x", "width"), ("y", "depth"))]
+    assert max(apart) < 0.3, (apart, a, b)
+    assert abs(a["width"] - 4) < 0.25 and abs(b["width"] - 3) < 0.25, (a, b)
+    assert abs(r["Living room"]["x"] - r["Kitchen"]["x"] - 6) < 0.25 and abs(r["Dining room"]["y"] - r["Kitchen"]["y"] - 5) < 0.25, r
+
+
+@pytest.mark.parametrize("labelled", [True, False])
+@pytest.mark.parametrize("bath_at", [(900, 100), (620, 100), (450, 700), (900, 700)])
+@pytest.mark.parametrize("third", [False, True])
+def test_drawn_fixtures_keep_their_size_when_rooms_boxed_by_their_names_are_brought_together(third, bath_at, labelled):
+    k = 28
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    def fixture(kind, name, x, y, w, d):
+        return {"type": kind, "box_2d": [y - d * k / 2, x - w * k / 2, y + d * k / 2, x + w * k / 2], **({"room": name} if labelled else {})}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Study", 6, 5, 3, 3)]
+    first = [name_box("Bedroom", 450, 100, 4, 4), name_box("Bathroom", *bath_at, 3, 3)] + ([name_box("Box room", 700, 400, 3, 3)] if third else [])
+    fixtures = [fixture("bed", "Bedroom", 450, 120, 1.5, 2), fixture("bath", "Bathroom", bath_at[0], bath_at[1] + 25, 1.7, 0.7), fixture("basin", "Bathroom", bath_at[0] + 25, bath_at[1] - 25, 0.5, 0.4)]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    rooms = {r["name"]: r for r in plan["rooms"]}
+    for f, (name, w, d) in zip(plan["fixtures"], [("Bedroom", 1.5, 2), ("Bathroom", 1.7, 0.7), ("Bathroom", 0.5, 0.4)]):
+        r = rooms[name]
+        assert abs(f["width"] - w) < 0.05 and abs(f["depth"] - d) < 0.05, f
+        assert r["x"] - 0.2 < f["x"] and f["x"] + f["width"] < r["x"] + r["width"] + 0.2, (f, r)
+        assert r["y"] - 0.2 < f["y"] and f["y"] + f["depth"] < r["y"] + r["depth"] + 0.2, (f, r)
+
+
+@pytest.mark.parametrize("labelled", [True, False])
+@pytest.mark.parametrize("drawn_at", [1, 1.4])
+@pytest.mark.parametrize("name_at", [(-30, 0), (30, 0), (0, -30), (0, 30)])
+def test_fixtures_moved_inside_a_room_boxed_by_its_name_do_not_land_on_each_other(name_at, drawn_at, labelled):
+    # the name is written off the middle of the bathroom, so its fixtures start out partly outside the walls it is given
+    k = 28
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Study", 6, 5, 3, 3)]
+    bx, by, s = 800, 400, k * drawn_at
+    first = [name_box("Bedroom", 450, 100, 4, 4), name_box("Bathroom", bx + name_at[0], by + name_at[1], 2.5, 2.5)]
+    # a bath, basin and WC round the walls of a 2.5 m bathroom, with 0.1 m or more between them
+    fixtures = [{"type": t, "box_2d": [by + y0 * s, bx + x0 * s, by + y1 * s, bx + x1 * s], **({"room": "Bathroom"} if labelled else {})}
+                for t, x0, y0, x1, y1 in (("bath", -1.25, -1.25, 0.45, -0.55), ("basin", 0.75, -1.25, 1.25, -0.85), ("wc", -1.25, -0.45, -0.55, -0.05), ("shower", 0.35, 0.35, 1.25, 1.25))]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    r, fs = next(r for r in plan["rooms"] if r["name"] == "Bathroom"), plan["fixtures"]
+    assert len(fs) == 4
+    for i, a in enumerate(fs):
+        assert min(a["width"], a["depth"]) > 0.35, a
+        assert r["x"] - 0.2 < a["x"] and a["x"] + a["width"] < r["x"] + r["width"] + 0.2 and r["y"] - 0.2 < a["y"] and a["y"] + a["depth"] < r["y"] + r["depth"] + 0.2, (a, r)
+        for b in fs[:i]:
+            assert a["x"] >= b["x"] + b["width"] or b["x"] >= a["x"] + a["width"] or a["y"] >= b["y"] + b["depth"] or b["y"] >= a["y"] + a["depth"], (a, b)
+
+
+@pytest.mark.parametrize("sideways", [False, True])
+def test_fixtures_of_a_room_moved_off_the_sheet_stay_apart_on_the_image(sideways):
+    # upstairs is written along the sheet's edge, so at full size its bathroom reaches past it
+    def turn(b):
+        return [b[1], b[0], b[3], b[2]] if sideways else b
+    def room(name, x, y, w, d, floor):
+        return {"name": name, "box_2d": turn([y, x, y + d, x + w]), "width_m": 4, "depth_m": 4, "floor": floor}
+    ground = [room("Kitchen", 50, 50, 450, 450, 0), room("Living room", 500, 50, 450, 450, 0),
+              room("Dining room", 50, 500, 450, 450, 0), room("Study", 500, 500, 450, 450, 0)]
+    first = [room("Bedroom 1", 100, 100, 60, 40, 1), room("Bathroom", 750, 100, 60, 40, 1), room("Bedroom 2", 100, 750, 60, 40, 1)]
+    fixtures = [{"type": t, "room": "Bathroom", "box_2d": turn(b)} for t, b in
+                (("bath", [40, 700, 80, 780]), ("basin", [40, 790, 80, 820]), ("wc", [90, 700, 130, 740]), ("shower", [90, 790, 130, 840]))]
+    boxes = [f["box"] for f in normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]["fixtures"]]
+    assert len(boxes) == 4 and all(0 <= v <= 1 for b in boxes for v in b), boxes
+    for i, a in enumerate(boxes):
+        for b in boxes[:i]:
+            assert a[0] >= b[2] or b[0] >= a[2] or a[1] >= b[3] or b[1] >= a[3], (a, b)
+
+
+@pytest.mark.parametrize("shift", [(2.5, 0), (-2.5, 0), (0, 2.5), (0, -2.5)])
+def test_misplaced_fixture_in_name_boxed_room_does_not_shrink_the_others(shift):
+    # one fixture drawn 2.5 m away (e.g. in another room) is labelled with the bathroom:
+    # the bathroom's real fixtures must keep their drawn sizes and stay non-overlapping
+    k = 28
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Study", 6, 5, 3, 3)]
+    bx, by = 700, 400
+    first = [name_box("Bedroom", 450, 100, 4, 4), name_box("Bathroom", bx + 15, by - 10, 2.5, 2.5)]
+    real_specs = [("bath", -1.25, -1.25, 0.45, -0.55), ("basin", 0.75, -1.25, 1.25, -0.85), ("wc", -1.25, -0.45, -0.55, -0.05)]
+    dx, dy = shift
+    fixtures = [
+        {"type": t, "room": "Bathroom", "box_2d": [by + y0 * k, bx + x0 * k, by + y1 * k, bx + x1 * k]}
+        for t, x0, y0, x1, y1 in real_specs
+    ] + [
+        {"type": "shower", "room": "Bathroom", "box_2d": [by + (0.35 + dy) * k, bx + (0.35 + dx) * k, by + (1.25 + dy) * k, bx + (1.25 + dx) * k]}
+    ]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    r, fs = next(r for r in plan["rooms"] if r["name"] == "Bathroom"), plan["fixtures"]
+    assert len(fs) == 4
+    real = fs[:3]
+    for f, (_, x0, y0, x1, y1) in zip(real, real_specs):
+        assert abs(f["width"] - (x1 - x0)) < 0.05 and abs(f["depth"] - (y1 - y0)) < 0.05, f
+        assert r["x"] - 0.2 < f["x"] and f["x"] + f["width"] < r["x"] + r["width"] + 0.2, (f, r)
+        assert r["y"] - 0.2 < f["y"] and f["y"] + f["depth"] < r["y"] + r["depth"] + 0.2, (f, r)
+    for i, a in enumerate(real):
+        for b in real[:i]:
+            assert a["x"] >= b["x"] + b["width"] or b["x"] >= a["x"] + a["width"] or a["y"] >= b["y"] + b["depth"] or b["y"] >= a["y"] + a["depth"], (a, b)
+    # misplaced fixture itself also keeps its drawn size and is placed inside the room
+    extra = fs[3]
+    assert abs(extra["width"] - 0.9) < 0.05 and abs(extra["depth"] - 0.9) < 0.05, extra
+    assert r["x"] - 0.2 < extra["x"] and extra["x"] + extra["width"] < r["x"] + r["width"] + 0.2, (extra, r)
+    assert r["y"] - 0.2 < extra["y"] and extra["y"] + extra["depth"] < r["y"] + r["depth"] + 0.2, (extra, r)
+
+
+@pytest.mark.parametrize("sx,sy", [(1, 1), (-1, 1), (1, -1), (-1, -1)])
+def test_fixtures_drawn_larger_round_an_off_centre_name_stay_apart(sx, sy):
+    # a bathroom drawn at 1.4x whose name is well off its middle: the bath is outside the room put on the name, but not misplaced
+    room = [0.0, 0.0, 2.0, 2.0]
+    drawn = [[0.0, 0.0, 0.7, 1.7], [1.1, 0.0, 2.0, 0.9], [1.4, 1.5, 1.95, 1.95]]   # bath, shower, basin
+    boxes = []
+    for x0, y0, x1, y1 in drawn:
+        xs = sorted(1 + sx * (1.4 * (v - 1) - 1.2) for v in (x0, x1))
+        ys = sorted(1 + sy * 1.4 * (v - 1) for v in (y0, y1))
+        boxes.append([xs[0], ys[0], xs[1], ys[1]])
+    _fit_inside(boxes, room)
+    for i, a in enumerate(boxes):
+        assert a[0] >= -1e-6 and a[1] >= -1e-6 and a[2] <= 2 + 1e-6 and a[3] <= 2 + 1e-6, a
+        for b in boxes[:i]:
+            assert a[0] >= b[2] - 1e-6 or b[0] >= a[2] - 1e-6 or a[1] >= b[3] - 1e-6 or b[1] >= a[3] - 1e-6, (a, b)
+
+
+@pytest.mark.parametrize("equal_ground", [False, True])
+@pytest.mark.parametrize("labelled", [True, False])
+def test_many_name_boxed_rooms_do_not_skew_outlined_storey_or_fixtures(equal_ground, labelled):
+    # 5 name-boxed rooms upstairs outnumber 4 outlined rooms downstairs, with wide text-label captions
+    k = 28
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 7, x - 18, y + 7, x + 18], "width_m": w, "depth_m": d, "floor": 1}
+    def fixture(kind, name, x, y, w, d):
+        return {"type": kind, "box_2d": [y - d * k / 2, x - w * k / 2, y + d * k / 2, x + w * k / 2], **({"room": name} if labelled else {})}
+    gw, gd = (4, 4) if equal_ground else (5, 4)
+    gw2, gd2 = (4, 4) if equal_ground else (3.5, 3)
+    ground = [
+        room("Kitchen", 0, 0, gw, gd),
+        room("Living room", gw, 0, gw2, gd),
+        room("Dining room", 0, gd, gw, gd2),
+        room("Study", gw, gd, gw2, gd2),
+    ]
+    specs = [("Bedroom 1", 460, 150, 4, 3.5), ("Bedroom 2", 620, 150, 3.5, 3.5), ("Bedroom 3", 780, 150, 3.2, 3),
+             ("Bathroom", 460, 330, 3, 2.8), ("En suite", 620, 330, 2.6, 2.5)]
+    first = [name_box(*s) for s in specs]
+    fixtures = [
+        fixture("bed", "Bedroom 1", 460, 165, 1.5, 2.0),
+        fixture("bath", "Bathroom", 460, 345, 1.7, 0.7),
+        fixture("basin", "Bathroom", 485, 315, 0.5, 0.4),
+    ]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    rooms = {r["name"]: r for r in plan["rooms"]}
+    assert abs(rooms["Kitchen"]["width"] - gw) < 0.1 and abs(rooms["Kitchen"]["depth"] - gd) < 0.1, rooms["Kitchen"]
+    for f, (rname, fw, fd) in zip(plan["fixtures"], [("Bedroom 1", 1.5, 2.0), ("Bathroom", 1.7, 0.7), ("Bathroom", 0.5, 0.4)]):
+        r = rooms[rname]
+        assert abs(f["width"] - fw) < 0.05 and abs(f["depth"] - fd) < 0.05, f
+        assert r["x"] - 0.2 <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"] + 0.2, (f, r)
+        assert r["y"] - 0.2 <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"] + 0.2, (f, r)
+
+
+def test_all_name_boxed_sheet_keeps_fixtures_inside_their_rooms():
+    # whole-sheet caption repair (no outlined storey): fixtures drawn near the room's wall stay inside the room
+    k = 28
+    def name_box(name, x, y, w, d, floor):
+        return {"name": name, "box_2d": [y - 8, x - 18, y + 8, x + 18], "width_m": w, "depth_m": d, "floor": floor}
+    rooms_in = [
+        name_box("Kitchen", 120, 140, 4, 3.5, 0),
+        name_box("Living room", 340, 140, 4.5, 3.5, 0),
+        name_box("Dining room", 120, 360, 4, 3.2, 0),
+        name_box("Bedroom", 600, 140, 4, 3.5, 1),
+        name_box("Bathroom", 820, 140, 3, 2.8, 1),
+        name_box("Study", 600, 360, 3.2, 3, 1),
+    ]
+    # bath drawn 1.6 m below the Bathroom caption (well outside the caption box, near the room wall)
+    fx, fy = 820, 140 + 1.6 * k
+    fixtures = [{"type": "bath", "room": "Bathroom", "box_2d": [fy - 0.35 * k, fx - 0.85 * k, fy + 0.35 * k, fx + 0.85 * k]}]
+    plan = normalize({"plan": {"rooms": rooms_in, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    r = next(r for r in plan["rooms"] if r["name"] == "Bathroom")
+    f = plan["fixtures"][0]
+    assert r["x"] - 0.2 <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"] + 0.2, (f, r)
+    assert r["y"] - 0.2 <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"] + 0.2, (f, r)
+
+
+def test_an_outlined_storey_with_uneven_estimates_still_sets_the_scale():
+    # each room's own estimate is within 25 % of the others, but across and down together are not
+    k = 28
+    def room(name, x, y, sx, sy):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + 3) * k, 30 + (x + 4) * k], "width_m": 4 * sx, "depth_m": 3 * sy, "floor": 0}
+    ground = [room("Kitchen", 0, 0, 1, 1), room("Living room", 4, 0, 1, 0.9), room("Dining room", 0, 3, 1.2, 1.1)]
+    first = [{"name": n, "box_2d": [593, x - 18, 607, x + 18], "width_m": 4, "depth_m": 3, "floor": 1} for n, x in (("Bedroom 1", 500), ("Bedroom 2", 700))]
+    plan = normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]
+    kitchen = next(r for r in plan["rooms"] if r["name"] == "Kitchen")
+    assert abs(kitchen["width"] - 4) < 0.1 and abs(kitchen["depth"] - 3) < 0.1, kitchen
+
+
+def test_a_row_of_same_sized_bedroom_names_does_not_set_the_scale():
+    # names as wide as their rooms but half as deep look like outlines; two storeys of real outlines agree on another scale
+    k = 22
+    def room(name, floor, x, y, w, d, deep=1.0):
+        cy = y + d / 2
+        return {"name": name, "box_2d": [20 + (cy - d * deep / 2) * k, 20 + x * k, 20 + (cy + d * deep / 2) * k, 20 + (x + w) * k],
+                "width_m": w, "depth_m": d, "floor": floor}
+    rooms_in = [room("Kitchen", 0, 0, 0, 5, 4), room("Living room", 0, 5, 0, 3.5, 4), room("Dining room", 0, 0, 4, 5, 3),
+                room("Study", 1, 22, 0, 3, 4), room("Snug", 1, 25, 0, 4.5, 4)]
+    rooms_in += [room(f"Bedroom {i + 1}", 2, i * 3.5, 16, 3.5, 3.5, deep=0.55) for i in range(5)]
+    plan = normalize({"plan": {"rooms": rooms_in}, "photos": []}, [])["plan"]
+    for q in rooms_in[:5]:
+        r = next(r for r in plan["rooms"] if r["name"] == q["name"])
+        assert abs(r["width"] - q["width_m"]) < 0.1 and abs(r["depth"] - q["depth_m"]) < 0.1, r
+
+
+def test_an_unlabelled_fixture_stays_in_its_room_when_the_next_rooms_name_is_nearer():
+    k = 28
+    def name_box(name, floor, x, y, w, d):
+        cx, cy = 40 + (x + w / 2) * k, 40 + (y + d / 2) * k
+        return {"name": name, "box_2d": [cy - 8, cx - 20, cy + 8, cx + 20], "width_m": w, "depth_m": d, "floor": floor}
+    rooms_in = [name_box("Bedroom", 0, 0, 0, 5, 4), name_box("Study", 0, 5, 0, 2.5, 4),
+                name_box("Kitchen", 0, 0, 4, 5, 3), name_box("Bathroom", 0, 5, 4, 2.5, 3),
+                name_box("Loft", 1, 14, 14, 5, 4), name_box("Store", 1, 19, 14, 2.5, 4)]
+    x, y = 40 + 4.6 * k, 40 + 2 * k   # a basin 0.4 m inside the bedroom, nearer the study's name
+    fixtures = [{"type": "basin", "box_2d": [y - 0.2 * k, x - 0.25 * k, y + 0.2 * k, x + 0.25 * k]}]
+    plan = normalize({"plan": {"rooms": rooms_in, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    r = next(r for r in plan["rooms"] if r["name"] == "Bedroom")
+    f = plan["fixtures"][0]
+    assert r["x"] <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"], (f, r)
+    assert r["y"] <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"], (f, r)
+
+
+def test_off_centre_room_names_beside_an_outlined_storey_keep_their_sizes_and_stay_apart():
+    # upstairs names are shifted toward each other inside their rooms so written-size boxes overlap by > 5 %
+    k = 28
+    def outlined(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d, jx, jy):
+        cx = 360 + (x + w * (0.5 + jx)) * k
+        cy = 40 + (y + d * (0.5 + jy)) * k
+        return {"name": name, "box_2d": [cy - 0.3 * k, cx - 0.7 * k, cy + 0.3 * k, cx + 0.7 * k], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [
+        outlined("Kitchen", 0, 0, 5, 4),
+        outlined("Living room", 5, 0, 4, 4),
+        outlined("Dining room", 0, 4, 5, 3),
+        outlined("Study", 5, 4, 4, 3),
+    ]
+    first = [
+        name_box("Bedroom 1", 0, 0, 4, 3.5, 0.25, 0.2),
+        name_box("Bedroom 2", 4, 0, 3.5, 3.5, -0.25, 0.2),
+        name_box("Bathroom", 0, 3.5, 4, 3, 0.25, -0.2),
+        name_box("En suite", 4, 3.5, 3.5, 3, -0.25, -0.2),
+    ]
+    fx, fy = 360 + 2 * k, 40 + 1.75 * k
+    bed = {"type": "bed", "room": "Bedroom 1", "box_2d": [fy - 1.0 * k, fx - 0.75 * k, fy + 1.0 * k, fx + 0.75 * k]}
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": [bed]}, "photos": []}, [])["plan"]
+    rooms = {r["name"]: r for r in plan["rooms"]}
+    up = [r for r in plan["rooms"] if r["floor"] == 1]
+    down = [r for r in plan["rooms"] if r["floor"] == 0]
+    for q in first:
+        r = rooms[q["name"]]
+        assert abs(r["width"] - q["width_m"]) < 0.25 and abs(r["depth"] - q["depth_m"]) < 0.25, (q["name"], r)
+    for i, a in enumerate(up):
+        for b in up[i + 1:]:
+            assert a["x"] >= b["x"] + b["width"] - 0.05 or b["x"] >= a["x"] + a["width"] - 0.05 or a["y"] >= b["y"] + b["depth"] - 0.05 or b["y"] >= a["y"] + a["depth"] - 0.05, (a, b)
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["depth"] and b["y"] < a["y"] + a["depth"] for a in up for b in down), plan["rooms"]
+    f, r = plan["fixtures"][0], rooms["Bedroom 1"]
+    assert abs(f["width"] - 1.5) < 0.05 and abs(f["depth"] - 2.0) < 0.05, f
+    assert r["x"] - 0.1 <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"] + 0.1, (f, r)
+    assert r["y"] - 0.1 <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"] + 0.1, (f, r)
+
+
+def test_single_row_off_centre_room_names_keep_their_sizes_and_stay_apart():
+    k = 28
+    def outlined(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    ground = [outlined("Kitchen", 0, 0, 5, 4), outlined("Living room", 5, 0, 4, 4), outlined("Dining room", 0, 4, 5, 3)]
+    # two rooms in a row at the same y, names shifted toward their shared wall
+    first = [
+        {"name": "Bedroom 1", "box_2d": [110, 360 + 2.6 * k, 128, 360 + 4.0 * k], "width_m": 4, "depth_m": 3.5, "floor": 1},
+        {"name": "Bedroom 2", "box_2d": [110, 360 + 4.5 * k, 128, 360 + 5.9 * k], "width_m": 3.5, "depth_m": 3.5, "floor": 1},
+    ]
+    plan = normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]
+    up = {r["name"]: r for r in plan["rooms"] if r["floor"] == 1}
+    assert abs(up["Bedroom 1"]["width"] - 4) < 0.25 and abs(up["Bedroom 1"]["depth"] - 3.5) < 0.25, up["Bedroom 1"]
+    assert abs(up["Bedroom 2"]["width"] - 3.5) < 0.25 and abs(up["Bedroom 2"]["depth"] - 3.5) < 0.25, up["Bedroom 2"]
+    a, b = up["Bedroom 1"], up["Bedroom 2"]
+    assert a["x"] + a["width"] <= b["x"] + 0.05 or b["x"] + b["width"] <= a["x"] + 0.05, (a, b)
+
+
+def test_a_bathroom_pushed_off_its_neighbours_still_shares_wall_for_a_doorway():
+    rows = [
+        ("Kitchen", [20, 20, 95, 86], 3.0, 3.4, 0), ("Hall", [20, 86, 95, 180], 4.3, 3.4, 0),
+        ("Living room", [95, 20, 186, 86], 3.0, 4.1, 0), ("Dining room", [95, 86, 186, 180], 4.3, 4.1, 0),
+        # upstairs only the names are boxed, well off the middle of their rooms
+        ("Bathroom", [431, 449, 444, 480], 1.9, 3.0, 1), ("Bedroom 1", [375, 561, 388, 591], 3.9, 3.0, 1),
+        ("Bedroom 2", [408, 598, 421, 629], 2.8, 3.0, 1), ("Bedroom 3", [479, 565, 492, 596], 8.7, 2.2, 1),
+    ]
+    rooms = [{"name": n, "box_2d": b, "width_m": w, "depth_m": d, "floor": f} for n, b, w, d, f in rows]
+    plan = normalize({"plan": {"rooms": rooms}, "photos": []}, [])["plan"]
+    up = {r["name"]: r for r in plan["rooms"] if r["floor"] == 1}
+
+    def shared(a, b):
+        x = min(a["x"] + a["width"], b["x"] + b["width"]) - max(a["x"], b["x"])
+        y = min(a["y"] + a["depth"], b["y"] + b["depth"]) - max(a["y"], b["y"])
+        assert min(x, y) < 0.05, (a, b)
+        return max(x, y) if min(x, y) > -3 else 0
+
+    bath = up.pop("Bathroom")
+    assert abs(bath["width"] - 1.9) < 0.25 and abs(bath["depth"] - 3.0) < 0.25, bath
+    assert max([shared(bath, r) for r in up.values()]) >= 0.9, (bath, up)

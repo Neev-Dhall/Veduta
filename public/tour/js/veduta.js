@@ -939,23 +939,26 @@
         const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
         if ((nx ? ey : ex) < m(0.15) && (nx ? ex : ey) < m(tight)) return false;
       }
+      for (const w of waiting) if (r[0] < w[2] - m(0.05) && w[0] < r[2] - m(0.05) && r[1] < w[3] - m(0.05) && w[1] < r[3] - m(0.05)) return false;
       if (roomy) for (const c of keepClear) if (r[0] < c[2] && c[0] < r[2] && r[1] < c[3] && c[1] < r[3]) return false;
       return true;
     };
     // the space you stand in to use a fitted unit (open a wardrobe, cook, wash) stays clear: 0.6 m in front of it
     const keepClear = [];
+    let waiting = [];   // where crowded fixtures still to be placed are drawn: they go back there if nothing else fits
     let roomy = true;   // (given up for a crowded fixture that fits no other way)
     const FITTED = new Set(["wardrobe", "counter", "vanity", "wc", "bath", "shower", "island", "dresser"]);
     const frontZone = (it) => {
       const [x0, y0, x1, y1] = rectOf(it, it.x, it.y, it.rot), c = m(tight < 0.5 ? 0.28 : 0.6), rot = ((((it.rot || 0) % 360) + 360) % 360);
       return rot === 0 ? [x0, y1, x1, y1 + c] : rot === 180 ? [x0, y0 - c, x1, y0] : rot === 90 ? [x1, y0, x1 + c, y1] : [x0 - c, y0, x0, y1];
     };
+    const reserveFront = (it, r) => { if (FITTED.has(it.type)) keepClear.push(it.type === "island" ? [r[0] - m(0.5), r[1] - m(0.5), r[2] + m(0.5), r[3] + m(0.5)] : frontZone(it)); };
     const out = [];
     const fixed = items.filter((it) => it.fromPlan && !it.crowded), loose = items.filter((it) => !it.fromPlan || it.crowded);
     for (const it of fixed) {
       const r = dimsOf(it) && rectOf(it, it.x, it.y, it.rot);
       if (r) { placed.push(r); if (!NON_SOLID.has(it.type)) solidPlaced.push(r); }
-      if (r && FITTED.has(it.type)) keepClear.push(it.type === "island" ? [r[0] - m(0.5), r[1] - m(0.5), r[2] + m(0.5), r[3] + m(0.5)] : frontZone(it));
+      if (r) reserveFront(it, r);
       out.push(it);
     }
     // biggest first: they're the hardest to fit; keep essential bathroom fittings (WC, then basin) ahead of optional ones
@@ -991,7 +994,8 @@
     const WALL_FIRST = new Set(["bed", "sofa", "desk", "bath"]);
     // fitted runs (worktops, wardrobes, shelving) come in modules: a shorter run where the full one won't go
     const SHORTENS = { counter: 0.6, desk: 0.9, wardrobe: 1.0, bookcase: 0.8, shelving: 0.8, sideboard: 0.9, console: 0.8, vanity: 0.6, planter: 0.8 };
-    for (const it0 of loose) {
+    for (const [i, it0] of loose.entries()) {
+      waiting = loose.slice(i + 1).filter((it) => it.crowded).map((it) => rectOf(it, it.x, it.y, it.rot));
       if (!dimsOf(it0)) { out.push(it0); continue; }   // rugs and pictures go where they were put
       const prop = it0.type === "desk" ? "w" : "len", baseLen = it0[prop];
       const lens = [baseLen];

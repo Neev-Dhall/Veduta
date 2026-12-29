@@ -208,6 +208,23 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
   const rects = items.map((f) => { const [a, b] = tourWin.Tour.Interior.sizeOf(f), [W, D] = f.rot % 180 ? [b, a] : [a, b]; return [f.x * m - W / 2, f.y * m - D / 2, f.x * m + W / 2, f.y * m + D / 2]; });
   rects.forEach((a, i) => rects.slice(0, i).forEach((b, j) => assert(Math.min(a[2], b[2]) - Math.max(a[0], b[0]) < 0.06 || Math.min(a[3], b[3]) - Math.max(a[1], b[1]) < 0.06, `drawn at ${k} in ${w} x ${d} m, the ${items[i].type} stands in the ${items[j].type}`)));
 }
+{
+  const built = async (w, d, drawn) => {   // the fixtures as built, by type: [x0, y0, x1, y1] in metres, and the floor in front
+    const fixtures = drawn.map(([type, x, y, width, depth]) => ({ type, room: "b", x: 4 + x, y, width, depth }));
+    const rooms = [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 4, y: 0, width: w, depth: d }];
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "moved-fixtures", title: "Moved fixtures", plan: { width: 4 + w, depth: 4, rooms, fixtures }, photos: {}, planImage: null, planIsImage: false }), m = prop.model.metresPerPx;
+    return Object.fromEntries(prop.furnishing.filter((f) => f.room === "b" && f.fromPlan).map((f) => {
+      const [a, b] = tourWin.Tour.Interior.sizeOf(f), [W, D] = f.rot % 180 ? [b, a] : [a, b], [x0, y0, x1, y1] = [f.x * m - W / 2, f.y * m - D / 2, f.x * m + W / 2, f.y * m + D / 2], c = w * d < 5.5 ? 0.28 : 0.6;
+      return [f.type, { box: [x0, y0, x1, y1], front: { 0: [x0, y1, x1, y1 + c], 180: [x0, y0 - c, x1, y0], 90: [x1, y0, x1 + c, y1], 270: [x0 - c, y0, x0, y1] }[f.rot] }];
+    }));
+  };
+  const meet = (a, b) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 0.06 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 0.06;
+  // one moved out of the way is not put where another may have to go back to
+  for (const [w, d, type, drawn] of [
+    [2.6, 1.9, "vanity", [["bath", 0.94, 0.21, 0.56, 1.36], ["basin", 0.23, 0.93, 0.32, 0.4], ["wc", 2.03, 0.97, 0.32, 0.56], ["shower", 1.63, 0.03, 0.72, 0.72]]],
+    [2.8, 1.9, "wc", [["bath", 1.59, 0.51, 0.45, 1.11], ["basin", 1.02, 0.36, 0.26, 0.33], ["wc", 2.52, 0.93, 0.26, 0.45], ["shower", 0.96, 0.78, 0.59, 0.59]]],
+  ]) { const f = await built(w, d, drawn); assert(!meet(f.shower.box, f[type].box), `the ${type} was moved into the shower's place in ${w} x ${d} m`); }
+}
 // a building drawn apart from the house is reached by a path outside
 {
   const I = tourWin.Tour.vedutaInternals, R = (name, x, y, width, depth) => ({ name, src: { x, y, width, depth }, type: I.typeOf(name) });

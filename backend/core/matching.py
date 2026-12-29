@@ -196,14 +196,17 @@ def _median(values: list[float]) -> float:
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
+def _varied(sized: list[dict[str, Any]]) -> bool:
+    return any(max(e[k] for e in sized) > 1.25 * min(e[k] for e in sized) for k in ("w", "d"))
+
+
 def _own_scale(sized: list[dict[str, Any]], mx: float, my: float) -> bool:
     """Rooms of different sizes, all scaled by the same factor both ways: real outlines, on a storey drawn at its own scale."""
     if not sized:
         return False
     across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
     down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
-    varied = any(max(e[k] for e in sized) > 1.25 * min(e[k] for e in sized) for k in ("w", "d"))
-    return varied and max(across + down) <= 1.25 * min(across + down)
+    return _varied(sized) and max(across + down) <= 1.25 * min(across + down)
 
 
 def _fill(group: list[dict[str, Any]]) -> float:
@@ -218,8 +221,7 @@ def _outlined(group: list[dict[str, Any]]) -> bool:
     sized = [e for e in group if e["w"] and e["d"]]
     if len(sized) < 2:
         return False
-    varied = any(max(e[k] for e in sized) > 1.25 * min(e[k] for e in sized) for k in ("w", "d"))
-    if _fill(group) < (0.3 if len(sized) >= 3 and varied else 0.5):
+    if _fill(group) < (0.3 if len(sized) >= 3 and _varied(sized) else 0.5):
         return False
     sx = [e["w"] / (e["box"][2] - e["box"][0]) for e in sized]
     sy = [e["d"] / (e["box"][3] - e["box"][1]) for e in sized]
@@ -256,9 +258,17 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     cand = [f for f, group in storeys.items() if len(storeys) > 1 and _outlined(group)]
     if cand:
         # Derive sheet scale from outlined storeys so a larger number of name boxes cannot skew mx/my.
-        ref = max(cand, key=lambda f: (len([e for e in storeys[f] if e["w"] and e["d"]]), _fill(storeys[f])))
-        rmx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in storeys[ref] if e["w"]])
-        rmy = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in storeys[ref] if e["d"]])
+        # (The names of same-sized rooms in a row can look like outlines: rooms of different sizes can't, nor are storeys likely to agree by chance.)
+        own_m = {f: (_median([e["w"] / (e["box"][2] - e["box"][0]) for e in storeys[f] if e["w"]]),
+                     _median([e["d"] / (e["box"][3] - e["box"][1]) for e in storeys[f] if e["d"]])) for f in cand}
+        sized_of = {f: [e for e in storeys[f] if e["w"] and e["d"]] for f in cand}
+
+        def backing(f: Any) -> tuple[bool, int, int, float]:
+            agree = [g for g in cand if g == f or _same_aspect(storeys[g], *own_m[f])]
+            return any(_varied(sized_of[g]) for g in agree), len(agree), len(sized_of[f]), _fill(storeys[f])
+
+        ref = max(cand, key=backing)
+        rmx, rmy = own_m[ref]
         outlined = [f for f in cand if f == ref or _same_aspect(storeys[f], rmx, rmy)]   # (its own estimates can be uneven across and down)
         out_rooms = [e for f in outlined for e in storeys[f]]
         mx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in out_rooms if e["w"]])

@@ -1448,3 +1448,19 @@ def test_an_outlined_storey_with_uneven_estimates_still_sets_the_scale():
     plan = normalize({"plan": {"rooms": ground + first}, "photos": []}, [])["plan"]
     kitchen = next(r for r in plan["rooms"] if r["name"] == "Kitchen")
     assert abs(kitchen["width"] - 4) < 0.1 and abs(kitchen["depth"] - 3) < 0.1, kitchen
+
+
+def test_a_row_of_same_sized_bedroom_names_does_not_set_the_scale():
+    # names as wide as their rooms but half as deep look like outlines; two storeys of real outlines agree on another scale
+    k = 22
+    def room(name, floor, x, y, w, d, deep=1.0):
+        cy = y + d / 2
+        return {"name": name, "box_2d": [20 + (cy - d * deep / 2) * k, 20 + x * k, 20 + (cy + d * deep / 2) * k, 20 + (x + w) * k],
+                "width_m": w, "depth_m": d, "floor": floor}
+    rooms_in = [room("Kitchen", 0, 0, 0, 5, 4), room("Living room", 0, 5, 0, 3.5, 4), room("Dining room", 0, 0, 4, 5, 3),
+                room("Study", 1, 22, 0, 3, 4), room("Snug", 1, 25, 0, 4.5, 4)]
+    rooms_in += [room(f"Bedroom {i + 1}", 2, i * 3.5, 16, 3.5, 3.5, deep=0.55) for i in range(5)]
+    plan = normalize({"plan": {"rooms": rooms_in}, "photos": []}, [])["plan"]
+    for q in rooms_in[:5]:
+        r = next(r for r in plan["rooms"] if r["name"] == q["name"])
+        assert abs(r["width"] - q["width_m"]) < 0.1 and abs(r["depth"] - q["depth_m"]) < 0.1, r

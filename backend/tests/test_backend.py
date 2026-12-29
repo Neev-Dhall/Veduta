@@ -1321,3 +1321,41 @@ def test_fixtures_of_a_room_moved_off_the_sheet_stay_apart_on_the_image(sideways
     for i, a in enumerate(boxes):
         for b in boxes[:i]:
             assert a[0] >= b[2] or b[0] >= a[2] or a[1] >= b[3] or b[1] >= a[3], (a, b)
+
+
+@pytest.mark.parametrize("shift", [(2.5, 0), (-2.5, 0), (0, 2.5), (0, -2.5)])
+def test_misplaced_fixture_in_name_boxed_room_does_not_shrink_the_others(shift):
+    # one fixture drawn 2.5 m away (e.g. in another room) is labelled with the bathroom:
+    # the bathroom's real fixtures must keep their drawn sizes and stay non-overlapping
+    k = 28
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Study", 6, 5, 3, 3)]
+    bx, by = 700, 400
+    first = [name_box("Bedroom", 450, 100, 4, 4), name_box("Bathroom", bx + 15, by - 10, 2.5, 2.5)]
+    real_specs = [("bath", -1.25, -1.25, 0.45, -0.55), ("basin", 0.75, -1.25, 1.25, -0.85), ("wc", -1.25, -0.45, -0.55, -0.05)]
+    dx, dy = shift
+    fixtures = [
+        {"type": t, "room": "Bathroom", "box_2d": [by + y0 * k, bx + x0 * k, by + y1 * k, bx + x1 * k]}
+        for t, x0, y0, x1, y1 in real_specs
+    ] + [
+        {"type": "shower", "room": "Bathroom", "box_2d": [by + (0.35 + dy) * k, bx + (0.35 + dx) * k, by + (1.25 + dy) * k, bx + (1.25 + dx) * k]}
+    ]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    r, fs = next(r for r in plan["rooms"] if r["name"] == "Bathroom"), plan["fixtures"]
+    assert len(fs) == 4
+    real = fs[:3]
+    for f, (_, x0, y0, x1, y1) in zip(real, real_specs):
+        assert abs(f["width"] - (x1 - x0)) < 0.05 and abs(f["depth"] - (y1 - y0)) < 0.05, f
+        assert r["x"] - 0.2 < f["x"] and f["x"] + f["width"] < r["x"] + r["width"] + 0.2, (f, r)
+        assert r["y"] - 0.2 < f["y"] and f["y"] + f["depth"] < r["y"] + r["depth"] + 0.2, (f, r)
+    for i, a in enumerate(real):
+        for b in real[:i]:
+            assert a["x"] >= b["x"] + b["width"] or b["x"] >= a["x"] + a["width"] or a["y"] >= b["y"] + b["depth"] or b["y"] >= a["y"] + a["depth"], (a, b)
+    # misplaced fixture itself also keeps its drawn size and is placed inside the room
+    extra = fs[3]
+    assert abs(extra["width"] - 0.9) < 0.05 and abs(extra["depth"] - 0.9) < 0.05, extra
+    assert r["x"] - 0.2 < extra["x"] and extra["x"] + extra["width"] < r["x"] + r["width"] + 0.2, (extra, r)
+    assert r["y"] - 0.2 < extra["y"] and extra["y"] + extra["depth"] < r["y"] + r["depth"] + 0.2, (extra, r)

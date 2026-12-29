@@ -387,16 +387,69 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float, least: int
 
 
 def _fit_inside(boxes: list[list[float]], room: list[float]) -> None:
-    """Move a room's fixtures inside a rectangle as one group, all made smaller by the same factor if they are drawn wider or deeper than it."""
+    """Move a room's fixtures inside a rectangle as one group, all made smaller by the same factor if they are drawn wider or deeper than it.
+
+    A misplaced fixture (drawn outside the room so that including it would shrink the rest) is peeled off and fitted on its own
+    when doing so causes no overlap or when it stands clearly apart from both the room and the remaining fixtures.
+    """
     if not boxes:
         return
-    lo = [min(b[i] for b in boxes) for i in (0, 1)]
-    span = [max(b[i + 2] for b in boxes) - lo[i] for i in (0, 1)]
-    k = min(1.0, room[2] / span[0], room[3] / span[1])
-    for i in (0, 1):
-        at = min(max(lo[i], room[i]), room[i] + room[i + 2] - span[i] * k)
-        for b in boxes:
-            b[i], b[i + 2] = at + (b[i] - lo[i]) * k, at + (b[i + 2] - lo[i]) * k
+
+    def scale_of(bs: list[list[float]]) -> float:
+        lo = [min(b[i] for b in bs) for i in (0, 1)]
+        span = [max(b[i + 2] for b in bs) - lo[i] for i in (0, 1)]
+        return min(1.0, room[2] / span[0], room[3] / span[1])
+
+    def apply(bs: list[list[float]]) -> None:
+        lo = [min(b[i] for b in bs) for i in (0, 1)]
+        span = [max(b[i + 2] for b in bs) - lo[i] for i in (0, 1)]
+        k = min(1.0, room[2] / span[0], room[3] / span[1])
+        for i in (0, 1):
+            at = min(max(lo[i], room[i]), room[i] + room[i + 2] - span[i] * k)
+            for b in bs:
+                b[i], b[i + 2] = at + (b[i] - lo[i]) * k, at + (b[i + 2] - lo[i]) * k
+
+    def gap(a: list[float], b: list[float]) -> float:
+        return max(a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3], 0.0)
+
+    def overlaps(a: list[float], b: list[float]) -> bool:
+        return a[0] < b[2] - 1e-6 and b[0] < a[2] - 1e-6 and a[1] < b[3] - 1e-6 and b[1] < a[3] - 1e-6
+
+    rbox = [room[0], room[1], room[0] + room[2], room[1] + room[3]]
+    dim = min(room[2], room[3])
+    group = list(boxes)
+    outliers: list[list[float]] = []
+    while len(group) > 1 and scale_of(group) < 1.0:
+        k0 = scale_of(group)
+        best: tuple[float, float, list[float], list[list[float]]] | None = None
+        for b in group:
+            d = _apart(b, rbox)
+            if d <= 0:
+                continue
+            rest = [o for o in group if o is not b]
+            k1 = scale_of(rest)
+            if k1 <= k0 + 1e-6:
+                continue
+            trial_group = [o[:] for o in rest]
+            apply(trial_group)
+            trial_out = [o[:] for o in outliers + [b]]
+            for o in trial_out:
+                apply([o])
+            has_ov = any(overlaps(o, a) for i, o in enumerate(trial_out) for a in trial_group + trial_out[:i])
+            if not has_ov:
+                ok = True
+            else:
+                rest_box = [min(o[0] for o in rest), min(o[1] for o in rest), max(o[2] for o in rest), max(o[3] for o in rest)]
+                ok = gap(b, rbox) > 0.25 * dim and gap(b, rest_box) > 0.25 * dim
+            if ok and (best is None or (d, k1) > (best[0], best[1])):
+                best = (d, k1, b, rest)
+        if best is None:
+            break
+        _, _, far, group = best
+        outliers.append(far)
+    apply(group)
+    for b in outliers:
+        apply([b])
 
 
 def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:

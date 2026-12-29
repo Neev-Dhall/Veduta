@@ -299,6 +299,8 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
       fixtures: drawn.map(([type, x, y, width, depth]) => ({ type, room: "b", x, y: 4 + y, width, depth })) }, false);
     assert(doors.some(([x]) => x > from && x < to), `the doorway leads into the room in ${w} x ${d} m`);
   }
+  // the space kept for a long basin in a corner is the space it's built in, so the doorway doesn't open onto it
+  await doorClear({ width: 4, depth: 6.29, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 0, y: 4, width: 2.08, depth: 2.29 }], fixtures: [{ type: "basin", room: "b", x: 0, y: 4.1, width: 1.14, depth: 0.45 }] });
   // passages between rooms measured apart: rooms are [id, type, floor, x0, y0, x1, y1] in metres; gives where along the first wall each one opens
   const passage = (list, fixtures) => {
     const mpp = 0.04, CELL = 2, cm = mpp * CELL, GW = Math.ceil(9 / cm), GH = Math.ceil(6 / cm), g = new Uint8Array(GW * GH);
@@ -332,13 +334,14 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     const v = tourWin.Tour.vedutaFixtures.b.find((x) => x.type === "vanity");
     assert.equal(v && v.rot, expectRot, `basin ${label}: expected rot ${expectRot}, got ${v && v.rot}`);
   }
-  // a bed or a deep basin in a corner has its head or back to the right wall, though a side is near one too
+  // a bed or basin in a corner has its head or back to the right wall, though a side is near one too
   for (const [label, type, x, y, width, depth, expectRot] of [
     ["head 0.3 m off", "bed", 0, 0.3, 0.9, 1.4, 0],
     ["head 0.5 m off, at the bottom", "bed", 2.4, 1.1, 1.2, 1.9, 180],
     ["head to the left", "bed", 0.2, 0, 2, 1.5, 90],
     ["back to the hall wall", "basin", 0.2, 0, 0.45, 0.55, 0],
     ["back to the left wall", "basin", 0, 0.2, 0.55, 0.45, 90],
+    ["long side to the hall wall", "basin", 0, 0.2, 1.1, 0.45, 0],
   ]) {
     const D = 3.5, W = 3.6;
     await tourWin.Tour.fromVeduta({ projectId: "corner-rot", title: label, plan: { width: 4, depth: 3 + D, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 3 }, { id: "b", name: type === "bed" ? "Bedroom" : "Bathroom", x: 0, y: 3, width: W, depth: D }],

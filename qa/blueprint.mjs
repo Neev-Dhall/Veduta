@@ -227,8 +227,57 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
   // and keeps the floor in front of it, like the ones left where they are drawn
   for (const [w, d, drawn] of [
     [3.2, 2.3, [["bath", 2.01, 0.13, 0.56, 1.36], ["basin", 0.02, 0.64, 0.32, 0.4], ["wc", 0.02, 0.24, 0.56, 0.32], ["shower", 1.14, 1.2, 0.72, 0.72]]],
-    [2.1, 2.5, [["bath", 1.03, 1.06, 0.45, 1.11], ["basin", 0.09, 1.27, 0.33, 0.26], ["wc", 0.09, 0.95, 0.45, 0.26], ["shower", 0.22, 1.69, 0.59, 0.59]]],
+    [2.6, 2.4, [["bath", 1.13, 1.47, 1.16, 0.48], ["shower", 0.69, 0.81, 0.62, 0.62], ["wc", 1.78, 1.05, 0.48, 0.29], ["basin", 2.13, 0.79, 0.34, 0.27]]],
   ]) { const f = await built(w, d, drawn); for (const [type, { box }] of Object.entries(f)) assert(type === "vanity" || !meet(box, f.vanity.front), `the ${type} stands where you'd use the basin in ${w} x ${d} m`); }
+  // when the plan has no doors drawn, generated doorways avoid plan fixtures instead of opening behind them
+  const doorClear = async (plan) => {
+    const prop = await tourWin.Tour.fromVeduta({ projectId: "door-clear", title: "Door clear", plan, photos: {}, planImage: null, planIsImage: false });
+    const m = prop.model.metresPerPx, grid = tourWin.Tour.vedutaInternals.gridOf(prop.model);
+    const br = prop.rooms.find((r) => r.id === "b"), xs = br.outline.map((p) => p[0]), ys = br.outline.map((p) => p[1]);
+    const [rx0, ry0, rx1, ry1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], doors = [];
+    const probe = (px, py, nx, ny) => {
+      for (let dd = -0.3; dd <= 0.3; dd += 0.06) if (grid.at(px + nx * dd / m, py + ny * dd / m) === 1) return;
+      if (grid.at(px + nx * 0.5 / m, py + ny * 0.5 / m) >= 2 && grid.at(px - nx * 0.5 / m, py - ny * 0.5 / m) >= 2) doors.push([px * m, py * m, nx, ny]);
+    };
+    for (let x = rx0 + 0.2 / m; x <= rx1 - 0.2 / m; x += 0.1 / m) { probe(x, ry0, 0, -1); probe(x, ry1, 0, 1); }
+    for (let y = ry0 + 0.2 / m; y <= ry1 - 0.2 / m; y += 0.1 / m) { probe(rx0, y, -1, 0); probe(rx1, y, 1, 0); }
+    assert(doors.length > 0, "bathroom must have a doorway");
+    const tight = (rx1 - rx0) * (ry1 - ry0) * m * m < 5.5 ? 0.24 : 0.5;
+    for (const f of prop.furnishing.filter((it) => it.room === "b" && it.fromPlan)) {
+      const [a, b] = tourWin.Tour.Interior.sizeOf(f), [W, D] = f.rot % 180 ? [b, a] : [a, b];
+      const r = [f.x * m - W / 2, f.y * m - D / 2, f.x * m + W / 2, f.y * m + D / 2];
+      for (const [dx, dy, nx] of doors) {
+        const ex = Math.max(r[0] - dx, 0, dx - r[2]), ey = Math.max(r[1] - dy, 0, dy - r[3]);
+        assert(!((nx ? ey : ex) < 0.01 && (nx ? ex : ey) < tight), `${f.type} stands in the doorway at (${dx.toFixed(2)}, ${dy.toFixed(2)})`);
+      }
+    }
+    return doors;
+  };
+  // vertical shared wall: the 2.6 x 1.9 m room moves its door clear of the basin
+  await doorClear({ width: 6.6, depth: 4, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 4, y: 0, width: 2.6, depth: 1.9 }],
+    fixtures: [["bath", 0.94, 0.21, 0.56, 1.36], ["basin", 0.23, 0.93, 0.32, 0.4], ["wc", 2.03, 0.97, 0.32, 0.56], ["shower", 1.63, 0.03, 0.72, 0.72]].map(([type, x, y, width, depth]) => ({ type, room: "b", x: 4 + x, y, width, depth })) });
+  // horizontal shared wall: doorway slides past a midpoint basin
+  await doorClear({ width: 4, depth: 6.2, rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "b", name: "Bathroom", x: 0, y: 4, width: 2.6, depth: 2.2 }],
+    fixtures: [{ type: "basin", room: "b", x: 1.05, y: 4.05, width: 0.5, depth: 0.4 }] });
+  // two candidate walls: hall wall lined with bath + basin, living wall clear -> door opens on the clear wall
+  const twoWallDoors = await doorClear({ width: 6.6, depth: 6.2,
+    rooms: [{ id: "h", name: "Hall", x: 0, y: 0, width: 4, depth: 4 }, { id: "l", name: "Living Room", x: 4, y: 2.2, width: 2.6, depth: 4 }, { id: "b", name: "Bathroom", x: 4, y: 0, width: 2.6, depth: 2.2 }],
+    fixtures: [{ type: "bath", room: "b", x: 4.05, y: 0.1, width: 0.7, depth: 1.5 }, { type: "basin", room: "b", x: 4.05, y: 1.65, width: 0.45, depth: 0.5 }] });
+  assert(twoWallDoors.every(([, , nx, ny]) => nx === 0 && ny === 1), "doorway should move to the clear wall when the hall wall is lined with fixtures");
+  // repair doorways cut by ensureConnected also avoid a fixture at the wall midpoint
+  {
+    const mpp = 0.04, CELL = 2, cm = mpp * CELL, GW = Math.ceil(8 / cm), GH = Math.ceil(4 / cm), g = new Uint8Array(GW * GH).fill(1);
+    const rooms = [
+      { id: "h", name: "Hall", type: "hall", src: {}, px: [0.5 / mpp, 0.5 / mpp, 3.5 / mpp, 3.5 / mpp], area: (3 * 3) / mpp / mpp },
+      { id: "b", name: "Bathroom", type: "bathroom", src: {}, px: [3.5 / mpp, 0.5 / mpp, 6.5 / mpp, 3.5 / mpp], area: (3 * 3) / mpp / mpp },
+    ];
+    for (const r of rooms) for (let y = Math.floor(r.px[1] / CELL) + 1; y < Math.ceil(r.px[3] / CELL) - 1; y++)
+      for (let x = Math.floor(r.px[0] / CELL) + 1; x < Math.ceil(r.px[2] / CELL) - 1; x++) g[y * GW + x] = 2;
+    const midY = 2 / mpp, fix = new Map([["b", [[3.55 / mpp, midY - 0.3 / mpp, 4.1 / mpp, midY + 0.3 / mpp]]]]);
+    assert.equal(tourWin.Tour.vedutaInternals.ensureConnected({ GW, GH, CELL, g }, rooms, mpp, fix), 1, "ensureConnected cuts one repair doorway");
+    const wallX = Math.floor(3.5 / cm);
+    assert.equal(g[Math.floor(midY / CELL) * GW + wallX], 1, "repair doorway should stay clear of the midpoint fixture");
+  }
 }
 // a building drawn apart from the house is reached by a path outside
 {

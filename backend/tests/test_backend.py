@@ -1376,3 +1376,63 @@ def test_fixtures_drawn_larger_round_an_off_centre_name_stay_apart(sx, sy):
         assert a[0] >= -1e-6 and a[1] >= -1e-6 and a[2] <= 2 + 1e-6 and a[3] <= 2 + 1e-6, a
         for b in boxes[:i]:
             assert a[0] >= b[2] - 1e-6 or b[0] >= a[2] - 1e-6 or a[1] >= b[3] - 1e-6 or b[1] >= a[3] - 1e-6, (a, b)
+
+
+@pytest.mark.parametrize("equal_ground", [False, True])
+@pytest.mark.parametrize("labelled", [True, False])
+def test_many_name_boxed_rooms_do_not_skew_outlined_storey_or_fixtures(equal_ground, labelled):
+    # 5 name-boxed rooms upstairs outnumber 4 outlined rooms downstairs, with wide text-label captions
+    k = 28
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 7, x - 18, y + 7, x + 18], "width_m": w, "depth_m": d, "floor": 1}
+    def fixture(kind, name, x, y, w, d):
+        return {"type": kind, "box_2d": [y - d * k / 2, x - w * k / 2, y + d * k / 2, x + w * k / 2], **({"room": name} if labelled else {})}
+    gw, gd = (4, 4) if equal_ground else (5, 4)
+    gw2, gd2 = (4, 4) if equal_ground else (3.5, 3)
+    ground = [
+        room("Kitchen", 0, 0, gw, gd),
+        room("Living room", gw, 0, gw2, gd),
+        room("Dining room", 0, gd, gw, gd2),
+        room("Study", gw, gd, gw2, gd2),
+    ]
+    specs = [("Bedroom 1", 460, 150, 4, 3.5), ("Bedroom 2", 620, 150, 3.5, 3.5), ("Bedroom 3", 780, 150, 3.2, 3),
+             ("Bathroom", 460, 330, 3, 2.8), ("En suite", 620, 330, 2.6, 2.5)]
+    first = [name_box(*s) for s in specs]
+    fixtures = [
+        fixture("bed", "Bedroom 1", 460, 165, 1.5, 2.0),
+        fixture("bath", "Bathroom", 460, 345, 1.7, 0.7),
+        fixture("basin", "Bathroom", 485, 315, 0.5, 0.4),
+    ]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    rooms = {r["name"]: r for r in plan["rooms"]}
+    assert abs(rooms["Kitchen"]["width"] - gw) < 0.1 and abs(rooms["Kitchen"]["depth"] - gd) < 0.1, rooms["Kitchen"]
+    for f, (rname, fw, fd) in zip(plan["fixtures"], [("Bedroom 1", 1.5, 2.0), ("Bathroom", 1.7, 0.7), ("Bathroom", 0.5, 0.4)]):
+        r = rooms[rname]
+        assert abs(f["width"] - fw) < 0.05 and abs(f["depth"] - fd) < 0.05, f
+        assert r["x"] - 0.2 <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"] + 0.2, (f, r)
+        assert r["y"] - 0.2 <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"] + 0.2, (f, r)
+
+
+def test_all_name_boxed_sheet_keeps_fixtures_inside_their_rooms():
+    # whole-sheet caption repair (no outlined storey): fixtures drawn near the room's wall stay inside the room
+    k = 28
+    def name_box(name, x, y, w, d, floor):
+        return {"name": name, "box_2d": [y - 8, x - 18, y + 8, x + 18], "width_m": w, "depth_m": d, "floor": floor}
+    rooms_in = [
+        name_box("Kitchen", 120, 140, 4, 3.5, 0),
+        name_box("Living room", 340, 140, 4.5, 3.5, 0),
+        name_box("Dining room", 120, 360, 4, 3.2, 0),
+        name_box("Bedroom", 600, 140, 4, 3.5, 1),
+        name_box("Bathroom", 820, 140, 3, 2.8, 1),
+        name_box("Study", 600, 360, 3.2, 3, 1),
+    ]
+    # bath drawn 1.6 m below the Bathroom caption (well outside the caption box, near the room wall)
+    fx, fy = 820, 140 + 1.6 * k
+    fixtures = [{"type": "bath", "room": "Bathroom", "box_2d": [fy - 0.35 * k, fx - 0.85 * k, fy + 0.35 * k, fx + 0.85 * k]}]
+    plan = normalize({"plan": {"rooms": rooms_in, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    r = next(r for r in plan["rooms"] if r["name"] == "Bathroom")
+    f = plan["fixtures"][0]
+    assert r["x"] - 0.2 <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"] + 0.2, (f, r)
+    assert r["y"] - 0.2 <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"] + 0.2, (f, r)

@@ -213,6 +213,28 @@ def _fill(group: list[dict[str, Any]]) -> float:
     return sum((b[2] - b[0]) * (b[3] - b[1]) for b in boxes) / span
 
 
+def _outlined(group: list[dict[str, Any]]) -> bool:
+    """A compact storey whose room boxes all match their written widths and depths at one scale (independent of sheet-wide mx/my)."""
+    sized = [e for e in group if e["w"] and e["d"]]
+    if len(sized) < 2:
+        return False
+    varied = any(max(e[k] for e in sized) > 1.25 * min(e[k] for e in sized) for k in ("w", "d"))
+    if _fill(group) < (0.3 if len(sized) >= 3 and varied else 0.5):
+        return False
+    sx = [e["w"] / (e["box"][2] - e["box"][0]) for e in sized]
+    sy = [e["d"] / (e["box"][3] - e["box"][1]) for e in sized]
+    ratios = [y / x for x, y in zip(sx, sy)]
+    return max(sx) <= 1.25 * min(sx) and max(sy) <= 1.25 * min(sy) and max(ratios) <= 1.25 * min(ratios)
+
+
+def _same_aspect(group: list[dict[str, Any]], mx: float, my: float) -> bool:
+    """All sized rooms in the storey share one scale factor in both axes against (mx, my)."""
+    sized = [e for e in group if e["w"] and e["d"]]
+    across = [(e["box"][2] - e["box"][0]) * mx / e["w"] for e in sized]
+    down = [(e["box"][3] - e["box"][1]) * my / e["d"] for e in sized]
+    return max(across + down) <= 1.25 * min(across + down)
+
+
 def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | None:
     """Put rooms in metres using where they are on the drawing (the boxes) and the scale their written sizes give.
 
@@ -228,10 +250,22 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
     sy = [e["d"] / (e["box"][3] - e["box"][1]) for e in boxed if e["d"]]
     if not sx or not sy:
         return None
-    mx, my = _median(sx), _median(sy)   # metres across the whole image, and down it
     storeys: dict[Any, list[dict[str, Any]]] = {}
     for e in boxed:
         storeys.setdefault(e["r"].get("floor") or 0, []).append(e)
+    cand = [f for f, group in storeys.items() if len(storeys) > 1 and _outlined(group)]
+    if cand:
+        # Derive sheet scale from outlined storeys so a larger number of name boxes cannot skew mx/my.
+        ref = max(cand, key=lambda f: (len([e for e in storeys[f] if e["w"] and e["d"]]), _fill(storeys[f])))
+        rmx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in storeys[ref] if e["w"]])
+        rmy = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in storeys[ref] if e["d"]])
+        outlined = [f for f in cand if _same_aspect(storeys[f], rmx, rmy)]
+        out_rooms = [e for f in outlined for e in storeys[f]]
+        mx = _median([e["w"] / (e["box"][2] - e["box"][0]) for e in out_rooms if e["w"]])
+        my = _median([e["d"] / (e["box"][3] - e["box"][1]) for e in out_rooms if e["d"]])
+    else:
+        outlined = []
+        mx, my = _median(sx), _median(sy)   # metres across the whole image, and down it
     rescaled_storeys: set[Any] = set()
 
     def rescale(floor: Any) -> None:
@@ -252,8 +286,7 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
 
     # Rescale any storey outlined at its own scale before checking the whole sheet for scattered captions,
     # otherwise a larger-scale storey inflates its spanned area and makes the whole sheet look scattered.
-    own = [f for f, group in storeys.items() if len(storeys) > 1 and _own_scale([e for e in group if e["w"] and e["d"]], mx, my)]
-    outlined = [f for f in own if _fill(storeys[f]) >= 0.3]   # (sparser ones could still be captions, if the sheet has them)
+    own = [f for f, group in storeys.items() if len(storeys) > 1 and (f in outlined or _own_scale([e for e in group if e["w"] and e["d"]], mx, my))]
     for floor in outlined:
         rescale(floor)
     kx, ky = _caption_scale(boxed, mx, my)
@@ -270,6 +303,7 @@ def _place_from_boxes(entries: list[dict[str, Any]]) -> tuple[float, float] | No
             w, d = e["w"] or (e["box"][2] - e["box"][0]) * mx, e["d"] or (e["box"][3] - e["box"][1]) * my
             cx, cy = (e["box"][0] + e["box"][2]) / 2, (e["box"][1] + e["box"][3]) / 2
             e["box"] = [cx - w / mx / 2, cy - d / my / 2, cx + w / mx / 2, cy + d / my / 2]
+            e["named"] = True
     # A well-boxed storey can hide a scattered one on the same sheet, or stop the whole-sheet shrink early:
     # check each storey on its own and bring together any that is still scattered or still caption-boxed.
     if len(storeys) > 1:

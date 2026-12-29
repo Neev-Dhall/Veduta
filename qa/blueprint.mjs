@@ -287,6 +287,21 @@ for (const k of [1, 0.8, 0.6]) for (const [w, d] of [[2.6, 2.6], [3, 2.4]]) {
     const wallX = Math.floor(3.5 / cm);
     assert.equal(g[Math.floor(midY / CELL) * GW + wallX], 1, "repair doorway should stay clear of the midpoint fixture");
   }
+  // passages between rooms measured apart: rooms are [id, type, floor, x0, y0, x1, y1] in metres; gives where along the first wall each one opens
+  const passage = (list, fixtures) => {
+    const mpp = 0.04, CELL = 2, cm = mpp * CELL, GW = Math.ceil(9 / cm), GH = Math.ceil(6 / cm), g = new Uint8Array(GW * GH);
+    const rooms = list.map(([id, type, floor, ...b]) => ({ id, name: id, type, src: { floor }, px: b.map((v) => v / mpp), area: ((b[2] - b[0]) * (b[3] - b[1])) / mpp / mpp }));
+    for (const r of rooms) { const [x0, y0, x1, y1] = r.px.map((v) => Math.round(v / CELL)); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) g[y * GW + x] = x === x0 || y === y0 || x === x1 - 1 || y === y1 - 1 ? 1 : 2; }
+    const cut = tourWin.Tour.vedutaInternals.ensureConnected({ GW, GH, CELL, g }, rooms, mpp, new Map([["b", fixtures.map((f) => f.map((v) => v / mpp))]]));
+    const x = Math.round(list[0][5] / cm) - 1, open = [];
+    for (let y = 0; y < GH; y++) if (g[y * GW + x] === 2) open.push((y + 0.5) * cm);
+    return { cut, from: open[0], to: open[open.length - 1] };
+  };
+  {
+    // the spot clear of the basin runs through a room upstairs, but there is another one further along
+    const { cut, from } = passage([["h", "hall", 0, 0.5, 0.5, 3.5, 5.5], ["b", "bathroom", 0, 4.5, 0.5, 7.5, 5.5], ["up", "bedroom", 1, 3.6, 0.5, 4.4, 2.6]], [[4.6, 2.75, 5.1, 3.45]]);
+    assert(cut === 1 && from > 2.6, "a passage finds a way round both a fixture and another storey");
+  }
 }
 // a building drawn apart from the house is reached by a path outside
 {

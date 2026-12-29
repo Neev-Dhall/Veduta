@@ -652,11 +652,19 @@
             // along the shared wall, the spot nearest its middle with clear floor a step into each room
             const mid = (t.lo + t.hi) / 2, half = (t.hi - t.lo - dw) / 2;
             const first = (t.horiz ? uy0 + uy1 < vy0 + vy1 : ux0 + ux1 < vx0 + vx1) ? [ui, vi] : [vi, ui];   // the room on the near side, and the far one
+            // a passage across open space mustn't run through a room on another storey (storeys are drawn side by side)
+            const through = (spot) => {
+              if (t.gap > 0) for (let q = t.a; q <= t.b; q += CELL) for (let w = spot - dw / 2; w <= spot + dw / 2; w += CELL) {
+                const cx = Math.floor((t.horiz ? w : q) / CELL), cy = Math.floor((t.horiz ? q : w) / CELL), o = cx < 0 || cy < 0 || cx >= GW || cy >= GH ? -1 : owner[cy * GW + cx];
+                if (o >= 0 && storey(rooms[o]) !== storey(u)) return true;
+              }
+              return false;
+            };
             let at = null, deep = [inPx, inPx], atHit = null;
             const wallPx = (t.a + t.b) / 2;
             for (let d = 0; d <= half; d += CELL) for (const s of d ? [d, -d] : [0]) {
               const p = mid + s, da = reach(t.horiz, p, t.a, -1, first[0]), db = reach(t.horiz, p, t.b, 1, first[1]);
-              if (da === null || db === null) continue;
+              if (da === null || db === null || through(p)) continue;
               const hit = doorFixtureHit(t.horiz, wallPx, p - dw / 2, p + dw / 2, u, v, fixRects, mpp);
               const better = at === null
                 || (hit.blocked ? 1 : 0) < (atHit.blocked ? 1 : 0)
@@ -667,13 +675,7 @@
             // expect to walk through a hall or a living room rather than someone's bedroom or bathroom
             const score = (v.type === "hall" ? 1000 : v.type === "bathroom" ? -400 : v.type === "bedroom" && u.type !== "bathroom" ? -300 : 0) + (at !== null ? 500 : 0) + (t.hi - t.lo) * mpp - Math.abs(t.gap) * mpp - (t.gap > gapMax ? 150 : 0) - (t.gap > nearMax ? 2000 : 0) - (dw < doorPx ? 100 : 0) - (atHit && atHit.blocked ? 250 : 0);
             const spot = at !== null ? at : mid, key = `${ui} ${vi} ${t.horiz} ${Math.round(spot / CELL)}`;
-            // a passage across open space mustn't run through a room on another storey (storeys are drawn side by side)
-            let through = false;
-            if (t.gap > 0) for (let q = t.a; q <= t.b && !through; q += CELL) for (let w = spot - dw / 2; w <= spot + dw / 2; w += CELL) {
-              const cx = Math.floor((t.horiz ? w : q) / CELL), cy = Math.floor((t.horiz ? q : w) / CELL), o = cx < 0 || cy < 0 || cx >= GW || cy >= GH ? -1 : owner[cy * GW + cx];
-              if (o >= 0 && storey(rooms[o]) !== storey(u)) { through = true; break; }
-            }
-            if (through) continue;
+            if (through(spot)) continue;
             if (!tried.has(key) && (!best || score > best.score)) best = { score, t, deep, at: spot, key, dw, clear: at !== null };
           }
         });

@@ -1464,3 +1464,20 @@ def test_a_row_of_same_sized_bedroom_names_does_not_set_the_scale():
     for q in rooms_in[:5]:
         r = next(r for r in plan["rooms"] if r["name"] == q["name"])
         assert abs(r["width"] - q["width_m"]) < 0.1 and abs(r["depth"] - q["depth_m"]) < 0.1, r
+
+
+def test_an_unlabelled_fixture_stays_in_its_room_when_the_next_rooms_name_is_nearer():
+    k = 28
+    def name_box(name, floor, x, y, w, d):
+        cx, cy = 40 + (x + w / 2) * k, 40 + (y + d / 2) * k
+        return {"name": name, "box_2d": [cy - 8, cx - 20, cy + 8, cx + 20], "width_m": w, "depth_m": d, "floor": floor}
+    rooms_in = [name_box("Bedroom", 0, 0, 0, 5, 4), name_box("Study", 0, 5, 0, 2.5, 4),
+                name_box("Kitchen", 0, 0, 4, 5, 3), name_box("Bathroom", 0, 5, 4, 2.5, 3),
+                name_box("Loft", 1, 14, 14, 5, 4), name_box("Store", 1, 19, 14, 2.5, 4)]
+    x, y = 40 + 4.6 * k, 40 + 2 * k   # a basin 0.4 m inside the bedroom, nearer the study's name
+    fixtures = [{"type": "basin", "box_2d": [y - 0.2 * k, x - 0.25 * k, y + 0.2 * k, x + 0.25 * k]}]
+    plan = normalize({"plan": {"rooms": rooms_in, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    r = next(r for r in plan["rooms"] if r["name"] == "Bedroom")
+    f = plan["fixtures"][0]
+    assert r["x"] <= f["x"] and f["x"] + f["width"] <= r["x"] + r["width"], (f, r)
+    assert r["y"] <= f["y"] and f["y"] + f["depth"] <= r["y"] + r["depth"], (f, r)

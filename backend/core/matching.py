@@ -583,6 +583,18 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
     # fixtures drawn on the plan: where they are on the image, and (when rooms were placed from boxes) in metres
     fixtures = []
     placed: list[tuple[dict[str, Any], dict[str, Any], list[float]]] = []
+
+    def moved(box: list[float], e: dict[str, Any]) -> list[float]:
+        kx, ky, tx, ty = e.get("move") or (1.0, 1.0, 0.0, 0.0)
+        return [box[0] * kx + tx, box[1] * ky + ty, box[2] * kx + tx, box[3] * ky + ty]
+
+    def fits(box: list[float], e: dict[str, Any]) -> bool:
+        """The fixture stands within the room as placed (give or take a wall), which may be well beyond the name that was boxed."""
+        x0, y0, x1, y1 = moved(box, e)
+        x0, x1, y0, y1 = x0 * scale[0] - ox, x1 * scale[0] - ox, y0 * scale[1] - oy, y1 * scale[1] - oy
+        return (x0 >= e["x"] - 0.15 and x1 <= e["x"] + e["w"] + 0.15
+                and y0 >= e["y"] - 0.15 and y1 <= e["y"] + e["d"] + 0.15)
+
     for f in plan_in.get("fixtures") or []:
         if not isinstance(f, dict) or f.get("type") not in FIXTURE_TYPES:
             continue
@@ -594,10 +606,13 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
         if room_id:
             fx["room"] = room_id
         if scale:
-            # (no room given: it moves with the room it is drawn in, or nearest to)
-            home = by_id[room_id] if room_id else min(drawn, key=lambda d: _apart(box, d[0]))[1]
-            kx, ky, tx, ty = home.get("move") or (1.0, 1.0, 0.0, 0.0)
-            placed.append((fx, home, [box[0] * kx + tx, box[1] * ky + ty, box[2] * kx + tx, box[3] * ky + ty]))
+            # (no room given: it moves with the only room it fits in, or else the one it is drawn in or nearest to)
+            if room_id:
+                home = by_id[room_id]
+            else:
+                holds = [e for _, e in drawn if fits(box, e)]
+                home = holds[0] if len(holds) == 1 else min(drawn, key=lambda d: _apart(box, d[0]))[1]
+            placed.append((fx, home, moved(box, home)))
         fixtures.append(fx)
         if len(fixtures) >= 60:
             break

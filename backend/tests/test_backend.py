@@ -1276,3 +1276,29 @@ def test_drawn_fixtures_keep_their_size_when_rooms_boxed_by_their_names_are_brou
         assert abs(f["width"] - w) < 0.05 and abs(f["depth"] - d) < 0.05, f
         assert r["x"] - 0.2 < f["x"] and f["x"] + f["width"] < r["x"] + r["width"] + 0.2, (f, r)
         assert r["y"] - 0.2 < f["y"] and f["y"] + f["depth"] < r["y"] + r["depth"] + 0.2, (f, r)
+
+
+@pytest.mark.parametrize("labelled", [True, False])
+@pytest.mark.parametrize("drawn_at", [1, 1.4])
+@pytest.mark.parametrize("name_at", [(-30, 0), (30, 0), (0, -30), (0, 30)])
+def test_fixtures_moved_inside_a_room_boxed_by_its_name_do_not_land_on_each_other(name_at, drawn_at, labelled):
+    # the name is written off the middle of the bathroom, so its fixtures start out partly outside the walls it is given
+    k = 28
+    def room(name, x, y, w, d):
+        return {"name": name, "box_2d": [40 + y * k, 30 + x * k, 40 + (y + d) * k, 30 + (x + w) * k], "width_m": w, "depth_m": d, "floor": 0}
+    def name_box(name, x, y, w, d):
+        return {"name": name, "box_2d": [y - 10, x - 10, y + 10, x + 10], "width_m": w, "depth_m": d, "floor": 1}
+    ground = [room("Kitchen", 0, 0, 5, 4), room("Living room", 6, 0, 3, 4), room("Dining room", 0, 5, 5, 3), room("Study", 6, 5, 3, 3)]
+    bx, by, s = 800, 400, k * drawn_at
+    first = [name_box("Bedroom", 450, 100, 4, 4), name_box("Bathroom", bx + name_at[0], by + name_at[1], 2.5, 2.5)]
+    # a bath, basin and WC round the walls of a 2.5 m bathroom, with 0.1 m or more between them
+    fixtures = [{"type": t, "box_2d": [by + y0 * s, bx + x0 * s, by + y1 * s, bx + x1 * s], **({"room": "Bathroom"} if labelled else {})}
+                for t, x0, y0, x1, y1 in (("bath", -1.25, -1.25, 0.45, -0.55), ("basin", 0.75, -1.25, 1.25, -0.85), ("wc", -1.25, -0.45, -0.55, -0.05), ("shower", 0.35, 0.35, 1.25, 1.25))]
+    plan = normalize({"plan": {"rooms": ground + first, "fixtures": fixtures}, "photos": []}, [])["plan"]
+    r, fs = next(r for r in plan["rooms"] if r["name"] == "Bathroom"), plan["fixtures"]
+    assert len(fs) == 4
+    for i, a in enumerate(fs):
+        assert min(a["width"], a["depth"]) > 0.35, a
+        assert r["x"] - 0.2 < a["x"] and a["x"] + a["width"] < r["x"] + r["width"] + 0.2 and r["y"] - 0.2 < a["y"] and a["y"] + a["depth"] < r["y"] + r["depth"] + 0.2, (a, r)
+        for b in fs[:i]:
+            assert a["x"] >= b["x"] + b["width"] or b["x"] >= a["x"] + a["width"] or a["y"] >= b["y"] + b["depth"] or b["y"] >= a["y"] + a["depth"], (a, b)

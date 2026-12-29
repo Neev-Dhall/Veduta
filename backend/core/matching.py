@@ -386,6 +386,19 @@ def _caption_scale(boxed: list[dict[str, Any]], mx: float, my: float, least: int
     return kx, ky
 
 
+def _fit_inside(boxes: list[list[float]], room: list[float]) -> None:
+    """Move a room's fixtures inside it as one group, all made smaller by the same factor if they are drawn wider or deeper than it."""
+    if not boxes:
+        return
+    lo = [min(b[i] for b in boxes) for i in (0, 1)]
+    span = [max(b[i + 2] for b in boxes) - lo[i] for i in (0, 1)]
+    k = min(1.0, room[2] / span[0], room[3] / span[1])
+    for i in (0, 1):
+        at = min(max(lo[i], room[i]), room[i] + room[i + 2] - span[i] * k)
+        for b in boxes:
+            b[i], b[i + 2] = at + (b[i] - lo[i]) * k, at + (b[i + 2] - lo[i]) * k
+
+
 def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
     """Turn the model's tool input into the API's {plan, matches} shape, fixing what we can."""
     plan_in = raw.get("plan") or {}
@@ -480,6 +493,7 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
     drawn = [(b, e) for e in entries if (b := _box(e["r"].get("box_2d")))]   # each room as read, before any move
     # fixtures drawn on the plan: where they are on the image, and (when rooms were placed from boxes) in metres
     fixtures = []
+    placed: list[tuple[dict[str, Any], dict[str, Any], list[float]]] = []
     for f in plan_in.get("fixtures") or []:
         if not isinstance(f, dict) or f.get("type") not in FIXTURE_TYPES:
             continue
@@ -491,16 +505,19 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
         if room_id:
             fx["room"] = room_id
         if scale:
-            mx, my = scale
             # (no room given: it moves with the room it is drawn in, or nearest to)
             home = by_id.get(room_id, {}) if room_id else min(drawn, key=lambda d: _apart(box, d[0]))[1]
             kx, ky, tx, ty = home.get("move") or (1.0, 1.0, 0.0, 0.0)
-            box = [box[0] * kx + tx, box[1] * ky + ty, box[2] * kx + tx, box[3] * ky + ty]
-            if home.get("named"):   # keep it between the walls its room was given
-                for i, at, size in ((0, (home["x"] + ox) / mx, home["w"] / mx), (1, (home["y"] + oy) / my, home["d"] / my)):
-                    long = min(box[i + 2] - box[i], size)
-                    box[i] = min(max(box[i], at), at + size - long)
-                    box[i + 2] = box[i] + long
+            placed.append((fx, home, [box[0] * kx + tx, box[1] * ky + ty, box[2] * kx + tx, box[3] * ky + ty]))
+        fixtures.append(fx)
+        if len(fixtures) >= 60:
+            break
+    if scale:
+        mx, my = scale
+        for home in entries:
+            if home.get("named"):   # keep its fixtures between the walls it was given, moved together so none lands on another
+                _fit_inside([b for _, h, b in placed if h is home], [(home["x"] + ox) / mx, (home["y"] + oy) / my, home["w"] / mx, home["d"] / my])
+        for fx, _, box in placed:
             x0, y0, x1, y1 = box
             if x1 - x0 > 1:
                 x0, x1 = 0.0, 1.0
@@ -515,9 +532,6 @@ def normalize(raw: dict[str, Any], photo_ids: list[str]) -> dict[str, Any]:
             fx["box"] = [round(v, 4) for v in (x0, y0, x1, y1)]
             fx.update(x=round(box[0] * mx - ox, 3), y=round(box[1] * my - oy, 3),
                       width=round((box[2] - box[0]) * mx, 3), depth=round((box[3] - box[1]) * my, 3))
-        fixtures.append(fx)
-        if len(fixtures) >= 60:
-            break
     if fixtures:
         plan["fixtures"] = fixtures
     plan = tidy(plan)   # (after the fixtures, so they move with the rooms)
